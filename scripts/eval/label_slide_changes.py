@@ -147,7 +147,8 @@ def main():
         encoding="utf-8",
     )
     print(f"[nhãn] {len(items)} ảnh, trang: {page}")
-    print(f'Mở trên Windows: explorer.exe "$(wslpath -w {Path(page).resolve()})"')
+    # Dùng đường dẫn đầy đủ: WSL không phải lúc nào cũng có thư mục của Windows trong PATH.
+    print(f'Mở trên Windows: /mnt/c/Windows/explorer.exe "$(wslpath -w {Path(page).resolve()})"')
 
 
 if __name__ == "__main__":

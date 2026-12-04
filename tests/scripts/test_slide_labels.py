@@ -48,6 +48,12 @@ class TestEvaluate(unittest.TestCase):
         self.assertEqual(result["detected_count"], 2)
         self.assertEqual((result["tp"], result["fp"], result["fn"]), (2, 0, 0))
 
+    def test_label_at_range_start_is_not_a_change(self):
+        labels = dict(self.labels, changes=[0, 12, 34])
+        result = evaluate(self.states, labels)
+        self.assertEqual(result["label_count"], 2)
+        self.assertEqual(result["fn"], 0)
+
     def test_blank_states_can_be_counted(self):
         result = evaluate(self.states, self.labels, count_blank=True)
         self.assertEqual(result["fp"], 1)

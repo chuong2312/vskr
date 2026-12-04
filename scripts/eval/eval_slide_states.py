@@ -4,7 +4,8 @@
     python scripts/eval/eval_slide_states.py --video <id> --labels /mnt/c/Users/<tên>/Downloads/<id>.json
 
 Đọc ``data/videos/<id>/slide_states.json`` (do ``vskr slides`` ghi) và file nhãn từ trang gán nhãn
-(mặc định ``data/eval/slides/<id>.json``). Chỉ tính trong đoạn [start, end] của file nhãn. Một lần dò
+(mặc định ``data/eval/slides/<id>.json``). Chỉ tính trong đoạn (start, end] của file nhãn: nhãn đặt đúng ở
+giây ``start`` là ảnh đầu tiên của đoạn, không phải một lần đổi, nên bị bỏ qua. Một lần dò
 khớp một nhãn nếu lệch không quá ``--tolerance`` giây, và mỗi nhãn khớp tối đa một lần dò. Mặc định cho
 lệch 3 giây vì nhãn lấy từ ảnh cứ 2 giây một ảnh còn bộ dò lấy 1 mẫu mỗi giây. Trạng thái màn hình trống
 (chuyển cảnh đen hoặc trắng) mặc định không tính là một lần đổi; thêm ``--count-blank`` để tính.
@@ -12,6 +13,7 @@ lệch 3 giây vì nhãn lấy từ ảnh cứ 2 giây một ảnh còn bộ dò
 Kết quả in ra màn hình và ghi vào ``data/eval/slides/<id>.eval.json``.
 """
 import argparse
+from pathlib import Path
 from datetime import datetime, timezone
 
 from vskr.config import data_dir, load_config, video_dir
@@ -48,10 +50,14 @@ def match_changes(labels, detected, tolerance):
 
 
 def evaluate(states_payload, labels_payload, tolerance=3.0, count_blank=False):
-    """So các lần đổi trong ``slide_states.json`` với file nhãn, chỉ trong đoạn [start, end] của nhãn."""
+    """So các lần đổi trong ``slide_states.json`` với file nhãn, chỉ trong đoạn (start, end] của nhãn.
+
+    Nhãn đặt đúng ở giây ``start`` (ví dụ giây 0 của video) chỉ là ảnh đầu tiên nên không tính là lần đổi;
+    bộ dò cũng không coi trạng thái mở đầu là một lần đổi.
+    """
     start = float(labels_payload.get("start", 0.0))
     end = float(labels_payload["end"])
-    labels = sorted(float(t) for t in labels_payload.get("changes", []) if start <= float(t) <= end)
+    labels = sorted(float(t) for t in labels_payload.get("changes", []) if start < float(t) <= end)
     states = [
         s for s in states_payload.get("states", [])
         if s.get("kind") != "start" and start <= float(s["start"]) <= end and (count_blank or not s.get("blank"))
@@ -99,6 +105,9 @@ def main():
     slides_dir = data_dir(cfg) / "eval" / "slides"
     labels_file = args.labels or (slides_dir / f"{args.video}.json")
     states_payload = read_json(states_file)
+    if not Path(labels_file).is_file():
+        ap.error(f"chưa có file nhãn {labels_file}. Tạo bằng: python scripts/eval/label_slide_changes.py "
+                 f"--video {args.video}, bấm \"Tải file nhãn\" rồi chép file vào {slides_dir}/")
     labels_payload = read_json(labels_file)
     result = evaluate(states_payload, labels_payload, args.tolerance, args.count_blank)
     print(format_report(args.video, result, states_payload.get("params")))

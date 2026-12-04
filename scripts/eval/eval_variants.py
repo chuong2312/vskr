@@ -15,6 +15,8 @@ nên so với ``ocr_vlm``. Video chưa có dữ liệu slide thì vẫn chia the
 được chia theo slide và độ dài đoạn trung bình. ``ocr_vlm_code`` thêm chữ Qwen chép từ màn hình code
 (``vskr code_text``), ``vlm_code`` dùng chữ đó thay hẳn EasyOCR, ``ocr_code_route`` chỉ thay EasyOCR trong khoảng
 thời gian của nhóm code (màn hình khác giữ EasyOCR).
+Các biến thể ``*_rerank`` (``ocr_vlm_rerank``, ``ocr_vlm_code_rerank``, ``ocr_code_route_rerank``) dùng đúng chỉ mục của
+biến thể gốc, chỉ bật ``retrieval.rerank`` (cross-encoder, chạy CPU); báo cáo ghi thêm thời gian tìm kiếm mỗi câu hỏi.
 
 Mặc định không gọi Ollama để trích quan hệ cho đồ thị (thêm --relations để bật), vì đầu ra của
 LLM thay đổi giữa các lần dựng và sẽ làm nhiễu phép so sánh giữa các biến thể.
@@ -24,6 +26,7 @@ import copy
 import json
 import shutil
 import tempfile
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,11 +63,19 @@ VARIANTS["vlm_code"] = (("captions.json",) + CODE_FILES, {"use_code_text": True,
 # Định tuyến: màn hình code dùng chữ Qwen thay EasyOCR, màn hình khác giữ EasyOCR.
 VARIANTS["ocr_code_route"] = (OCR_FILES + ("captions.json",) + CODE_FILES,
                               {"use_code_text": True, "code_text_method": "diff", "code_text_replaces_ocr": True})
+# Biến thể xếp hạng lại: dùng chung chỉ mục với biến thể gốc, chỉ ghi đè mục `retrieval` (bật cross-encoder).
+RERANK_ON = {"rerank": {"enabled": True}}
+RETRIEVAL_OVERRIDES = {}
+for _base in ("ocr_vlm", "ocr_vlm_code", "ocr_code_route"):
+    VARIANTS[f"{_base}_rerank"] = VARIANTS[_base]
+    RETRIEVAL_OVERRIDES[f"{_base}_rerank"] = RERANK_ON
 VARIANT_LABELS = {"transcript": "chỉ transcript", "ocr_raw": "+ OCR chưa lọc", "ocr": "+ OCR",
                   "vlm": "+ VLM", "ocr_vlm": "+ OCR + VLM", "ocr_vlm_persistent": "+ OCR + VLM, lọc thêm",
                   "slide_group_diff": "nhóm slide diff", "slide_group_knn": "nhóm slide knn",
                   "slide_state_diff": "trạng thái diff", "slide_state_knn": "trạng thái knn",
-                  "ocr_vlm_code": "OCR+VLM+code", "vlm_code": "VLM+code", "ocr_code_route": "code thay OCR"}
+                  "ocr_vlm_code": "OCR+VLM+code", "vlm_code": "VLM+code", "ocr_code_route": "code thay OCR",
+                  "ocr_vlm_rerank": "OCR+VLM+rerank", "ocr_vlm_code_rerank": "OCR+VLM+code+rr",
+                  "ocr_code_route_rerank": "code thay OCR+rr"}
 REQUIRED_EXTRAS = ("screen_text.json", "captions.json")
 GROUP_LABELS = {"spoken": "lời nói", "screen": "màn hình", "figure": "hình vẽ",
                 "unspecified": "chưa gắn", "all": "tất cả"}
@@ -126,6 +137,11 @@ def apply_chunk_overrides(chunk_cfg, overrides):
     return merged
 
 
+def apply_retrieval_overrides(retrieval_cfg, overrides):
+    """Ghép tuỳ chọn `retrieval` riêng của biến thể; khoá dạng dict (như `rerank`) được gộp, không thay cả khối."""
+    return apply_chunk_overrides(retrieval_cfg, overrides)
+
+
 def run_variant(cfg, name, questions, embedder, workdir, relations=False):
     vcfg = copy.deepcopy(cfg)
     vdata = Path(workdir) / name
@@ -144,15 +160,20 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
     vcfg["paths"]["data_dir"] = str(vdata)
     vcfg["chunk"]["use_screen_text"] = True
     vcfg["chunk"] = apply_chunk_overrides(vcfg["chunk"], chunk_overrides)
+    vcfg["retrieval"] = apply_retrieval_overrides(vcfg["retrieval"], RETRIEVAL_OVERRIDES.get(name, {}))
     vcfg.setdefault("knowledge_graph", {})["extract_relations"] = bool(relations)
     print(f"\n[{name}] dựng index tạm ở {vdata / 'index'}")
     index_mod.build(vcfg, embedder)
     idx = index_mod.load(vcfg)
     retriever = Retriever(idx, embedder, vcfg["retrieval"])
-    hits, errors = {}, {}
+    hits, errors, latency_ms = {}, {}, {}
     for mode in MODES:
         try:
+            if vcfg["retrieval"].get("rerank", {}).get("enabled"):
+                retriever.search(questions[0]["question"], mode=mode, top_k=5)  # nạp model trước, không tính giờ
+            started = time.perf_counter()
             hits[mode] = {q["id"]: retriever.search(q["question"], mode=mode, top_k=5) for q in questions}
+            latency_ms[mode] = round((time.perf_counter() - started) * 1000 / len(questions), 1)
         except RuntimeError as exc:
             errors[mode] = str(exc)
             print(f"[cảnh báo] {name}/{mode}: {exc}")
@@ -166,6 +187,7 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
         if video_chunks else 0.0,
         "chunking": dict(Counter((idx.info.get("chunking") or {}).values())),
         "errors": errors,
+        "latency_ms_per_question": latency_ms,
         **score_results(questions, hits, k=5),
     }
 
@@ -196,6 +218,10 @@ def format_report(results):
         lines.append(f"  {res['label']:16} {res['chunks_with_visual_text']} / {res['chunks']}"
                      f" · {res.get('mean_chunk_s', 0):.0f} giây"
                      f" · theo slide {chunking.get('slide', 0)}/{sum(chunking.values())} video")
+    lines += ["", "Thời gian tìm kiếm trung bình mỗi câu hỏi (ms, CPU, không tính nạp model):"]
+    for res in results.values():
+        lat = res.get("latency_ms_per_question") or {}
+        lines.append(f"  {res['label']:18}" + "".join(f" {m} {lat[m]:.0f}" for m in MODES if m in lat))
     best = Counter()
     for res in results.values():
         for det in res["details"]:

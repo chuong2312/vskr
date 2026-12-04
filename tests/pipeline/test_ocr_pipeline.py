@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import sys
@@ -314,3 +315,71 @@ class TestOcrGroupLines(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestIngestSlideSteps(unittest.TestCase):
+    """Chuỗi slides -> slide_ocr -> slide_classify -> code_text khi ingest (giả lập, không cần GPU)."""
+
+    def _cfg(self, temp_dir, ingest=True, has_video=True):
+        vdir = Path(temp_dir) / "videos" / "vid1"
+        vdir.mkdir(parents=True)
+        (vdir / "meta.json").write_text(json.dumps({"has_video_file": has_video}), encoding="utf-8")
+        return {"paths": {"data_dir": temp_dir}, "code_text": {"ingest": ingest}, "slide_change": {"method": "knn"}}
+
+    def _run(self, cfg, fail_step=None, warnings=None):
+        from vskr.api import handlers
+
+        calls = []
+
+        def fake_change(_cfg, video_id, force=False, method=None):
+            calls.append(("slides", video_id, method, handlers.runtime._gpu_model_lock.locked()))
+            if fail_step == "slides":
+                raise RuntimeError("ffmpeg")
+
+        def fake_step(_cfg, step, ids, force=False):
+            calls.append((step, ids[0], os.environ.get("VSKR__SLIDE_CHANGE__METHOD"), handlers.runtime._gpu_model_lock.locked()))
+            if step == fail_step:
+                raise steps.StepUnavailable("no venv")
+
+        with mock.patch("vskr.pipeline.slide_change.run", side_effect=fake_change), \
+             mock.patch("vskr.pipeline.steps.run_step", side_effect=fake_step), \
+             self.assertLogs(level="WARNING") if fail_step else contextlib.nullcontext():
+            handlers.jobs._run_slide_steps(cfg, "job1", "vid1", warnings if warnings is not None else [])
+        return calls
+
+    def test_steps_run_in_order_with_method_and_gpu_lock(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls = self._run(self._cfg(temp_dir))
+        self.assertEqual(calls, [
+            ("slides", "vid1", "knn", False),
+            ("slide_ocr", "vid1", "knn", True),
+            ("slide_classify", "vid1", "knn", True),
+            ("code_text", "vid1", "knn", True),
+        ])
+
+    def test_disabled_does_nothing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self.assertEqual(self._run(self._cfg(temp_dir, ingest=False)), [])
+
+    def test_audio_only_video_skips_chain(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            self.assertEqual(self._run(self._cfg(temp_dir, has_video=False)), [])
+
+    def test_failure_warns_and_skips_later_steps(self):
+        for fail, expected in [("slides", ["slides"]),
+                               ("slide_ocr", ["slides", "slide_ocr"]),
+                               ("slide_classify", ["slides", "slide_ocr", "slide_classify"]),
+                               ("code_text", ["slides", "slide_ocr", "slide_classify", "code_text"])]:
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as temp_dir:
+                warnings = []
+                calls = self._run(self._cfg(temp_dir), fail_step=fail, warnings=warnings)
+                self.assertEqual([c[0] for c in calls], expected)
+                self.assertEqual(len(warnings), 1)
+                self.assertFalse(handlers_lock_locked())
+
+
+def handlers_lock_locked():
+    """Khoá GPU phải được nhả sau khi một bước lỗi."""
+    from vskr.api import handlers
+
+    return handlers.runtime._gpu_model_lock.locked()

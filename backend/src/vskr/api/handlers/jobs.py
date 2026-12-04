@@ -129,7 +129,7 @@ def restore_jobs():
 def _process_ingest_job(job_id, source):
     """Chạy một tác vụ trên luồng xử lý, rồi dựng lại chỉ mục.
 
-    Tài liệu: đọc và chia mục. Video: tải hoặc ghi nhận file, dò cảnh, ASR, rồi OCR/VLM. Hạn mức theo
+    Tài liệu: đọc và chia mục. Video: tải hoặc ghi nhận file, dò cảnh, ASR, OCR/VLM, rồi các bước slide/code. Hạn mức theo
     vai trò (``source["limits"]``) ghi đè mục ``ingest`` trong cấu hình của tác vụ; các bước dùng GPU
     chạy dưới ``_gpu_model_lock``.
     """
@@ -186,6 +186,7 @@ def _process_ingest_job(job_id, source):
             if not (vdir / "transcript.json").is_file():
                 raise RuntimeError("ASR chưa tạo transcript; kiểm tra file audio và cấu hình ASR.")
             _run_visual_steps(cfg, job_id, video_id, warnings)
+            _run_slide_steps(cfg, job_id, video_id, warnings)
 
         _update_job(job_id, phase="index", message="Đang chia đoạn và lập chỉ mục…")
         _rebuild_index(cfg, job_id=job_id)
@@ -254,6 +255,49 @@ def _run_visual_steps(cfg, job_id, video_id, warnings):
         except Exception as exc:
             logging.warning("%s step failed for %s (%s: %s)", step.upper(), video_id, type(exc).__name__, exc)
             warnings.append(failed)
+
+
+def _run_slide_steps(cfg, job_id, video_id, warnings):
+    """Dò trạng thái slide, OCR slide, phân loại nhóm, chép chữ code (khi ``code_text.ingest`` bật).
+
+    Chạy theo thứ tự ``slides`` -> ``slide_ocr`` -> ``slide_classify`` -> ``code_text``, mỗi bước cần kết quả
+    của bước trước. Một bước lỗi chỉ thêm cảnh báo và bỏ các bước sau; lập chỉ mục vẫn chạy từ dữ liệu có
+    sẵn. Video không có file video (chỉ có transcript) thì bỏ qua cả chuỗi. Bước dò slide chỉ dùng CPU nên
+    không giữ ``_gpu_model_lock``; ba bước còn lại dùng Qwen/EasyOCR nên chạy dưới khoá đó.
+    """
+    if not cfg["code_text"]["ingest"]:
+        return
+    meta = read_json(video_dir(cfg, video_id) / "meta.json")
+    if not meta.get("has_video_file"):
+        return
+    from ...pipeline import slide_change
+    from ...pipeline.slide_ocr import run_methods
+
+    method = cfg["slide_change"]["method"]
+    try:
+        _update_job(job_id, phase="slides", message="Đang dò trạng thái slide trên màn hình…")
+        slide_change.run(cfg, video_id, method=method)
+    except Exception as exc:
+        logging.warning("Slide detection failed for %s (%s: %s)", video_id, type(exc).__name__, exc)
+        warnings.append("Không dò được trạng thái slide; bỏ qua chữ slide và chữ code, phần còn lại vẫn được lập chỉ mục.")
+        return
+    steps = [
+        ("slide_ocr", "Đang đọc chữ trên slide (OCR)…",
+         "Không đọc được chữ trên slide; bỏ qua phân loại và chữ code, phần còn lại vẫn được lập chỉ mục."),
+        ("slide_classify", "Đang phân loại màn hình slide/code/terminal…",
+         "Không phân loại được màn hình; bỏ qua chữ code, phần còn lại vẫn được lập chỉ mục."),
+        ("code_text", "Đang chép nguyên văn màn hình code…",
+         "Không chép được chữ code; phần còn lại vẫn được lập chỉ mục."),
+    ]
+    for step, running, failed in steps:
+        try:
+            _update_job(job_id, phase=step, message=running)
+            with _gpu_model_lock:
+                run_methods(cfg, [video_id], [method], step=step)
+        except Exception as exc:
+            logging.warning("%s step failed for %s (%s: %s)", step, video_id, type(exc).__name__, exc)
+            warnings.append(failed)
+            return
 
 
 def _rebuild_index(cfg=None, job_id=None):

@@ -32,7 +32,7 @@ lại với code ngày 2026-11-20. Cột "Vị trí" ghi tên hàm thay cho số
 - Kiểm tra URL báo lỗi `UnsafeUrlError` và không còn phụ thuộc FastAPI; API vẫn trả 400 với thông báo cũ (PR #15).
 - Giới hạn upload, import câu hỏi, hỏi đáp và địa chỉ Ollama chỉ còn nằm trong `configs/models.yaml`
   (PR #15 và PR sửa lỗi nhỏ ngày 2026-11-20).
-- Phiên admin và job được lưu ra đĩa (`data/admin_sessions.sqlite3`, `data/jobs.sqlite3`). DB phiên chỉ giữ băm SHA-256 của token (token thô nằm trong cookie HttpOnly), cùng CSRF và mốc thời gian; hạn 8 giờ/60 phút giữ nguyên, đăng xuất và hết hạn xoá bản ghi. Hệ quả: ai đọc được thư mục `data/` thấy được CSRF của phiên còn hạn nhưng không dùng được phiên nếu thiếu token; phiên không còn bị thu hồi khi restart, muốn thu hồi hết thì xoá file DB. Bản ghi job giữ cả nguồn (URL, đường dẫn file), nên file này cũng cần quyền đọc hạn chế như phần còn lại của `data/`.
+- Phiên admin và job được lưu ra đĩa (`data/admin_sessions.sqlite3`, `data/jobs.sqlite3`, quyền 0600). DB phiên chỉ giữ băm SHA-256 của token (token thô nằm trong cookie HttpOnly), cùng CSRF, mốc thời gian và dấu của cấu hình admin (tên đăng nhập + hash mật khẩu): đổi mật khẩu thì mọi phiên cũ mất hiệu lực, kể cả phiên đang trong bộ đệm. Hạn 8 giờ/60 phút giữ nguyên; `last_seen` ghi xuống DB tối đa mỗi phút một lần; DB lỗi thì từ chối phiên; đăng xuất xoá trong DB trước. Ai đọc được `data/` thấy CSRF của phiên còn hạn (vô dụng nếu không có token phiên) và URL/đường dẫn nguồn trong bản ghi job. Muốn thu hồi mọi phiên thì đổi mật khẩu hoặc xoá `data/admin_sessions.sqlite3`. Job đang xoá dở lúc server tắt thành lỗi chỉ xoá lại được, không thử lại.
 - Cookie người học được xoá với cùng thuộc tính `SameSite=Strict` như lúc đặt.
 
 ### Đã xác minh trong đợt review

@@ -129,7 +129,7 @@ async function loadTasks() {
     const jobs = await response.json();
     if (!response.ok) throw new Error(jobs.detail || response.statusText);
     if (!jobs.length) {
-      list.innerHTML = `<p class="hint">Chưa có tác vụ trong phiên server này.</p>`;
+      list.innerHTML = `<p class="hint">Chưa có tác vụ nào.</p>`;
       status.textContent = "";
       return;
     }

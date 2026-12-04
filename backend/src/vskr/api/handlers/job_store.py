@@ -2,22 +2,30 @@
 
 ``runtime._jobs`` vẫn là bộ nhớ đệm đang dùng; mỗi lần job đổi trạng thái thì module này ghi lại cả bản
 ghi (kể cả các trường nội bộ bắt đầu bằng ``_``). Mỗi thao tác mở kết nối riêng và đóng ngay, không lồng
-nhau. Khi server khởi động, job đang chờ hoặc đang chạy được đổi sang lỗi (không chạy tiếp job dở).
+nhau. Khi server khởi động, job đang chờ hoặc đang chạy được đổi sang lỗi (không chạy tiếp job dở); job đang
+xoá dở cũng thành lỗi nhưng không được thử lại (thử lại sẽ tải lại thứ admin đang muốn xoá), chỉ xoá lại được.
+File DB có quyền 0600 vì chứa URL và đường dẫn nguồn.
 """
 import json
 import logging
+import os
 import sqlite3
 
 from ...config import data_dir, load_config
 
 RESTART_ERROR = "ServerRestarted"
 RESTART_MESSAGE = "Server đã khởi động lại khi job đang chạy; bấm Thử lại."
+DELETE_INTERRUPTED_ERROR = "DeleteInterrupted"
+DELETE_INTERRUPTED_MESSAGE = "Server đã khởi động lại khi đang xoá tác vụ này; bấm Xoá để xoá nốt."
 
 
 def _connect() -> sqlite3.Connection:
     root = data_dir(load_config())
     root.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(root / "jobs.sqlite3", timeout=10)
+    path = root / "jobs.sqlite3"
+    if not path.exists():
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    conn = sqlite3.connect(path, timeout=10)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS jobs ("
         "seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT UNIQUE NOT NULL, owner_id TEXT, "
@@ -76,7 +84,13 @@ def load_jobs() -> list[dict]:
             job = json.loads(data)
         except ValueError:
             continue
-        if job.get("status") in ("queued", "running", "deleting"):
+        if not isinstance(job, dict) or not job.get("job_id"):
+            continue  # bản ghi sai dạng: bỏ qua, không làm hỏng việc khởi động
+        if job.get("status") == "deleting":
+            job.update(status="error", phase="error", message=DELETE_INTERRUPTED_MESSAGE,
+                       _error=DELETE_INTERRUPTED_ERROR, _error_detail="")
+            save_job(job)
+        elif job.get("status") in ("queued", "running"):
             job.update(status="error", phase="error", message=RESTART_MESSAGE,
                        _error=RESTART_ERROR, _error_detail="")
             save_job(job)

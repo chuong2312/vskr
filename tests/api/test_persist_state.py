@@ -102,6 +102,39 @@ class TestAdminSessionPersistence(PersistStateBase):
         self.reset_ram()
         self.assertIsNotNone(auth.get_session(token, now=later + auth.IDLE_TTL - 10))
 
+    def test_changing_the_admin_password_invalidates_old_sessions(self):
+        token, _session = auth.create_session()
+        self.assertIsNotNone(auth.get_session(token))  # đang nằm trong bộ đệm
+        with mock.patch.dict(os.environ, {"VSKR_ADMIN_PASSWORD_HASH": hash_password("mat-khau-moi-456")}):
+            self.assertIsNone(auth.get_session(token))  # bộ đệm cũng phải kiểm dấu cấu hình
+            self.reset_ram()
+            self.assertIsNone(auth.get_session(token))  # và sau khi khởi động lại
+        with sqlite3.connect(self.tmp / "admin_sessions.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM admin_sessions").fetchone()[0], 0)
+
+    def test_last_seen_is_written_at_most_once_a_minute(self):
+        token, session = auth.create_session()
+        start = session["created"]
+        auth.get_session(token, now=start + 30)
+        with sqlite3.connect(self.tmp / "admin_sessions.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT last_seen FROM admin_sessions").fetchone()[0], start)
+        auth.get_session(token, now=start + auth.LAST_SEEN_WRITE_INTERVAL + 1)
+        with sqlite3.connect(self.tmp / "admin_sessions.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT last_seen FROM admin_sessions").fetchone()[0],
+                             start + auth.LAST_SEEN_WRITE_INTERVAL + 1)
+
+    def test_database_errors_reject_the_session(self):
+        token, _session = auth.create_session()
+        self.reset_ram()
+        with mock.patch.object(auth, "_sessions_db", side_effect=sqlite3.OperationalError("disk I/O error")), \
+             self.assertLogs(level="ERROR"):
+            self.assertIsNone(auth.get_session(token))
+
+    def test_session_database_is_private(self):
+        auth.create_session()
+        self.assertEqual((self.tmp / "admin_sessions.sqlite3").stat().st_mode & 0o777, 0o600)
+
+
 
 class TestJobPersistence(PersistStateBase):
     """Job được ghi vào SQLite; khởi động lại thì job dở thành lỗi và thử lại được."""
@@ -144,6 +177,46 @@ class TestJobPersistence(PersistStateBase):
         handlers.jobs.delete_job("j-del")
         self.reset_ram()
         self.assertEqual(handlers.jobs.restore_jobs(), 0)
+
+    def test_corrupted_job_database_does_not_stop_startup(self):
+        (self.tmp / "jobs.sqlite3").write_bytes(b"day khong phai sqlite" * 10)
+        with self.assertLogs(level="ERROR"):
+            self.assertEqual(handlers.jobs.restore_jobs(), 0)
+
+    def test_malformed_rows_are_skipped(self):
+        handlers.runtime._jobs["j-ok"] = {"job_id": "j-ok", "status": "done", "_source": {"kind": "url"}}
+        handlers.jobs.job_store.save_job(handlers.runtime._jobs["j-ok"])
+        with sqlite3.connect(self.tmp / "jobs.sqlite3") as db:
+            db.execute("INSERT INTO jobs (job_id, data) VALUES ('hong-1', 'khong phai json')")
+            db.execute("INSERT INTO jobs (job_id, data) VALUES ('hong-2', '[1, 2]')")
+        self.reset_ram()
+        self.assertEqual(handlers.jobs.restore_jobs(), 1)
+
+    def test_interrupted_delete_becomes_error_that_cannot_be_retried(self):
+        handlers.runtime._jobs["j-x"] = {"job_id": "j-x", "status": "deleting", "_source": {"kind": "url", "url": "u"}}
+        handlers.jobs.job_store.save_job(handlers.runtime._jobs["j-x"])
+        self.reset_ram()
+        handlers.jobs.restore_jobs()
+        job = handlers.jobs.get_job("j-x")
+        self.assertEqual(job["status"], "error")
+        self.assertIn("Xoá", job["message"])
+        with self.assertRaises(handlers.jobs.HTTPException) as ctx:
+            handlers.jobs.retry_job("j-x")
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_delete_records_the_deleting_state(self):
+        handlers.runtime._jobs["j-d"] = {"job_id": "j-d", "status": "error", "_source": {"kind": "url"}}
+        handlers.jobs.job_store.save_job(handlers.runtime._jobs["j-d"])
+        seen = []
+        original = handlers.jobs.job_store.save_job
+        with mock.patch.object(handlers.jobs.job_store, "save_job", side_effect=lambda job: (seen.append(job["status"]), original(job))):
+            handlers.jobs.delete_job("j-d")
+        self.assertIn("deleting", seen)
+
+    def test_job_database_is_private(self):
+        handlers.runtime._jobs["j-p"] = {"job_id": "j-p", "status": "done"}
+        handlers.jobs.job_store.save_job(handlers.runtime._jobs["j-p"])
+        self.assertEqual((self.tmp / "jobs.sqlite3").stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":

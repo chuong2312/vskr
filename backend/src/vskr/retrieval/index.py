@@ -102,6 +102,8 @@ def chunk_signature(chunk_cfg):
     if not signature.get("use_code_text", False):
         for key in CODE_TEXT_KEYS:
             signature.pop(key, None)
+    else:
+        signature.setdefault("code_text_replaces_ocr", False)  # khoá vắng mặt (bản trước khi có khoá này) là tắt
     return signature
 
 
@@ -233,7 +235,8 @@ def build(cfg, embedder, progress=None, output_dir=None):
             if not cfile.is_file():
                 print(f"[index] {vid}: chưa có {cfile.name}; không có chữ code từ Qwen")
             if ch.get("code_text_replaces_ocr"):
-                # Màn hình code: bỏ dòng EasyOCR trong khoảng thời gian của nhóm code, dùng chữ Qwen chép thay.
+                # Màn hình code: bỏ dòng EasyOCR trong khoảng thời gian của nhóm code, dùng chữ Qwen chép thay. Qwen chỉ
+                # chép ảnh đại diện (bước cuối, đầy đủ nhất) nên chữ chỉ có ở bước giữa rồi mất (ví dụ cuộn trang) sẽ mất.
                 screen_rows = [r for r in screen_rows
                                if not any(r["end"] > c["start"] and r["start"] < c["end"] for c in code_extras)]
         extras = screen_rows + captions + code_extras

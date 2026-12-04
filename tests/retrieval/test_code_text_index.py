@@ -70,6 +70,16 @@ class TestCodeTextIndex(unittest.TestCase):
         self.assertIn("CREATE DATABASE SQLDBQuery1", text)
         self.assertIn("Microsoft SQL Server Management Studio", text)
 
+    def test_replace_has_no_effect_without_code_text(self):
+        v1 = video_dir(self.cfg, "v1")
+        write_json(v1 / "screen_text.json", [{"start": 65, "end": 95, "text": "CREAIE DATABASE", "type": "ocr"}])
+        (v1 / "code_text.diff.json").unlink()
+        for chunk in ({"use_code_text": False, "code_text_replaces_ocr": True},  # replaces bật nhưng chữ code tắt
+                      {"use_code_text": True, "code_text_method": "diff", "code_text_replaces_ocr": True}):  # thiếu file
+            with self.subTest(chunk=chunk):
+                _info, idx, _log = self._build(use_screen_text=True, **chunk)
+                self.assertIn("CREAIE DATABASE", " ".join(c["text"] for c in idx.chunks))
+
     def test_invalid_method_is_refused(self):
         with self.assertRaises(ValueError):
             self._build(use_code_text=True, code_text_method="abc")
@@ -84,6 +94,8 @@ class TestCodeTextIndex(unittest.TestCase):
         self.assertNotEqual(chunk_signature(on), chunk_signature(dict(on, code_text_method="knn")))
         self.assertNotEqual(chunk_signature(on), chunk_signature(dict(on, code_text_replaces_ocr=True)))
         self.assertEqual(chunk_signature(off), chunk_signature(dict(off, code_text_replaces_ocr=True)))
+        legacy_on = {k: v for k, v in on.items() if k != "code_text_replaces_ocr"}
+        self.assertEqual(chunk_signature(legacy_on), chunk_signature(dict(on, code_text_replaces_ocr=False)))
 
 
 if __name__ == "__main__":

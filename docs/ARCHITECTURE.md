@@ -36,7 +36,7 @@ flowchart TB
         c_service["service.py + qa.py<br/>tìm kiếm rồi gọi LLM, gắn trích dẫn"]
     end
 
-    s_data[("data/<br/>videos, documents, index, eval,<br/>accounts.sqlite3, audit.jsonl")]
+    s_data[("data/<br/>videos, documents, index, eval,<br/>accounts.sqlite3, audit.jsonl (xoay vòng)")]
     x_ollama["Ollama · qwen3.5:4b<br/>localhost:11434"]
 
     u_learner -->|HTTP + cookie phiên| a_public

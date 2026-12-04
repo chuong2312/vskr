@@ -167,3 +167,7 @@ llm:
   context_packing: extract
   keep_alive: 30s              # nhả RAM/VRAM sớm sau khi trả lời
   timeout_s: 300
+
+audit:
+  max_bytes: 5000000         # file audit.jsonl chạm ngưỡng này (byte) thì xoay vòng sang audit.jsonl.1
+  keep: 3                    # số bản cũ giữ lại (audit.jsonl.1 ... .3); bản cũ hơn bị xoá

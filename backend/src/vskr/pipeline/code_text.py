@@ -14,7 +14,12 @@ và có chặn lặp (DECISIONS 2026-12-05).
 label, lines}``. ``vskr index`` gắn các dòng này vào đoạn theo thời gian khi ``chunk.use_code_text: true``.
 
 Chặn lặp: trong lúc sinh, dừng khi ``REPEAT_STOP`` dòng cuối giống hệt nhau; sau đó chỉ giữ tối đa
-``code_text.max_repeat`` dòng giống nhau liên tiếp. Yêu cầu viết bằng tiếng Anh như bước ``vlm``; model và cách nạp
+``code_text.max_repeat`` dòng giống nhau liên tiếp. Giới hạn đã biết (review 2026-12-05):
+- màn hình thật có từ ``REPEAT_STOP`` dòng giống nhau liên tiếp (ví dụ ``GO``, bảng nhiều dòng ``NULL``) sẽ bị dừng
+  sớm, phần còn lại của ảnh không được chép;
+- vòng lặp dòng rất dài (6 dòng không vừa khoảng 400 token cuối) hoặc lặp xen kẽ (ABAB) không bị bắt, nên chạy tới
+  hết ``max_new_tokens``;
+- thụt đầu dòng của code bị bỏ, vì chỉ dùng để tìm kiếm. Yêu cầu viết bằng tiếng Anh như bước ``vlm``; model và cách nạp
 lấy từ mục ``vlm``. Bước chạy trong venv của mục ``code_text`` (mặc định ``.venv-vlm``) qua ``pipeline.steps.run_step``.
 Đây là bước thử nghiệm, chạy tay bằng ``vskr code_text --video <id> [--method diff]``.
 """
@@ -146,6 +151,9 @@ def run(cfg, video_ids=None, force=False):
             continue
         label_of = {row["group_id"]: row["label"] for row in kinds.get("groups", [])}
         targets = [g for g in groups if not g.get("blank") and label_of.get(g["id"]) in labels]
+        unknown = sum(1 for g in groups if label_of.get(g["id"]) == "unknown")
+        if unknown:
+            print(f"[code_text] {video_id}: {unknown} nhóm có nhãn unknown (slide_classify không chắc), không chép")
         signature = source_signature(targets, vcfg, ccfg)
         out = code_text_path(vdir, method)
         cached = read_json(out) if out.is_file() and not force else None

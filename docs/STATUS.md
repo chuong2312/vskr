@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-05): hướng (a) chép màn hình code bằng Qwen đã làm và đo; ba việc nền có PR riêng.** Chủ dự án chọn (a) (DECISIONS 2026-12-05): `vskr code_text`, `chunk.use_code_text`, `chunk.code_text_replaces_ocr`, mặc định tắt. Kết quả ở mục "Đo thêm 2026-12-05 (đợt 3)" ngay dưới: chỉ thay EasyOCR trên màn hình code cho Recall@5 / MRR 0,94 / 0,81 so với 0,92 / 0,79 (hơn 1 câu). PR riêng: CI (#38), xoay vòng audit kèm sửa lỗi 500 khi admin duyệt mức hiển thị (#39), cookie khách hết hạn phía server (#40). Chờ chủ dự án gộp, quyết có bật chữ code không, và kiểm mẫu các bản nháp do agent làm. Việc kế tiếp theo ROADMAP mục 9: SenOCR-Vi cho slide và sơ đồ (cần duyệt tải) → reranker → chia chương.
+**Việc hiện tại (2026-12-05): hướng (a) và ba việc nền đã gộp (#38 CI, #39 xoay vòng audit + sửa lỗi 500 khi admin duyệt mức hiển thị, #40 cookie khách hết hạn phía server, #41 `vskr code_text`); PR #42 (phiên admin và job không mất khi khởi động lại) chờ gộp.** Chữ code của Qwen vẫn tắt (`chunk.use_code_text: false`): chủ dự án quyết có bật không (cùng `code_text_replaces_ocr: true`, rồi `vskr index`). Chờ chủ dự án: duyệt 15 câu hỏi nháp về code (`data/eval/drafts/code-review.md`), kiểm mẫu các bản nháp do agent làm, cho phép tải SenOCR-Vi (~4 GB) và reranker (~2,3 GB). Việc kế tiếp theo ROADMAP mục 9: SenOCR-Vi cho slide và sơ đồ → reranker → chia chương.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -172,12 +172,12 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 2. Phía sinh câu trả lời, bước 2: kiểm chi tiết kỹ thuật không có trong nguồn và gắn dòng cảnh báo (sau khi chốt PR #24)
 3. Các bước nâng cấp trong [ROADMAP.md](ROADMAP.md) mục 9, theo bản lọc ngày 2026-12-04: chia đoạn theo slide (PR C) → so bộ đọc chữ slide → reranker → chia chương + bộ chọn đường local/Gemini → đồ thị trạng thái v2 + khái niệm kiểu LinearRAG → tầng đóng gói → đánh giá 4 cách. Kế hoạch tìm kiếm đã duyệt ngày 2026-11-22 (chia tập chỉnh/tập đo, convex combination, Contextual Retrieval, reranker) vẫn giữ
 4. Thêm video và câu hỏi: câu không có đáp án (để hiệu chỉnh `min_vector_score`), câu về đoạn code OCR đọc sai
-5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2): đã làm ở PR #40, chờ gộp
+5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2): đã xong (#40)
 6. Tách `web/user/app.js` và `web/admin/admin.js` (cần thử tay trên trình duyệt); trang người học còn ghi cứng 500 ký tự
-7. CI chạy test tự động trên GitHub: đã làm ở PR #38 (GitHub Actions, chạy xanh khoảng 1 phút), chờ gộp
-8. Job và phiên admin không mất khi khởi động lại server: lưu vào SQLite trong `data/`; job đang chạy lúc tắt server thì chuyển thành lỗi để bấm thử lại
+7. CI chạy test tự động trên GitHub: đã xong (#38, GitHub Actions, khoảng 1 phút mỗi lần)
+8. Job và phiên admin không mất khi khởi động lại server: PR #42 chờ gộp (SQLite riêng, phiên gắn với mật khẩu admin, job dở thành lỗi để thử lại)
 9. Nút 👍/👎 cho câu trả lời của người học (route mới `/api/feedback`, ghi vào `docs/ACCESS_MATRIX.md`), không lưu IP
-10. Giới hạn dung lượng `data/audit.jsonl`: đã làm ở PR #39 (kèm sửa lỗi 500 khi admin duyệt mức hiển thị), chờ gộp
+10. Giới hạn dung lượng `data/audit.jsonl`: đã xong (#39)
 
 Mục 7–10 lấy từ nhánh cũ `feat/vskr-hardening` (2026-11-14). Phần còn lại của nhánh đó đã được làm lại trong `main`; code của nhánh viết cho cấu trúc thư mục cũ nên không dùng lại được, phải viết lại. Nhánh đã xoá ngày 2026-12-04 (commit `010519f`).
 

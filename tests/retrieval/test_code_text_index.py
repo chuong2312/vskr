@@ -57,6 +57,19 @@ class TestCodeTextIndex(unittest.TestCase):
         self.assertNotIn("SQLDBQuery1", next(c for c in idx.chunks if c["video_id"] == "v1" and c["start"] < 60)["text"])
         self.assertIn("v2: chưa có code_text.diff.json", log)
 
+    def test_code_text_can_replace_easyocr_only_on_code_screens(self):
+        v1 = video_dir(self.cfg, "v1")
+        write_json(v1 / "screen_text.json", [
+            {"start": 65, "end": 95, "text": "CREAIE DATABASE SQLDBQuerv1", "type": "ocr"},  # EasyOCR đọc sai trên màn hình code
+            {"start": 5, "end": 30, "text": "Microsoft SQL Server Management Studio", "type": "ocr"},  # ngoài nhóm code: giữ
+        ])
+        _info, idx, _log = self._build(use_code_text=True, code_text_method="diff", code_text_replaces_ocr=True,
+                                       use_screen_text=True)
+        text = " ".join(c["text"] for c in idx.chunks if c["video_id"] == "v1")
+        self.assertNotIn("CREAIE", text)
+        self.assertIn("CREATE DATABASE SQLDBQuery1", text)
+        self.assertIn("Microsoft SQL Server Management Studio", text)
+
     def test_invalid_method_is_refused(self):
         with self.assertRaises(ValueError):
             self._build(use_code_text=True, code_text_method="abc")
@@ -69,6 +82,8 @@ class TestCodeTextIndex(unittest.TestCase):
         self.assertEqual(chunk_signature(off), chunk_signature(dict(off, code_text_method="knn")))
         self.assertNotEqual(chunk_signature(on), chunk_signature(off))
         self.assertNotEqual(chunk_signature(on), chunk_signature(dict(on, code_text_method="knn")))
+        self.assertNotEqual(chunk_signature(on), chunk_signature(dict(on, code_text_replaces_ocr=True)))
+        self.assertEqual(chunk_signature(off), chunk_signature(dict(off, code_text_replaces_ocr=True)))
 
 
 if __name__ == "__main__":

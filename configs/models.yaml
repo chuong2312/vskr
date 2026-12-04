@@ -135,6 +135,7 @@ chunk:
   slide_window_s: 50         # slide nói lâu hơn mức này thì cắt tiếp bằng cửa sổ trượt (chồng overlap_s)
   use_code_text: false       # thêm chữ Qwen chép từ màn hình code (code_text.<cách dò>.json, vskr code_text) vào đoạn; thử nghiệm
   code_text_method: diff     # cách dò của code_text khi use_code_text: true (diff | knn)
+  code_text_replaces_ocr: false  # true: trong khoảng thời gian của nhóm code, bỏ chữ EasyOCR và chỉ dùng chữ Qwen
   use_screen_text: true      # index các file screen_text.json (OCR) và captions.json (VLM) nếu có
   screen_text_filter:        # lọc chữ rác OCR lúc lập chỉ mục; screen_text.json gốc giữ nguyên
     enabled: true

@@ -79,7 +79,7 @@ SLIDE_UNITS = ("group", "state")
 # Khoá của mục ``chunk`` chỉ dùng khi chia theo slide (``mode: slide``).
 SLIDE_CHUNK_KEYS = ("slide_method", "slide_unit", "slide_window_s")
 # Khoá của mục ``chunk`` chỉ dùng khi thêm chữ Qwen chép từ màn hình code (``use_code_text: true``).
-CODE_TEXT_KEYS = ("use_code_text", "code_text_method")
+CODE_TEXT_KEYS = ("use_code_text", "code_text_method", "code_text_replaces_ocr")
 
 
 def slide_files(method):
@@ -217,20 +217,26 @@ def build(cfg, embedder, progress=None, output_dir=None):
             print(f"[index] bỏ qua {vid}: chưa có transcript.json")
             continue
         segs = read_json(tp)["segments"]
-        extras = []
+        screen_rows, captions = [], []
         if ch.get("use_screen_text", True):
-            extras.extend(_screen_text(vid, vdir, ch.get("screen_text_filter") or {}))
+            screen_rows = _screen_text(vid, vdir, ch.get("screen_text_filter") or {})
             if (vdir / "captions.json").is_file():
-                extras.extend(read_json(vdir / "captions.json"))
+                captions = read_json(vdir / "captions.json")
+        code_extras = []
         if use_code_text:
             from ..pipeline.code_text import code_text_path
 
             cfile = code_text_path(vdir, ch["code_text_method"])
             rows = [row for row in read_json(cfile).get("rows", []) if row.get("text")] if cfile.is_file() else []
-            extras.extend({"start": row["start"], "end": row["end"], "text": row["text"], "type": "code"} for row in rows)
+            code_extras = [{"start": row["start"], "end": row["end"], "text": row["text"], "type": "code"} for row in rows]
             code_rows[vid] = len(rows)
             if not cfile.is_file():
                 print(f"[index] {vid}: chưa có {cfile.name}; không có chữ code từ Qwen")
+            if ch.get("code_text_replaces_ocr"):
+                # Màn hình code: bỏ dòng EasyOCR trong khoảng thời gian của nhóm code, dùng chữ Qwen chép thay.
+                screen_rows = [r for r in screen_rows
+                               if not any(r["end"] > c["start"] and r["start"] < c["end"] for c in code_extras)]
+        extras = screen_rows + captions + code_extras
         if not extras:
             extras = None
         how = None

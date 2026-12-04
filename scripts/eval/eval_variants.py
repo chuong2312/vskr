@@ -13,7 +13,8 @@ thật và không sửa file nào trong data/videos. Kết quả in ra là Recal
 Các biến thể ``slide_*`` dùng cùng nguồn với ``ocr_vlm``, chỉ khác cách chia đoạn (``chunk.mode: slide``),
 nên so với ``ocr_vlm``. Video chưa có dữ liệu slide thì vẫn chia theo cảnh; báo cáo ghi số video thật sự
 được chia theo slide và độ dài đoạn trung bình. ``ocr_vlm_code`` thêm chữ Qwen chép từ màn hình code
-(``vskr code_text``), ``vlm_code`` dùng chữ đó thay hẳn EasyOCR.
+(``vskr code_text``), ``vlm_code`` dùng chữ đó thay hẳn EasyOCR, ``ocr_code_route`` chỉ thay EasyOCR trong khoảng
+thời gian của nhóm code (màn hình khác giữ EasyOCR).
 
 Mặc định không gọi Ollama để trích quan hệ cho đồ thị (thêm --relations để bật), vì đầu ra của
 LLM thay đổi giữa các lần dựng và sẽ làm nhiễu phép so sánh giữa các biến thể.
@@ -56,11 +57,14 @@ for _method in ("diff", "knn"):
 CODE_FILES = ("code_text.diff.json",)
 VARIANTS["ocr_vlm_code"] = (OCR_FILES + ("captions.json",) + CODE_FILES, {"use_code_text": True, "code_text_method": "diff"})
 VARIANTS["vlm_code"] = (("captions.json",) + CODE_FILES, {"use_code_text": True, "code_text_method": "diff"})
+# Định tuyến: màn hình code dùng chữ Qwen thay EasyOCR, màn hình khác giữ EasyOCR.
+VARIANTS["ocr_code_route"] = (OCR_FILES + ("captions.json",) + CODE_FILES,
+                              {"use_code_text": True, "code_text_method": "diff", "code_text_replaces_ocr": True})
 VARIANT_LABELS = {"transcript": "chỉ transcript", "ocr_raw": "+ OCR chưa lọc", "ocr": "+ OCR",
                   "vlm": "+ VLM", "ocr_vlm": "+ OCR + VLM", "ocr_vlm_persistent": "+ OCR + VLM, lọc thêm",
                   "slide_group_diff": "nhóm slide diff", "slide_group_knn": "nhóm slide knn",
                   "slide_state_diff": "trạng thái diff", "slide_state_knn": "trạng thái knn",
-                  "ocr_vlm_code": "OCR+VLM+code", "vlm_code": "VLM+code"}
+                  "ocr_vlm_code": "OCR+VLM+code", "vlm_code": "VLM+code", "ocr_code_route": "code thay OCR"}
 REQUIRED_EXTRAS = ("screen_text.json", "captions.json")
 GROUP_LABELS = {"spoken": "lời nói", "screen": "màn hình", "figure": "hình vẽ",
                 "unspecified": "chưa gắn", "all": "tất cả"}

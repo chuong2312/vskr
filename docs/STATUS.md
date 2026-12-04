@@ -63,6 +63,27 @@
   - File: `data/eval/drafts/answer-reviews-ai-2026-12-05.{jsonl,md}`, `data/eval/slides/user-4a6f11cb6615.agent.json`,
     `user-4a6f11cb6615.screen.agent.json`, `user-4a6f11cb6615.agent-notes.md`, `*.agent.eval.json`. File nhãn và kết quả đo cũ của chủ
     dự án giữ nguyên.
+- **Đo thêm 2026-12-05 (đợt 2), cũng do agent độc lập gán nhãn và chép chữ (bản nháp):**
+  - **Video gõ code SQL Server, 10 phút đầu** (agent ghi 31 lần đổi: 7 slide mới, 24 thêm nội dung; khi gõ liên tục chỉ ghi một
+    nhãn cho mỗi đợt gõ, nhiều nhãn chỉ chắc trong khoảng ±4 giây): `diff` P 0,51 · R 0,65 · F1 0,57 (39 lần dò, phần lớn dò thừa là
+    thay đổi nhỏ lúc gõ trong hộp thoại và gõ chú thích); `knn` P 0,75 · R 0,29 · F1 0,42 (bỏ sót phần lớn lúc gõ). Sau gộp OCR, so với
+    nhãn slide mới: `diff` F1 0,20, `knn` 0,50. Phân loại bằng Qwen (`vskr slide_classify` đã chạy cho video này): `diff` 14 nhóm,
+    accuracy 0,86 so với mốc "mọi nhóm là code" 0,79; `knn` 10 nhóm, accuracy 0,60, thấp hơn mốc "mọi nhóm là other" 0,70. Lỗi chủ yếu:
+    hoạt ảnh mở đầu, desktop và màn hình chờ (other) bị đoán là slide hoặc code. Cách gán nhãn lúc gõ code ảnh hưởng nhiều tới
+    Precision/Recall, nên cần nhãn đã kiểm trước khi kết luận.
+  - **EasyOCR so với chữ chép tay** (25 ảnh độ phân giải đầy đủ chọn ngẫu nhiên từ 3 video, `scripts/eval/eval_ocr_cer.py`,
+    `data/eval/ocr/`):
+
+    | Nhóm ảnh | CER nội dung | Phần sai chỉ do dấu | Tìm thấy từ |
+    |---|---|---|---|
+    | Slide tiếng Việt (Hệ điều hành, 9 ảnh) | 5,8% | 0,1% | 94% |
+    | PostgreSQL (sơ đồ tư duy, cây đối tượng, 8 ảnh) | 27,7% | 2,3% | 51% |
+    | SQL Server (code trong SSMS, 8 ảnh) | 54,3% | 1,7% | 13% |
+    | Tất cả | 25,0% | 1,5% | 61% |
+
+    EasyOCR không rớt dấu đáng kể trên slide; điểm yếu thật là chữ code nhỏ (ví dụ "CREATE" thành "CREAIE", dòng code bị nối với cây
+    Object Explorer). Bước so bộ đọc chữ (ROADMAP mục 9, bước 4) nên tập trung vào màn hình code. "CER theo dòng" (ghép một-một) là
+    53,8%, cao hơn vì EasyOCR nối các chữ cùng hàng thành một dòng.
 - **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
 - **Phần của chủ dự án:**
   - Kiểm 5 câu mẫu của bản chấm do agent: os-m2, pg-m3 (hai lần chấm khác nhau), os-01, pg-09, os-02 (chọn ngẫu nhiên), trong
@@ -71,7 +92,8 @@
     và `python scripts/eval/label_screen_kinds.py --video user-4a6f11cb6615 --every 2 --labels data/eval/slides/user-4a6f11cb6615.screen.agent.json` (cần `--every 2` vì mốc 09:42 không rơi vào ảnh 5 giây),
     xem kỹ 00:14 (slide mới hay thêm nội dung), 09:58 (thêm nội dung?), 09:38–09:40 (PowerPoint ở chế độ soạn: slide hay khác).
   - Quyết định giữ `chunk.mode: scene` làm mặc định (đề xuất ở trên).
-  - Sau đó: gán nhãn 10 phút video SQL Server (có gõ code) để đo bước gộp và bước phân loại trên video có nhiều bước thêm nội dung.
+  - Kiểm 3 ảnh của bản chép tay (đáp án OCR): `data/eval/ocr/images/img_09.jpg` (slide), `img_16.jpg` (code SSMS có chú thích tiếng Việt), `img_10.jpg` (sơ đồ tư duy), so với `data/eval/ocr/transcripts.agent.json`.
+  - Kiểm vài nhãn video SQL Server bằng `python scripts/eval/label_slide_changes.py --video user-83e07cfd67-9fec63d6b377 --labels data/eval/slides/user-83e07cfd67-9fec63d6b377.agent.json`, nhất là cách ghi nhãn lúc gõ code.
 - **Lỗi cũ chờ quyết:** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL đang bị chia đoạn 50 giây đều; đề xuất lấy đầu cảnh từ `frames.json` khi `scenes.json` hỏng (đổi điểm mốc của video này).
 - File chính: `backend/src/vskr/pipeline/slide_change.py`, `slide_ocr.py`, `slide_merge.py`, `slide_classify.py`, `scripts/eval/label_screen_kinds.py`, `scripts/eval/eval_slide_states.py`, `scripts/eval/label_slide_changes.py`, `backend/src/vskr/retrieval/chunker.py` (`make_scene_chunks`, `make_slide_chunks`), `backend/src/vskr/retrieval/index.py`.
 

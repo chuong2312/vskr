@@ -85,7 +85,7 @@ flowchart LR
 | 4 · Trích frame | ffmpeg, chạy song song | `frames/`, `frames.json` |
 | 5 · OCR | EasyOCR `vi` + `en`, gộp dòng lặp lại giữa các frame | `screen_text.json`, `ocr_info.json` |
 | 6 · VLM | Qwen2.5-VL-3B 4-bit, chỉ mô tả frame ít chữ | `captions.json`, `vlm_info.json` |
-| 7 · Lập chỉ mục | chia đoạn, lọc chữ rác OCR, E5, BM25, đồ thị (Ollama trích quan hệ) | `data/index/chunks.json`, `vectors.npy`, `knowledge_graph.json`, `index_info.json` |
+| 7 · Lập chỉ mục | chia đoạn (theo cảnh + cửa sổ 50 giây; thử nghiệm: theo slide khi `chunk.mode: slide`), lọc chữ rác OCR, E5, BM25, đồ thị (Ollama trích quan hệ) | `data/index/chunks.json`, `vectors.npy`, `knowledge_graph.json`, `index_info.json` |
 | 8 · Nạp lại | service mới thay service cũ | (trong RAM) |
 
 - OCR và VLM chạy trong tiến trình con bằng Python của `.venv-vlm`. Bước 4–6 nếu lỗi thì job chỉ ghi cảnh báo và vẫn lập chỉ mục từ lời giảng.

@@ -34,5 +34,47 @@ class TestIndexEmbeddingMismatch(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class TestIndexChunkCompatibility(unittest.TestCase):
+    """Chỉ mục dựng trước khi có chunk.mode vẫn nạp được; đổi sang chia theo slide thì phải lập lại chỉ mục."""
+
+    def setUp(self):
+        from tests.test_integration import FakeEmbedder
+        from vskr.config import video_dir
+        from vskr.retrieval import index as index_mod
+        from vskr.util import read_json, write_json
+
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.cfg = load_config()
+        self.cfg["paths"]["data_dir"] = str(self.tmp)
+        self.cfg["chunk"]["min_chars"] = 5
+        self.cfg["knowledge_graph"]["extract_relations"] = False
+        vd = video_dir(self.cfg, "v")
+        write_json(vd / "meta.json", {"video_id": "v", "title": "T", "duration": 60, "url": "u"})
+        write_json(vd / "transcript.json", {"segments": [{"start": 0, "end": 30, "text": "nội dung đủ dài để thành chunk"}]})
+        index_mod.build(self.cfg, FakeEmbedder())
+        info_path = self.tmp / "index" / "index_info.json"
+        info = read_json(info_path)
+        for key in ("mode", "slide_method", "slide_unit", "slide_window_s"):
+            info["chunk"].pop(key)  # giống chỉ mục dựng bằng bản code cũ
+        write_json(info_path, info)
+        self.embedder = FakeEmbedder()
+
+    def _service(self, cfg):
+        from vskr.service import Service
+
+        with mock.patch("vskr.service.Embedder", return_value=self.embedder):
+            return Service(cfg)
+
+    def test_old_index_loads_with_the_scene_default(self):
+        self.assertEqual(len(self._service(self.cfg).index.chunks), 1)
+
+    def test_switching_to_slide_mode_needs_a_new_index(self):
+        self.cfg["chunk"]["mode"] = "slide"
+        with self.assertRaises(RuntimeError) as cm:
+            self._service(self.cfg)
+        self.assertIn("vskr index", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

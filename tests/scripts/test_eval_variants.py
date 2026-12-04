@@ -90,6 +90,40 @@ class TestEvalVariants(unittest.TestCase):
         self.assertIn("bad: mốc sai", never)
         self.assertNotIn("btree", never)
 
+    def _write_slide_groups(self):
+        groups = [{"id": i, "start": t, "end": t + 100, "state_ids": [i], "rep_id": i, "frame_t": t + 5, "blank": False}
+                  for i, t in enumerate((0, 100, 200))]
+        write_json(video_dir(self.cfg, "v1") / "slide_groups.diff.json", {"groups": groups})
+
+    def test_slide_variants_change_only_the_chunking(self):
+        self._write_slide_groups()
+        out = StringIO()
+        with redirect_stdout(out):
+            results = run_variants(self.cfg, self.questions, ["ocr_vlm", "slide_group_diff", "slide_group_knn"],
+                                   FakeEmbedder(), self.tmp / "work")
+        slide = results["slide_group_diff"]
+        self.assertEqual(slide["chunking"], {"slide": 1})
+        self.assertEqual(results["ocr_vlm"]["chunking"], {"scene": 1})
+        self.assertEqual(slide["files_found"]["slide_groups.diff.json"], 1)
+        self.assertEqual(slide["chunks_with_visual_text"], results["ocr_vlm"]["chunks_with_visual_text"])
+        for qid in ("sp", "sc", "fg"):
+            self.assertEqual(self._top1(slide, qid), 1.0)
+        self.assertEqual(slide["mean_chunk_s"], 40.0)
+        # knn chưa có file nhóm: báo trước và vẫn chia theo cảnh.
+        self.assertIn("chưa video nào có slide_groups.knn.json", out.getvalue())
+        self.assertEqual(results["slide_group_knn"]["chunking"], {"scene": 1})
+        report = format_report(results)
+        self.assertIn("nhóm slide diff", report)
+        self.assertIn("theo slide 1/1 video", report)
+        self.assertIn("== hybrid (mặc định) ==", report)
+
+    def test_slide_variants_cover_every_detection_method(self):
+        from vskr.pipeline.slide_change import METHODS
+
+        names = [name for name in VARIANTS if name.startswith("slide_")]
+        self.assertEqual({name.rsplit("_", 1)[1] for name in names}, set(METHODS))
+        self.assertEqual(len(names), 2 * len(METHODS))  # nhóm và trạng thái cho mỗi cách dò
+
     def test_read_questions_validates_and_rejects_duplicates(self):
         path = self.tmp / "q.jsonl"
         path.write_text("\n".join(json.dumps({**q, "answer": "bỏ qua"}) for q in self.questions) + "\n",

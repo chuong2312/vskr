@@ -41,7 +41,9 @@ class Service:
         if any(built_embedding.get(key) != cfg["embedding"].get(key) for key in keys):
             raise RuntimeError("Cấu hình embedding đã đổi (tiền tố hoặc tham số mã hóa). Chạy lại: vskr index")
         built_chunk = self.index.info.get("chunk")
-        if built_chunk is not None and built_chunk != cfg["chunk"]:
+        # So phần cấu hình quyết định kết quả: chỉ mục dựng trước khi có chunk.mode vẫn nạp được.
+        same_chunking = index_mod.chunk_signature(built_chunk) == index_mod.chunk_signature(cfg["chunk"])
+        if built_chunk is not None and not same_chunking:
             raise RuntimeError("Cấu hình chia đoạn đã đổi so với chỉ mục. Chạy lại: vskr index")
         self.embedder = Embedder(cfg["embedding"])
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])

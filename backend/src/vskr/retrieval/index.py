@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from .bm25 import BM25, tokenize
-from .chunker import make_chunks, make_scene_chunks
+from .chunker import make_chunks, make_scene_chunks, make_slide_chunks
 from ..config import data_dir, index_dir, video_dir, videos_dir
 from .knowledge_graph import build_graph
 from .screen_filter import filter_screen_text, frame_height
@@ -74,6 +74,69 @@ class Index:
     graph: dict
 
 
+CHUNK_MODES = ("scene", "slide")
+SLIDE_UNITS = ("group", "state")
+# Khoá của mục ``chunk`` chỉ dùng khi chia theo slide (``mode: slide``).
+SLIDE_CHUNK_KEYS = ("slide_method", "slide_unit", "slide_window_s")
+
+
+def slide_files(method):
+    """Tên các file mà cách chia theo slide đọc: trạng thái (``vskr slides``), nhóm (``vskr slide_ocr``), loại màn hình (``vskr slide_classify``)."""
+    return (f"slide_states.{method}.json", f"slide_groups.{method}.json", f"slide_kinds.{method}.json")
+
+
+def chunk_signature(chunk_cfg):
+    """Phần cấu hình chia đoạn quyết định kết quả, để so chỉ mục đã dựng với cấu hình hiện tại.
+
+    Chỉ mục dựng trước khi có khoá ``mode`` được coi là ``scene``. Khi không chia theo slide, các khoá
+    ``slide_*`` không ảnh hưởng tới kết quả nên không được so.
+    """
+    signature = dict(chunk_cfg or {})
+    if signature.get("mode", "scene") == "scene":
+        signature.pop("mode", None)
+        for key in SLIDE_CHUNK_KEYS:
+            signature.pop(key, None)
+    return signature
+
+
+def _screen_kinds(path, groups):
+    """Loại màn hình theo id nhóm, từ ``slide_kinds.<method>.json``.
+
+    Bỏ qua cả file nếu nó được tạo từ kết quả gộp khác (đã chạy lại ``vskr slide_ocr`` sau đó), và bỏ nhãn
+    ``unknown``.
+    """
+    if not path.is_file():
+        return {}
+    payload = read_json(path)
+    current = [[g["id"], g["rep_id"], g["frame_t"]] for g in groups]
+    if (payload.get("source") or {}).get("groups") != current:
+        print(f"[index] bỏ qua {path.name}: được tạo từ kết quả gộp cũ; chạy lại vskr slide_classify")
+        return {}
+    return {row["group_id"]: row["label"] for row in payload.get("groups", [])
+            if row.get("label") not in (None, "unknown")}
+
+
+def slide_units(vdir, method, unit):
+    """Đơn vị slide của một video để chia đoạn; None nếu chưa có file hoặc chỉ có màn hình trống.
+
+    ``unit="group"`` đọc nhóm trong ``slide_groups.<method>.json`` (sau ``vskr slide_ocr``), kèm loại màn
+    hình nếu đã chạy ``vskr slide_classify``; ``unit="state"`` đọc trạng thái thô trong
+    ``slide_states.<method>.json`` (sau ``vskr slides``).
+    """
+    states_name, groups_name, kinds_name = slide_files(method)
+    path = vdir / (groups_name if unit == "group" else states_name)
+    if not path.is_file():
+        return None
+    rows = read_json(path).get("groups" if unit == "group" else "states", [])
+    units = [{"id": int(row["id"]), "start": float(row["start"]), "blank": bool(row.get("blank"))} for row in rows]
+    if unit == "group":
+        kinds = _screen_kinds(vdir / kinds_name, rows)
+        for item in units:
+            if item["id"] in kinds:
+                item["screen_kind"] = kinds[item["id"]]
+    return units if any(not item["blank"] for item in units) else None
+
+
 def _screen_text(video_id, vdir, filter_options):
     """screen_text.json đã lọc chữ rác (menu, watermark, mã số sinh viên); file gốc không bị sửa."""
     path = vdir / "screen_text.json"
@@ -108,12 +171,29 @@ def load_meta(cfg):
 def build(cfg, embedder, progress=None, output_dir=None):
     """Dựng lại toàn bộ chỉ mục từ lời giảng, chữ OCR, mô tả VLM và tài liệu.
 
-    Chia đoạn theo cảnh (nếu có ``scenes.json``) hoặc cửa sổ trượt, lọc chữ rác OCR, nhúng vector,
-    dựng đồ thị tri thức rồi ghi ``chunks.json``, ``vectors.npy``, ``knowledge_graph.json`` và
-    ``index_info.json`` vào thư mục chỉ mục (hoặc ``output_dir``).
+    Chia đoạn theo slide (``chunk.mode: slide``, video nào chưa có dữ liệu slide thì quay về cách dưới), theo
+    cảnh (nếu có ``scenes.json``) hoặc cửa sổ trượt; lọc chữ rác OCR, nhúng vector, dựng đồ thị tri thức rồi
+    ghi ``chunks.json``, ``vectors.npy``, ``knowledge_graph.json`` và ``index_info.json`` vào thư mục chỉ mục
+    (hoặc ``output_dir``). ``index_info.json`` ghi cách chia của từng video (``chunking``).
     """
     ch = cfg["chunk"]
+    mode = ch.get("mode", "scene")
+    if mode not in CHUNK_MODES:
+        raise ValueError(f"chunk.mode không hợp lệ: {mode!r} (chọn một trong {', '.join(CHUNK_MODES)})")
+    if mode == "slide":
+        from ..pipeline.slide_change import METHODS
+
+        # Kiểm trước khi đọc video nào, để cấu hình sai không làm hỏng việc dựng chỉ mục giữa chừng.
+        missing = [f"chunk.{key}" for key in SLIDE_CHUNK_KEYS if key not in ch]
+        if missing:
+            raise ValueError(f"chunk.mode: slide cần thêm {', '.join(missing)} trong models.yaml")
+        if float(ch["slide_window_s"]) <= float(ch["overlap_s"]):
+            raise ValueError("chunk.slide_window_s phải lớn hơn chunk.overlap_s")
+        if ch["slide_method"] not in METHODS or ch["slide_unit"] not in SLIDE_UNITS:
+            raise ValueError(f"chunk.slide_method phải là một trong {', '.join(METHODS)} và chunk.slide_unit "
+                             f"một trong {', '.join(SLIDE_UNITS)}")
     chunks = []
+    chunking = {}
     for vid in list_video_ids(cfg):
         vdir = video_dir(cfg, vid)
         video_meta = read_json(vdir / "meta.json")
@@ -131,19 +211,37 @@ def build(cfg, embedder, progress=None, output_dir=None):
                 extras.extend(read_json(vdir / "captions.json"))
         if not extras:
             extras = None
-        scene_file = vdir / "scenes.json"
-        frame_file = vdir / "frames.json"
-        scene_starts = (read_json(scene_file).get("scene_starts", []) if scene_file.exists()
-                        else read_json(frame_file).get("scene_starts", []) if frame_file.exists() else [])
-        if scene_starts:
-            video_chunks = make_scene_chunks(
-                vid, segs, scene_starts, ch["window_s"], ch["overlap_s"],
-                ch.get("min_chars", 20), extras,
-            )
-        else:
-            video_chunks = make_chunks(
-                vid, segs, ch["window_s"], ch["overlap_s"], ch.get("min_chars", 20), extras
-            )
+        how = None
+        if mode == "slide":
+            units = slide_units(vdir, ch["slide_method"], ch["slide_unit"])
+            if units:
+                video_chunks = make_slide_chunks(
+                    vid, segs, units, ch["slide_window_s"], ch["overlap_s"], ch.get("min_chars", 20), extras,
+                    unit=ch["slide_unit"],
+                )
+                how = "slide"
+                print(f"[index] {vid}: chia theo {sum(1 for u in units if not u['blank'])} slide "
+                      f"({ch['slide_unit']}, {ch['slide_method']}) → {len(video_chunks)} đoạn")
+            else:
+                needed = slide_files(ch["slide_method"])[1 if ch["slide_unit"] == "group" else 0]
+                print(f"[index] {vid}: chưa có {needed}; chia theo cảnh như cũ")
+        if how is None:
+            scene_file = vdir / "scenes.json"
+            frame_file = vdir / "frames.json"
+            scene_starts = (read_json(scene_file).get("scene_starts", []) if scene_file.exists()
+                            else read_json(frame_file).get("scene_starts", []) if frame_file.exists() else [])
+            if scene_starts:
+                video_chunks = make_scene_chunks(
+                    vid, segs, scene_starts, ch["window_s"], ch["overlap_s"],
+                    ch.get("min_chars", 20), extras,
+                )
+                how = "scene"
+            else:
+                video_chunks = make_chunks(
+                    vid, segs, ch["window_s"], ch["overlap_s"], ch.get("min_chars", 20), extras
+                )
+                how = "window"
+        chunking[vid] = how
         for chunk in video_chunks:
             if owner_id:
                 chunk["owner_id"] = owner_id
@@ -190,6 +288,7 @@ def build(cfg, embedder, progress=None, output_dir=None):
         "n_chunks": len(chunks),
         "embedding": cfg["embedding"],
         "chunk": ch,
+        "chunking": chunking,
         "embed_seconds": round(time.time() - t0, 1),
     }
     write_json(idir / "index_info.json", info)

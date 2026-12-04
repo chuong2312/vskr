@@ -1,4 +1,4 @@
-"""So sánh retrieval khi index chỉ có transcript, có thêm OCR, và có thêm OCR + VLM.
+"""So sánh retrieval khi index chỉ có transcript, có thêm OCR, có thêm OCR + VLM, hoặc chia đoạn theo slide.
 
 Với mỗi biến thể, script chép các file JSON cần cho việc lập chỉ mục từ data/ sang một thư mục
 tạm, dựng index ở đó, rồi chạy 5 chế độ tìm kiếm trên bộ câu hỏi. Không đọc hay ghi data/index
@@ -7,6 +7,11 @@ thật và không sửa file nào trong data/videos. Kết quả in ra là Recal
 
     python scripts/eval/eval_variants.py
     python scripts/eval/eval_variants.py --questions data/eval/drafts/spoken.jsonl --variants transcript
+    python scripts/eval/eval_variants.py --variants ocr_vlm,slide_group_diff,slide_group_knn,slide_state_diff,slide_state_knn
+
+Các biến thể ``slide_*`` dùng cùng nguồn với ``ocr_vlm``, chỉ khác cách chia đoạn (``chunk.mode: slide``),
+nên so với ``ocr_vlm``. Video chưa có dữ liệu slide thì vẫn chia theo cảnh; báo cáo ghi số video thật sự
+được chia theo slide và độ dài đoạn trung bình.
 
 Mặc định không gọi Ollama để trích quan hệ cho đồ thị (thêm --relations để bật), vì đầu ra của
 LLM thay đổi giữa các lần dựng và sẽ làm nhiễu phép so sánh giữa các biến thể.
@@ -38,8 +43,17 @@ VARIANTS = {
     # Thử nghiệm: bỏ thêm chữ có mặt ở hầu hết frame dù nằm giữa màn hình (screen_filter.persistent_ratio).
     "ocr_vlm_persistent": (OCR_FILES + ("captions.json",), {"screen_text_filter": {"persistent_ratio": 0.6}}),
 }
+# Chia đoạn theo slide (ROADMAP mục 9, bước 3): cùng nguồn với ocr_vlm, chỉ đổi cách chia đoạn.
+for _method in ("diff", "knn"):
+    for _unit in ("group", "state"):
+        VARIANTS[f"slide_{_unit}_{_method}"] = (
+            OCR_FILES + ("captions.json",) + index_mod.slide_files(_method),
+            {"mode": "slide", "slide_unit": _unit, "slide_method": _method},
+        )
 VARIANT_LABELS = {"transcript": "chỉ transcript", "ocr_raw": "+ OCR chưa lọc", "ocr": "+ OCR",
-                  "vlm": "+ VLM", "ocr_vlm": "+ OCR + VLM", "ocr_vlm_persistent": "+ OCR + VLM, lọc thêm"}
+                  "vlm": "+ VLM", "ocr_vlm": "+ OCR + VLM", "ocr_vlm_persistent": "+ OCR + VLM, lọc thêm",
+                  "slide_group_diff": "nhóm slide diff", "slide_group_knn": "nhóm slide knn",
+                  "slide_state_diff": "trạng thái diff", "slide_state_knn": "trạng thái knn"}
 REQUIRED_EXTRAS = ("screen_text.json", "captions.json")
 GROUP_LABELS = {"spoken": "lời nói", "screen": "màn hình", "figure": "hình vẽ",
                 "unspecified": "chưa gắn", "all": "tất cả"}
@@ -109,6 +123,11 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
     for artifact, count in found.items():
         if count == 0 and artifact in REQUIRED_EXTRAS:
             print(f"[cảnh báo] {name}: chưa video nào có {artifact}, biến thể này sẽ giống 'transcript'.")
+    if chunk_overrides.get("mode") == "slide":
+        states_name, groups_name, _kinds = index_mod.slide_files(chunk_overrides["slide_method"])
+        needed = groups_name if chunk_overrides["slide_unit"] == "group" else states_name
+        if found.get(needed) == 0:
+            print(f"[cảnh báo] {name}: chưa video nào có {needed}, biến thể này sẽ giống 'ocr_vlm'.")
     vcfg["paths"]["data_dir"] = str(vdata)
     vcfg["chunk"]["use_screen_text"] = True
     vcfg["chunk"] = apply_chunk_overrides(vcfg["chunk"], chunk_overrides)
@@ -124,11 +143,15 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
         except RuntimeError as exc:
             errors[mode] = str(exc)
             print(f"[cảnh báo] {name}/{mode}: {exc}")
+    video_chunks = [c for c in idx.chunks if c.get("video_id")]
     return {
         "label": VARIANT_LABELS[name],
         "files_found": found,
         "chunks": len(idx.chunks),
         "chunks_with_visual_text": sum(1 for c in idx.chunks if VISUAL_MARKER in c["text"]),
+        "mean_chunk_s": round(sum(c["end"] - c["start"] for c in video_chunks) / len(video_chunks), 1)
+        if video_chunks else 0.0,
+        "chunking": dict(Counter((idx.info.get("chunking") or {}).values())),
         "errors": errors,
         **score_results(questions, hits, k=5),
     }
@@ -151,11 +174,15 @@ def format_report(results):
     header = f"{'':16}" + "".join(f"{GROUP_LABELS[g] + f' ({counts[g]})':>18}" for g in groups)
     lines = ["Recall@5 / MRR theo nơi chứa đáp án (số câu trong ngoặc)."]
     for mode in MODES:
-        lines += ["", f"== {mode}{' (mặc định)' if mode == 'hybrid_graph' else ''} ==", header]
+        lines += ["", f"== {mode}{' (mặc định)' if mode == 'hybrid' else ''} ==", header]
         for res in results.values():
             lines.append(f"{res['label']:16}" + "".join(f"{_cell(res, mode, g):>18}" for g in groups))
-    lines += ["", "Số chunk (có chữ màn hình / tổng):"]
-    lines += [f"  {res['label']:16} {res['chunks_with_visual_text']} / {res['chunks']}" for res in results.values()]
+    lines += ["", "Số chunk (có chữ màn hình / tổng), độ dài trung bình của đoạn video, số video chia theo slide:"]
+    for res in results.values():
+        chunking = res.get("chunking") or {}
+        lines.append(f"  {res['label']:16} {res['chunks_with_visual_text']} / {res['chunks']}"
+                     f" · {res.get('mean_chunk_s', 0):.0f} giây"
+                     f" · theo slide {chunking.get('slide', 0)}/{sum(chunking.values())} video")
     best = Counter()
     for res in results.values():
         for det in res["details"]:

@@ -54,6 +54,15 @@ class TestCompareContextPacking(unittest.TestCase):
         self.assertTrue(rows[0]["extract"]["sources"][0]["matches_reference"])
         self.assertFalse(rows[1]["extract"]["sources"][0]["matches_reference"])
 
+    def test_sources_keep_their_full_text(self):
+        long_text = "đoạn nguồn rất dài " * 60
+        service = FakeService()
+        service.ask = lambda question, admin=False: {
+            "answer": "Trả lời [1].", "found": True,
+            "sources": [{"n": 1, "video_id": "v", "start": 10.0, "end": 40.0, "text": long_text}]}
+        result = compare.ask(service, {"question": "hỏi", "relevant": []}, "extract")
+        self.assertEqual(result["sources"][0]["text"], long_text)  # bản cũ chỉ giữ 400 ký tự đầu
+
     def test_review_page_only_lists_changed_questions(self):
         rows = self._collect(FakeService(not_found={("câu hai", "prefix")}))
         page = compare.build_review_page(rows, {"q2": "đáp án hai"}, "qwen3.5:4b", "2026-11-28 10:00")

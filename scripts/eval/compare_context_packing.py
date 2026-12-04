@@ -30,7 +30,7 @@ def ask(service, question, mode):
     result = service.ask(question["question"], admin=True)
     sources = [{"n": src["n"], "start": src.get("start"), "end": src.get("end"),
                 "matches_reference": any(matches_reference(src, ref) for ref in question["relevant"]),
-                "text": (src.get("text") or "")[:400]}
+                "text": src.get("text") or ""}  # giữ toàn văn: người chấm cần cả đoạn để xét "dựa vào nguồn"
                for src in result["sources"]]
     return {"answer": result.get("answer"), "found": result.get("found"), "sources": sources,
             "seconds": round(time.time() - started, 1)}

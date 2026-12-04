@@ -1,16 +1,20 @@
-"""Đăng nhập admin: phiên lưu trong RAM, chống CSRF, giới hạn đăng nhập sai, đọc IP thật qua proxy tin cậy.
+"""Đăng nhập admin: phiên lưu trong SQLite, chống CSRF, giới hạn đăng nhập sai, đọc IP thật qua proxy tin cậy.
 
 Admin được cấu hình bằng ``VSKR_ADMIN_USER`` và ``VSKR_ADMIN_PASSWORD_HASH`` (Argon2id); thiếu thì
-khu admin bị tắt và trả 404. Phiên admin mất khi khởi động lại server.
+khu admin bị tắt và trả 404. Phiên nằm trong ``<data_dir>/admin_sessions.sqlite3`` (chỉ lưu băm SHA-256
+của token) nên còn dùng được sau khi khởi động lại server; ``_sessions`` chỉ là bộ nhớ đệm, nguồn đúng
+là DB. Bộ đếm đăng nhập sai vẫn nằm trong RAM.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import logging
 import os
 import secrets
+import sqlite3
 import threading
 import time
 from collections import OrderedDict, deque
@@ -21,10 +25,12 @@ from fastapi import HTTPException, Request
 COOKIE_NAME = "vskr_admin"
 ABSOLUTE_TTL = 8 * 60 * 60
 IDLE_TTL = 60 * 60
+# Chỉ ghi last_seen xuống DB khi đã trôi quá chừng này giây, để không ghi DB ở mọi request admin.
+LAST_SEEN_WRITE_INTERVAL = 60
 LOGIN_WINDOW = 15 * 60
 LOGIN_FAILURES = 5
 LOGIN_IP_FAILURES = 30
-_sessions: dict[str, dict] = {}
+_sessions: dict[str, dict] = {}  # bộ nhớ đệm, khoá là băm của token
 _sessions_lock = threading.RLock()
 _failures: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()
 _failures_lock = threading.Lock()
@@ -276,41 +282,137 @@ def verify_login(username: str, password: str) -> bool:
     return bool(password_ok & username_ok)
 
 
+def _token_hash(token: str) -> str:
+    """Băm SHA-256 của token phiên; DB và bộ đệm chỉ giữ giá trị này, không bao giờ giữ token thô."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _credential_fingerprint() -> str:
+    """Dấu của cấu hình admin hiện tại (tên đăng nhập + hash mật khẩu): đổi mật khẩu thì mọi phiên cũ mất hiệu lực."""
+    username = os.environ.get("VSKR_ADMIN_USER", "").strip()
+    password_hash = os.environ.get("VSKR_ADMIN_PASSWORD_HASH", "").strip()
+    return hashlib.sha256(f"{username}\0{password_hash}".encode("utf-8")).hexdigest()
+
+
+def _sessions_db() -> sqlite3.Connection:
+    """Mở kết nối tới DB phiên admin (file riêng trong data_dir, quyền 0600), tạo bảng nếu chưa có."""
+    from ..config import data_dir, load_config
+
+    root = data_dir(load_config())
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "admin_sessions.sqlite3"
+    if not path.exists():
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    conn = sqlite3.connect(path, timeout=10)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS admin_sessions ("
+        "token_hash TEXT PRIMARY KEY, csrf TEXT NOT NULL, created REAL NOT NULL, last_seen REAL NOT NULL, "
+        "cred_fp TEXT NOT NULL)"
+    )
+    return conn
+
+
+def _expired(session: dict, now: float) -> bool:
+    return now - session["created"] >= ABSOLUTE_TTL or now - session["last_seen"] >= IDLE_TTL
+
+
+def _public(session: dict) -> dict:
+    """Bản sao phiên trả cho nơi gọi: chỉ token CSRF và các mốc thời gian, không có trường nội bộ."""
+    return {key: session[key] for key in ("created", "last_seen", "csrf")}
+
+
 def create_session() -> tuple[str, dict]:
-    """Tạo phiên admin mới trong RAM; trả về (token, bản sao phiên kèm token CSRF)."""
+    """Tạo phiên admin mới, ghi vào DB (chỉ lưu băm token, kèm dấu cấu hình admin); trả về (token, bản sao phiên)."""
     token = secrets.token_urlsafe(32)
     now = time.time()
-    session = {"created": now, "last_seen": now, "csrf": secrets.token_urlsafe(32)}
+    session = {"created": now, "last_seen": now, "csrf": secrets.token_urlsafe(32),
+               "cred_fp": _credential_fingerprint(), "saved_seen": now}
+    key = _token_hash(token)
     with _sessions_lock:
-        _sessions[token] = session
-    return token, dict(session)
+        conn = _sessions_db()
+        try:
+            with conn:
+                # Dọn luôn các phiên đã quá hạn để bảng không phình ra.
+                conn.execute("DELETE FROM admin_sessions WHERE ? - created >= ? OR ? - last_seen >= ?",
+                             (now, ABSOLUTE_TTL, now, IDLE_TTL))
+                conn.execute("INSERT INTO admin_sessions VALUES (?, ?, ?, ?, ?)",
+                             (key, session["csrf"], now, now, session["cred_fp"]))
+        finally:
+            conn.close()
+        _sessions[key] = session
+    return token, _public(session)
 
 
 def revoke_session(token: str | None) -> None:
-    """Xoá phiên admin (đăng xuất)."""
+    """Xoá phiên admin (đăng xuất): xoá trong DB trước, rồi mới bỏ khỏi bộ đệm (kể cả khi DB lỗi)."""
     if token:
+        key = _token_hash(token)
         with _sessions_lock:
-            _sessions.pop(token, None)
+            try:
+                conn = _sessions_db()
+                try:
+                    with conn:
+                        conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (key,))
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                logging.exception("Không xoá được phiên admin trong DB")
+            finally:
+                _sessions.pop(key, None)
 
 
 def get_session(token: str | None, *, touch: bool = True, now: float | None = None):
-    """Phiên admin còn hiệu lực ứng với token, hoặc None nếu quá hạn tuyệt đối (8 giờ) hay bỏ không quá 1 giờ.
+    """Phiên admin còn hiệu lực ứng với token, hoặc None nếu quá hạn tuyệt đối (8 giờ), bỏ không quá 1 giờ,
+    hay cấu hình admin (tên đăng nhập, hash mật khẩu) đã đổi từ khi tạo phiên.
 
-    ``touch`` cập nhật thời điểm dùng gần nhất.
+    Đọc từ bộ đệm, không có thì đọc DB (sau khi server khởi động lại). ``touch`` cập nhật thời điểm dùng gần
+    nhất trong bộ đệm; DB chỉ được ghi khi đã trôi quá ``LAST_SEEN_WRITE_INTERVAL`` giây, nên sau khi khởi động
+    lại, hạn không hoạt động có thể tính sớm hơn tối đa chừng đó. DB lỗi thì từ chối phiên.
     """
     if not token:
         return None
     now = time.time() if now is None else now
+    key = _token_hash(token)
+    fingerprint = _credential_fingerprint()
     with _sessions_lock:
-        session = _sessions.get(token)
-        if session is None:
+        try:
+            session = _sessions.get(key)
+            if session is None:
+                conn = _sessions_db()
+                try:
+                    row = conn.execute(
+                        "SELECT csrf, created, last_seen, cred_fp FROM admin_sessions WHERE token_hash = ?", (key,)
+                    ).fetchone()
+                finally:
+                    conn.close()
+                if row is None:
+                    return None
+                session = {"csrf": row[0], "created": row[1], "last_seen": row[2], "cred_fp": row[3],
+                           "saved_seen": row[2]}
+            if session.get("cred_fp") != fingerprint or _expired(session, now):
+                _sessions.pop(key, None)
+                conn = _sessions_db()
+                try:
+                    with conn:
+                        conn.execute("DELETE FROM admin_sessions WHERE token_hash = ?", (key,))
+                finally:
+                    conn.close()
+                return None
+            if touch:
+                session["last_seen"] = now
+                if now - session.get("saved_seen", 0) >= LAST_SEEN_WRITE_INTERVAL:
+                    conn = _sessions_db()
+                    try:
+                        with conn:
+                            conn.execute("UPDATE admin_sessions SET last_seen = ? WHERE token_hash = ?", (now, key))
+                    finally:
+                        conn.close()
+                    session["saved_seen"] = now
+            _sessions[key] = session
+            return _public(session)
+        except sqlite3.Error:
+            logging.exception("Không đọc/ghi được DB phiên admin; từ chối phiên")
             return None
-        if now - session["created"] >= ABSOLUTE_TTL or now - session["last_seen"] >= IDLE_TTL:
-            _sessions.pop(token, None)
-            return None
-        if touch:
-            session["last_seen"] = now
-        return dict(session)
 
 
 def validate_admin_request(request: Request):

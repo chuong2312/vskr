@@ -36,7 +36,7 @@ flowchart TB
         c_service["service.py + qa.py<br/>tìm kiếm rồi gọi LLM, gắn trích dẫn"]
     end
 
-    s_data[("data/<br/>videos, documents, index, eval,<br/>accounts.sqlite3, audit.jsonl (xoay vòng)")]
+    s_data[("data/<br/>videos, documents, index, eval,<br/>accounts.sqlite3, admin_sessions.sqlite3,<br/>jobs.sqlite3, audit.jsonl (xoay vòng)")]
     x_ollama["Ollama · qwen3.5:4b<br/>localhost:11434"]
 
     u_learner -->|HTTP + cookie phiên| a_public
@@ -54,7 +54,7 @@ flowchart TB
 - Trình duyệt chỉ gọi lớp API. API hỏi `access/` về phiên và quyền, rồi gọi `api/handlers/`; handlers mới gọi xuống lõi.
 - Import trong `api/handlers/` chỉ đi một chiều: `runtime ← jobs ← library` và `runtime ← ask, evaluation, graph`. Trạng thái dùng chung (service, các khoá, danh sách job) chỉ nằm trong `runtime`.
 - Server có 66 đường dẫn: 41 trong `public.py`, 25 trong `admin.py`. Quyền của từng đường dẫn ghi ở [ACCESS_MATRIX.md](ACCESS_MATRIX.md).
-- Job và phiên admin nằm trong RAM nên mất khi khởi động lại server. Tài khoản, phiên và lịch sử hội thoại của người học nằm trong SQLite.
+- Job nằm trong `data/jobs.sqlite3` và phiên admin trong `data/admin_sessions.sqlite3` (chỉ lưu băm SHA-256 của token), nên còn sau khi khởi động lại; `_jobs` và `auth._sessions` chỉ là bộ đệm RAM. Lúc khởi động, job đang chờ hoặc đang chạy được đổi sang lỗi (không chạy tiếp), người dùng bấm Thử lại. Hàng đợi một luồng và các khoá GPU vẫn ở RAM. Tài khoản, phiên và lịch sử hội thoại của người học nằm trong SQLite.
 
 ## Nạp video
 
@@ -163,7 +163,7 @@ stateDiagram-v2
 
 | Người dùng | Đăng nhập | Lưu ở đâu | Quyền, hạn mức |
 |---|---|---|---|
-| Admin | tài khoản trong `.env`, mật khẩu băm Argon2id; có CSRF, chặn khi đăng nhập sai nhiều lần | phiên trong RAM | xem và đổi trạng thái mọi học liệu |
+| Admin | tài khoản trong `.env`, mật khẩu băm Argon2id; có CSRF, chặn khi đăng nhập sai nhiều lần | phiên trong `data/admin_sessions.sqlite3` (băm token) | xem và đổi trạng thái mọi học liệu |
 | Người học | tự đăng ký (giới hạn số lần theo IP), giữ phiên bằng cookie | `data/accounts.sqlite3`: tài khoản, phiên, hội thoại | video 1 GiB, dài 2 giờ; tài liệu 100 MB; 2 job cùng lúc, 20 job mỗi ngày |
 | Khách | không cần tài khoản, nhận diện bằng cookie khách | cookie trên trình duyệt; không lưu lịch sử hội thoại | chỉ tải file lên, chưa được nạp bằng URL; video 100 MB, dài 15 phút; tài liệu 20 MB; 1 job cùng lúc, 3 job mỗi ngày |
 

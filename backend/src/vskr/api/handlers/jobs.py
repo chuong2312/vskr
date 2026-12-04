@@ -19,6 +19,7 @@ from ...pipeline.ingest import check_duration, ingest, ingest_file, probe_durati
 from ...util import fmt_time, read_json, write_json
 from ...access import audit, accounts
 from ...pipeline.url_safety import UnsafeUrlError, validate_ingest_url
+from . import job_store
 from .runtime import (
     _gpu_model_lock, _index_build_lock, _init_service, _job_executor, _job_reservations, _jobs, _jobs_lock,
     _safe_diagnostic, state,
@@ -32,6 +33,7 @@ def _forget_jobs(kind, item_id):
                    (job.get("document_id") if kind == "document" else job.get("video_id")) == item_id]
         for job_id, _job in matches:
             _jobs.pop(job_id, None)
+            job_store.delete_job_record(job_id)
             source_path = (_job.get("_source") or {}).get("path")
             if source_path and kind == "document":
                 Path(source_path).unlink(missing_ok=True)
@@ -47,6 +49,7 @@ def delete_job(job_id: str):
                 raise HTTPException(409, "Chỉ có thể xóa tác vụ đã hoàn tất hoặc bị lỗi.")
             previous_status = job["status"]
             job["status"] = "deleting"
+            job_store.save_job(job)  # sập giữa lúc xoá thì khởi động lại biết job đang xoá dở
             source = dict(job.get("_source") or {})
             video_id = job.get("video_id") or source.get("video_id")
             document_id = job.get("document_id") or source.get("document_id")
@@ -92,11 +95,13 @@ def delete_job(job_id: str):
 
             with _jobs_lock:
                 _jobs.pop(job_id, None)
+                job_store.delete_job_record(job_id)
         except Exception:
             with _jobs_lock:
                 current = _jobs.get(job_id)
                 if current and current.get("status") == "deleting":
                     current["status"] = previous_status
+                    job_store.save_job(current)
             raise
     return {"deleted": job_id}
 
@@ -105,6 +110,20 @@ def _update_job(job_id, **changes):
     with _jobs_lock:
         if job_id in _jobs:
             _jobs[job_id].update(changes)
+            job_store.save_job(_jobs[job_id])
+
+
+def restore_jobs():
+    """Nạp job từ DB vào RAM khi server khởi động; job đang chờ/chạy thành lỗi để người dùng bấm Thử lại."""
+    try:
+        restored = job_store.load_jobs()
+    except Exception:  # DB hỏng không được làm server không khởi động được
+        logging.exception("Không đọc được danh sách job đã lưu; bỏ qua")
+        return 0
+    with _jobs_lock:
+        for job in restored:
+            _jobs.setdefault(job["job_id"], job)
+    return len(restored)
 
 
 def _process_ingest_job(job_id, source):
@@ -316,10 +335,12 @@ def _queue_job(source, title=None, *, reservation_id=None):
             "created_at": datetime.now(timezone.utc).isoformat(),
             "_source": source,
         }
+        job_store.save_job(_jobs[job_id])
         try:
             _job_executor.submit(_process_ingest_job, job_id, source)
         except Exception:
             _jobs.pop(job_id, None)
+            job_store.delete_job_record(job_id)
             raise
     return job_id
 
@@ -484,9 +505,10 @@ def get_job(job_id: str):
     with _jobs_lock:
         job = _jobs.get(job_id)
         if job is None:
-            raise HTTPException(404, "Không tìm thấy job này trong phiên server hiện tại.")
+            raise HTTPException(404, "Không tìm thấy job này.")
         result = {key: value for key, value in job.items() if not key.startswith("_")}
-        if result.get("status") == "error":
+        if result.get("status") == "error" and job.get("_error") not in (job_store.RESTART_ERROR,
+                                                                         job_store.DELETE_INTERRUPTED_ERROR):
             result["message"] = "Tác vụ thất bại. Xem nhật ký máy chủ."
             result["error_type"] = job.get("_error", "pipeline")
             result["error_detail"] = job.get("_error_detail", "")
@@ -501,7 +523,8 @@ def list_jobs(limit: int = 100):
     result = []
     for job in jobs:
         item = {key: value for key, value in job.items() if not key.startswith("_")}
-        if item.get("status") == "error":
+        if item.get("status") == "error" and job.get("_error") not in (job_store.RESTART_ERROR,
+                                                                       job_store.DELETE_INTERRUPTED_ERROR):
             item["message"] = "Tác vụ thất bại. Xem nhật ký máy chủ."
             item["error_type"] = str(job.get("_error", "pipeline"))[:80]
             item["error_detail"] = _safe_diagnostic(job.get("_error_detail", ""))
@@ -515,6 +538,8 @@ def retry_job(job_id: str):
         job = _jobs.get(job_id)
         if not job or job.get("status") != "error":
             raise HTTPException(404, "Không tìm thấy tác vụ lỗi để thử lại.")
+        if job.get("_error") == job_store.DELETE_INTERRUPTED_ERROR:
+            raise HTTPException(409, "Tác vụ này đang được xoá thì server khởi động lại; hãy bấm Xoá để xoá nốt.")
         source = dict(job.get("_source") or {})
     if not source or (source.get("path") and not Path(source["path"]).is_file()):
         raise HTTPException(410, "Không còn file nguồn để thử lại. Hãy tải nội dung lên lần nữa.")

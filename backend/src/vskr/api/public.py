@@ -491,7 +491,7 @@ def delete_conversation(conversation_id: str, user=Depends(accounts.require_user
 
 @router.get("/api/my/jobs")
 def my_jobs(user=Depends(accounts.require_learner_or_guest)):
-    """Các tác vụ của chính người gọi (người học/khách) trong phiên server hiện tại."""
+    """Các tác vụ của chính người gọi (người học/khách), kể cả tác vụ trước lần khởi động lại server."""
     owner = user.get("owner") or user.get("user_id")
     fields = ("job_id", "status", "phase", "message", "title", "video_id", "document_id", "project_id")
     return [

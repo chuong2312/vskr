@@ -1,14 +1,14 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại: bộ dò trạng thái slide bản 2, theo các hướng phổ biến trong cộng đồng.** Chủ dự án thấy bản 1 (tự nghĩ ra) chưa đủ chuyên nghiệp và chọn làm lại theo 3 hướng: khử nền OpenCV + chờ ổn định + lọc trùng; OCR làm bộ lọc chính; kết hợp lời giảng và VLM. Chủ dự án đã duyệt kế hoạch. **PR A đã làm xong (nhánh `feat/slides-v2-knn`), chờ chủ dự án đánh dấu loại cho 15 nhãn cũ và chạy đo** (lệnh ở dưới):
+**Việc hiện tại: bộ dò trạng thái slide bản 2, theo các hướng phổ biến trong cộng đồng.** Chủ dự án thấy bản 1 (tự nghĩ ra) chưa đủ chuyên nghiệp và chọn làm lại theo 3 hướng: khử nền OpenCV + chờ ổn định + lọc trùng; OCR làm bộ lọc chính; kết hợp lời giảng và VLM. Chủ dự án đã duyệt kế hoạch. **PR A (#29), PR B phần gộp (#30) và phần phân loại (nhánh `feat/slides-v2-classify`, nối tiếp #30) đã làm xong, chờ chủ dự án duyệt, gán nhãn và chạy đo** (lệnh ở dưới). Thứ tự gộp: #29 → #30 → PR phân loại; mỗi lần gộp xong thì đổi base của PR kế tiếp về `main`.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
 | A | Thêm cách dò `knn` (`cv2.createBackgroundSubtractorKNN`, kiểu LearnOpenCV / video2pdfslides) bên cạnh cách hiện tại `diff`; lọc slide lặp lại bằng SSIM + dHash so với **mọi** slide đã giữ ("quay lại slide X"); sửa trang gán nhãn để chọn "slide mới" hoặc "thêm nội dung" | Không cần thư viện mới (KNN, MOG2 có trong OpenCV; GMG nằm ở gói contrib, không dùng). So hai cách trên cùng file nhãn |
-| B | Chạy EasyOCR (`.venv-vlm`, GPU) trên khung đại diện; chữ khung sau chứa trọn chữ khung trước thì gộp thành một slide nhiều bước, giữ khung đầy đủ cuối cùng; phân loại slide / code / terminal theo ký hiệu trong chữ OCR | Nhắm vào chỗ bản 1 bỏ sót khi gõ code |
+| B | Chạy EasyOCR (`.venv-vlm`, GPU) trên khung đại diện; chữ khung sau chứa trọn chữ khung trước thì gộp thành một slide nhiều bước, giữ khung đầy đủ cuối cùng; phân loại slide / code / terminal (chủ dự án chọn hỏi Qwen2.5-VL, tách thành PR riêng) | Nhắm vào chỗ bản 1 bỏ sót khi gõ code |
 | C | Chia đoạn chỉ mục theo slide (thay cho chia theo cảnh + cửa sổ 50 giây); đo Recall@5 / MRR kèm độ dài đoạn trung bình | Thay cho "3a" cũ; mặc định vẫn cách cũ cho tới khi đo xong |
-| Sau | Ghép lời giảng để chia chương; VLM (Qwen2.5-VL đã có) phân loại khung khó | Chỉ làm khi A–C có số đo |
+| Sau | Ghép lời giảng để chia chương | Chỉ làm khi A–C có số đo |
 
 - **PR A đã làm (2026-12-04):**
   - `slide_change.method: diff | knn` (mặc định `diff`). `knn` lấy số gốc của LearnOpenCV (history 15, dist2Threshold 100) và video2pdfslides (chụp khi tiền cảnh < 0,1%, chờ chuyển động ≥ 3%); vùng webcam/chat vẫn bỏ. Ở 1 mẫu/giây mô hình nền cần ~4 mẫu mới nuốt slide mới, nên trạng thái bắt đầu ở mẫu đầu có chuyển động. Đặc điểm đo trên ảnh giả: `knn` bỏ qua thêm 1 node (0,4% nằm giữa hai ngưỡng) và bỏ qua lần quay lại slide vừa rời trong khoảng 30 giây.
@@ -18,13 +18,22 @@
 - **PR B, phần gộp (2026-12-04, nhánh `feat/slides-v2-ocr` nối tiếp PR A):**
   - Đã đối chiếu (agent đọc nguồn): 3 repo `slide-*` trong ghi chú của chủ dự án không gộp bằng OCR (`slide-detect` không tồn tại; johan456789/slide-extractor dùng pHash ≤ 3 so với khung trước; brene/slide-transition-detector so histogram, lọc trùng với mọi slide, OCR chỉ để xuất chữ). Phương pháp đã công bố dùng được: Yang & Meinel, CSEDU 2012 (khung sau cùng slide nếu dòng chữ đầu và cuối của khung trước còn); psc2code (TOSEM 2020) sửa lỗi OCR bằng edit distance.
   - Đã làm: `vskr slide_ocr` (EasyOCR trên ảnh đại diện mỗi trạng thái, `.venv-vlm`) → `slide_text.<method>.json`; gộp theo quy tắc Yang → `slide_groups.<method>.json` (giữ mọi bước, ảnh đại diện là bước cuối); phép đo thêm dòng "sau gộp OCR". Ngưỡng tự chọn: `line_match 0.8`, `chrome_ratio 0.5`. Giới hạn đã biết: dòng chỉ khác vài ký tự ("Ví dụ 1"/"Ví dụ 2") bị coi là một.
-  - **Chờ chủ dự án quyết:** phân loại slide / code / terminal. Không có phương pháp công bố nào làm từ chữ OCR; bài đã công bố dùng ảnh + dữ liệu gán nhãn (Yang: SVM trên histogram xám 256 bin, F1 0,91; psc2code: CNN VGG). Ba lựa chọn: (1) quy tắc từ chữ OCR (ký hiệu code, dấu nhắc terminal), ghi rõ là tự nghĩ và đo bằng nhãn; (2) SVM histogram kiểu Yang, cần gán nhãn khung; (3) hỏi Qwen2.5-VL đã có (hướng 3).
+  - Phân loại: không có phương pháp công bố nào làm từ chữ OCR (bài đã công bố dùng ảnh + dữ liệu gán nhãn: Yang, SVM trên histogram xám 256 bin, F1 0,91; psc2code, CNN VGG). Chủ dự án chọn hỏi Qwen2.5-VL (DECISIONS 2026-12-04), làm ở PR kế tiếp, xem mục dưới.
   - Lệnh đo (sau PR A): `vskr slide_ocr --video user-4a6f11cb6615 --method diff --method knn` (GPU) → `python scripts/eval/eval_slide_states.py --video user-4a6f11cb6615`. Ghi chú nghiên cứu ở scratchpad phiên 139f17ce (`research/*.md`).
   - Agent review độc lập (2026-12-04): 0 lỗi chắc chắn, 5 rủi ro, 2 góp ý. Đã sửa: `slide_ocr --method`, khớp tiền tố chỉ khi dòng ≥ 8 ký tự ("Bài" không còn dính với "Bài toán…"), `max_width` vào dấu nhận biết, một ảnh lỗi không làm mất cả video, nút "Nạp lại từ file nhãn". **Cần đo trên video thật:** với `knn`, nhiễu liên tục nằm giữa 0,1% và 3% (con trỏ to, đồng hồ không bị che) có thể làm bộ dò chờ "yên" mãi và bỏ sót mọi slide sau đó; dấu hiệu là lý do "chưa đứng yên tới hết video" xuất hiện sớm.
+- **PR B, phần phân loại (2026-12-04, nhánh `feat/slides-v2-classify` nối tiếp #30):**
+  - `vskr slide_classify --video <id> [--method diff --method knn]` (`.venv-vlm`, GPU khoảng 3 GB, chạy sau `slide_ocr`): hỏi Qwen2.5-VL một lần cho ảnh đại diện của mỗi nhóm trong `slide_groups.<method>.json`, kèm tối đa 300 ký tự chữ OCR; nhãn `slide` / `code` / `terminal` / `other`, trả lời khác ghi `unknown`; nhóm màn hình trống ghi `other` không hỏi. Ghi `slide_kinds.<method>.json` (có câu trả lời gốc). Yêu cầu viết bằng tiếng Anh như bước `vlm`. Model lấy từ mục `vlm`.
+  - Đo: `scripts/eval/label_screen_kinds.py` tạo trang gán nhãn theo đoạn (bấm ở chỗ loại màn hình đổi, ảnh sau mang loại của mốc trước; một bộ nhãn dùng cho mọi cách dò) → `data/eval/slides/<id>.screen.json`. `eval_slide_states.py` in accuracy, macro-F1, P/R/F1 từng loại, bảng nhầm lẫn và mốc tối thiểu "đoán mọi nhóm là loại nhiều nhất"; ghi `<id>.<method>.kinds.eval.json`. Ảnh nhỏ cách 5 giây nên nhóm có ảnh nằm sát chỗ đổi loại có thể bị chấm theo đoạn bên cạnh.
+  - Agent review độc lập (2026-12-04): 1 lỗi, 3 rủi ro, 4 góp ý. Đã sửa: nạp model lỗi (ví dụ hết VRAM) từng ghi kết quả toàn `unknown` rồi bị dùng lại mãi, giờ dừng cả bước và kết quả có lỗi luôn được hỏi lại; nhận "Slides" số nhiều; khoá trình duyệt của trang nhãn gồm cả `--every`; bỏ số dự phòng `max_pixels`. Để nguyên: dấu nhận biết không gồm nội dung ảnh, không kiểm `label` khi file kết quả bị sửa tay.
+  - Chưa chạy model thật, chưa có số đo.
 - **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
-- **Phần của chủ dự án:** gán nhãn 10 phút video SQL Server (có gõ code); đánh dấu lại loại (slide mới / thêm nội dung) cho 15 nhãn cũ sau khi trang nhãn được sửa; chạy `vskr slides` cho 2 video còn lại.
+- **Phần của chủ dự án:**
+  - Duyệt và gộp #29 → #30 → PR phân loại.
+  - Đánh dấu lại loại (slide mới / thêm nội dung) cho 15 nhãn cũ; gán nhãn loại màn hình: `python scripts/eval/label_screen_kinds.py --video user-4a6f11cb6615`.
+  - Chạy (`slide_ocr` và `slide_classify` dùng GPU): `vskr slides --video user-4a6f11cb6615 --method diff --method knn` → `vskr slide_ocr --video user-4a6f11cb6615 --method diff --method knn` → `vskr slide_classify --video user-4a6f11cb6615 --method diff --method knn` → `python scripts/eval/eval_slide_states.py --video user-4a6f11cb6615`, rồi gửi kết quả in ra.
+  - Sau đó: gán nhãn 10 phút video SQL Server (có gõ code); chạy `vskr slides` cho 2 video còn lại.
 - **Lỗi cũ chờ quyết:** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL đang bị chia đoạn 50 giây đều; đề xuất lấy đầu cảnh từ `frames.json` khi `scenes.json` hỏng (đổi điểm mốc của video này).
-- File chính: `backend/src/vskr/pipeline/slide_change.py`, `scripts/eval/eval_slide_states.py`, `scripts/eval/label_slide_changes.py`, `backend/src/vskr/retrieval/chunker.py` (`make_scene_chunks`), `backend/src/vskr/retrieval/index.py`.
+- File chính: `backend/src/vskr/pipeline/slide_change.py`, `slide_ocr.py`, `slide_merge.py`, `slide_classify.py`, `scripts/eval/label_screen_kinds.py`, `scripts/eval/eval_slide_states.py`, `scripts/eval/label_slide_changes.py`, `backend/src/vskr/retrieval/chunker.py` (`make_scene_chunks`), `backend/src/vskr/retrieval/index.py`.
 
 ## Đã xong
 - PR #5–#18 đã gộp vào `main`:

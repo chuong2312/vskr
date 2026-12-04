@@ -173,11 +173,11 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 
 | Đường dẫn | Việc |
 |---|---|
-| `backend/src/vskr/cli.py` | lệnh `vskr`: ingest, asr, frames, slides, slide_ocr, ocr, vlm, index, doc, ask, serve, doctor, admin |
+| `backend/src/vskr/cli.py` | lệnh `vskr`: ingest, asr, frames, slides, slide_ocr, slide_classify, ocr, vlm, index, doc, ask, serve, doctor, admin |
 | `backend/src/vskr/config.py`, `util.py` | đọc cấu hình (`models.yaml`, `.env`, biến `VSKR__*`); hàm dùng chung |
 | `backend/src/vskr/service.py`, `qa.py` | giữ chỉ mục và bộ tìm kiếm; dựng prompt, gọi Ollama, tách trích dẫn |
 | `backend/src/vskr/evaluation.py`, `doctor.py` | chấm Recall@5, MRR; kiểm tra môi trường |
-| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge (dò và gộp trạng thái slide: thử nghiệm, chạy tay), asr, ocr, vlm, steps, documents |
+| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify (dò, gộp và phân loại trạng thái slide: thử nghiệm, chạy tay), asr, ocr, vlm, steps, documents |
 | `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |
 | `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py`, `admin.py`; `limits.py`; logic trong `handlers/` |

@@ -149,8 +149,10 @@ def run(cfg, video_ids=None, force=False):
     return results
 
 
-def run_methods(cfg, video_ids, methods, force=False):
-    """Chạy bước (qua ``run_step``) cho từng cách dò trong ``methods``; ``None`` là cách trong models.yaml.
+def run_methods(cfg, video_ids, methods, force=False, step="slide_ocr"):
+    """Chạy ``step`` (qua ``run_step``) cho từng cách dò trong ``methods``; ``None`` là cách trong models.yaml.
+
+    Dùng cho mọi bước đọc kết quả theo cách dò (``slide_ocr``, ``slide_classify``).
 
     Tiến trình con trong ``.venv-vlm`` tự đọc lại models.yaml, nên cách dò được truyền cho nó bằng biến môi
     trường ``VSKR__SLIDE_CHANGE__METHOD`` (cách ghi đè cấu hình có sẵn), còn khi chạy ngay trong tiến trình
@@ -160,12 +162,12 @@ def run_methods(cfg, video_ids, methods, force=False):
 
     for method in methods or [None]:
         if method is None:
-            run_step(cfg, "slide_ocr", video_ids, force=force)
+            run_step(cfg, step, video_ids, force=force)
             continue
         run_cfg = copy.deepcopy(cfg)
         run_cfg["slide_change"]["method"] = method
         with _env(METHOD_ENV, method):
-            run_step(run_cfg, "slide_ocr", video_ids, force=force)
+            run_step(run_cfg, step, video_ids, force=force)
 
 
 @contextmanager

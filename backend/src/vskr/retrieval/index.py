@@ -14,6 +14,36 @@ from .screen_filter import filter_screen_text, frame_height
 from ..util import read_json, write_json
 
 
+def _read_scene_starts(path):
+    """Đọc `scene_starts` từ một file JSON; file thiếu, hỏng hoặc sai định dạng thì trả về danh sách rỗng."""
+    if not path.exists():
+        return []
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        return []
+    starts = data.get("scene_starts") if isinstance(data, dict) else None
+    if not isinstance(starts, list):
+        return []
+    return [float(t) for t in starts if isinstance(t, (int, float)) and not isinstance(t, bool)]
+
+
+def load_scene_starts(vdir, vid=""):
+    """Lấy đầu cảnh của một video: ưu tiên `scenes.json`, nếu rỗng/hỏng/định dạng cũ thì dùng `frames.json`.
+
+    Trả về danh sách rỗng khi không có nguồn nào dùng được (khi đó chia theo cửa sổ thời gian).
+    """
+    vdir = Path(vdir)
+    scene_file = vdir / "scenes.json"
+    starts = _read_scene_starts(scene_file)
+    if starts:
+        return starts
+    starts = _read_scene_starts(vdir / "frames.json")
+    if starts and scene_file.exists():
+        print(f"[index] {vid}: scenes.json rỗng hoặc không dùng được; lấy {len(starts)} đầu cảnh từ frames.json")
+    return starts
+
+
 def _relation_extractor(cfg):
     kg_cfg = cfg.get("knowledge_graph", {})
     if not kg_cfg.get("extract_relations", False):
@@ -257,10 +287,7 @@ def build(cfg, embedder, progress=None, output_dir=None):
                 needed = slide_files(ch["slide_method"])[1 if ch["slide_unit"] == "group" else 0]
                 print(f"[index] {vid}: chưa có {needed}; chia theo cảnh như cũ")
         if how is None:
-            scene_file = vdir / "scenes.json"
-            frame_file = vdir / "frames.json"
-            scene_starts = (read_json(scene_file).get("scene_starts", []) if scene_file.exists()
-                            else read_json(frame_file).get("scene_starts", []) if frame_file.exists() else [])
+            scene_starts = load_scene_starts(vdir, vid)
             if scene_starts:
                 video_chunks = make_scene_chunks(
                     vid, segs, scene_starts, ch["window_s"], ch["overlap_s"],

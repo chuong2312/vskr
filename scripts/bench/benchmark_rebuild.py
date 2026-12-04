@@ -9,9 +9,12 @@ from pathlib import Path
 
 from vskr.api.handlers.jobs import _rebuild_index
 from vskr.config import data_dir, index_dir, load_config
+from vskr.retrieval.index import slide_files
 
 
-_VIDEO_INPUTS = ("meta.json", "transcript.json", "screen_text.json", "captions.json", "scenes.json", "frames.json")
+# Kèm file slide của cả hai cách dò, để đo đúng khi chunk.mode: slide.
+_VIDEO_INPUTS = ("meta.json", "transcript.json", "screen_text.json", "captions.json", "scenes.json", "frames.json",
+                 *slide_files("diff"), *slide_files("knn"))
 
 
 def _sources(root):

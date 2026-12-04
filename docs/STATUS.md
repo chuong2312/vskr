@@ -1,5 +1,20 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
+## Đang làm dở (đọc trước khi bắt đầu phiên mới)
+**Việc hiện tại: bộ dò trạng thái slide bản 2, theo các hướng phổ biến trong cộng đồng.** Chủ dự án thấy bản 1 (tự nghĩ ra) chưa đủ chuyên nghiệp và chọn làm lại theo 3 hướng: khử nền OpenCV + chờ ổn định + lọc trùng; OCR làm bộ lọc chính; kết hợp lời giảng và VLM. Kế hoạch đã soạn, **PR A đang chờ chủ dự án duyệt**:
+
+| PR | Nội dung | Ghi chú |
+|---|---|---|
+| A | Thêm cách dò `knn` (`cv2.createBackgroundSubtractorKNN`, kiểu LearnOpenCV / video2pdfslides) bên cạnh cách hiện tại `diff`; lọc slide lặp lại bằng SSIM + dHash so với **mọi** slide đã giữ ("quay lại slide X"); sửa trang gán nhãn để chọn "slide mới" hoặc "thêm nội dung" | Không cần thư viện mới (KNN, MOG2 có trong OpenCV; GMG nằm ở gói contrib, không dùng). So hai cách trên cùng file nhãn |
+| B | Chạy EasyOCR (`.venv-vlm`, GPU) trên khung đại diện; chữ khung sau chứa trọn chữ khung trước thì gộp thành một slide nhiều bước, giữ khung đầy đủ cuối cùng; phân loại slide / code / terminal theo ký hiệu trong chữ OCR | Nhắm vào chỗ bản 1 bỏ sót khi gõ code |
+| C | Chia đoạn chỉ mục theo slide (thay cho chia theo cảnh + cửa sổ 50 giây); đo Recall@5 / MRR kèm độ dài đoạn trung bình | Thay cho "3a" cũ; mặc định vẫn cách cũ cho tới khi đo xong |
+| Sau | Ghép lời giảng để chia chương; VLM (Qwen2.5-VL đã có) phân loại khung khó | Chỉ làm khi A–C có số đo |
+
+- **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
+- **Phần của chủ dự án:** gán nhãn 10 phút video SQL Server (có gõ code); đánh dấu lại loại (slide mới / thêm nội dung) cho 15 nhãn cũ sau khi trang nhãn được sửa; chạy `vskr slides` cho 2 video còn lại.
+- **Lỗi cũ chờ quyết:** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL đang bị chia đoạn 50 giây đều; đề xuất lấy đầu cảnh từ `frames.json` khi `scenes.json` hỏng (đổi điểm mốc của video này).
+- File chính: `backend/src/vskr/pipeline/slide_change.py`, `scripts/eval/eval_slide_states.py`, `scripts/eval/label_slide_changes.py`, `backend/src/vskr/retrieval/chunker.py` (`make_scene_chunks`), `backend/src/vskr/retrieval/index.py`.
+
 ## Đã xong
 - PR #5–#18 đã gộp vào `main`:
   - Vá bảo mật 4 vòng (#5), dọn dẹp (#6), OCR + VLM trong ingest (#7), bộ đánh giá + sửa graph + test chạy trên thư mục tạm (#8–#10)
@@ -18,7 +33,7 @@
 - Bộ dò trạng thái slide bản 1: lệnh `vskr slides`, trang gán nhãn, phép đo (#26). Đo trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn của chủ dự án): **Precision 1,00 · Recall 0,86 · F1 0,92**. Không dò thừa lần nào; bỏ sót 2 lần đổi lúc giảng viên mở trình soạn code rồi gõ liền (gõ chữ làm màn hình chưa đứng yên). Nới ngưỡng `stable_area` bắt được thêm 1 lần nhưng Precision tụt còn 0,81, nên giữ ngưỡng cũ
 - Dọn ổ C (2026-11-28 → 12-04): từ khoảng 27 GB lên 183 GB trống (Docker rỗng, cache, Temp, ISO, bản sao lưu gộp ổ cũ, Google Drive for desktop). Docker giờ trống: dự án khác cần build lại image
 
-## Đang mở
+## PR #24 (đã gộp 2026-12-04, cần khởi động lại `vskr serve` để có hiệu lực)
 - PR #24 (`feat/context-packing`): chia đều chỗ cho 5 nguồn, giữ mẩu liên quan khi vượt `num_ctx`. Đo offline: số câu bị bỏ nguồn 17/36 → 0; tỉ lệ giữ thuật ngữ của đáp án 0,950 → 0,990.
   - So câu trả lời thật (2026-12-04, 24 câu có prompt khác nhau, agent chấm mù, chủ dự án kiểm mẫu đồng ý 5/5): cũ đúng 15 · một phần 3 · sai 6; mới đúng 14 · một phần 6 · sai 4. Dựa vào nguồn 21 → 19, trích dẫn đúng 20 → 19. Ưu tiên: ngang 18, mới hơn 3, cũ hơn 3. Kết luận: không đổi rõ rệt, ít câu sai hơn; đề xuất gộp làm nền cho tầng đóng gói
   - Lỗi còn lại nằm ở model 4B: bịa chi tiết (pg-09, os-s6), từ chối dù nguồn có đáp án (pg-s1), sai kiểu dữ liệu (pg-s2). Kết quả chấm: `data/eval/drafts/answers-compare-ai-graded.json`
@@ -39,10 +54,9 @@ Câu trả lời (đếm tự động, chưa phải điểm chấm): 35/36 câu 
 Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hình vẽ).
 
 ## Đang chờ chủ dự án
-- Gộp PR #24
 - Chấm 36 câu trả lời trong `data/eval/drafts/answers-review.md` (3 nhãn: trả lời đúng, dựa vào nguồn, trích dẫn đúng); ngày 2026-11-28 file mới có 1 ô được tick
 - Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
-- Bước 3 trong [ROADMAP.md](ROADMAP.md) mục 9 (gắn bộ dò vào luồng chính, kiểm bằng OCR, chia đoạn theo trạng thái): chờ duyệt kế hoạch
+- Duyệt PR A của bộ dò bản 2 (mục "Đang làm dở" ở trên)
 - Tài khoản `copilot-test-20261116-0751` trong DB thật: xoá hay giữ
 - Xoá 11 nhánh đã gộp trên GitHub (nội dung đều đã có trong `main`); nhánh `feat/vskr-hardening` còn 1 commit chưa gộp, giữ hay bỏ
 

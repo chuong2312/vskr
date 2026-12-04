@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại: bộ dò trạng thái slide bản 2 và chia đoạn theo slide (PR C).** Bộ dò bản 2 đã gộp (#29, #30, #32) và đã đo phần dò trên nhãn cũ (kết quả ở dưới). PR C (nhánh `feat/slide-chunks`) đã làm: `chunk.mode: slide`, mặc định vẫn `scene`; chờ chủ dự án duyệt, chạy dữ liệu slide cho 2 video còn lại rồi đo bằng `eval_variants.py`. Sau đó, theo bản lọc ngày 2026-12-04 (DECISIONS, ROADMAP mục 9): so bộ đọc chữ slide (SenOCR-Vi, rồi PaddleOCR dò vùng + VietOCR) → reranker → chia chương.
+**Việc hiện tại: đã đo xong PR C, bộ dò slide bản 2 và 36 câu trả lời (2026-12-05); chờ chủ dự án kiểm mẫu và quyết.** Kết quả ở mục "Kết quả đo 2026-12-05" ngay dưới. Tóm tắt: chia đoạn theo slide không tốt hơn cách hiện tại (đề xuất giữ `chunk.mode: scene`); bộ dò `diff` vẫn F1 0,92; gộp bằng OCR chưa giúp trên video Hệ điều hành; câu trả lời đúng 25/36. Nhãn và điểm chấm do agent độc lập làm là bản nháp cho tới khi chủ dự án kiểm mẫu (DECISIONS 2026-12-04). Việc kế tiếp theo ROADMAP mục 9: so bộ đọc chữ slide (SenOCR-Vi, rồi PaddleOCR dò vùng + VietOCR) → reranker → chia chương.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -36,11 +36,42 @@
   - Agent review độc lập (2026-12-05): 0 lỗi, 3 rủi ro, 3 góp ý. Đã sửa: kiểm đủ khoá `slide_*` và `slide_window_s > overlap_s` trước khi đọc video nào; các chú thích cũ "chưa dùng khi lập chỉ mục". Giới hạn còn lại: ở `mode: slide`, video mới nạp qua giao diện chưa có dữ liệu slide nên vẫn chia theo cảnh (có ghi trong `chunking`, chưa báo cho người dùng; xử lý khi nối `vskr slides` vào ingest); chạy lại `slide_ocr`/`slide_classify` mà quên `vskr index` thì không bị phát hiện (giống `scenes.json`).
   - Thử trong bộ nhớ trên video Hệ điều hành (22 phút): theo cảnh 39 đoạn, dài trung bình 38 giây; nhóm `diff` 48 đoạn, 29 giây; trạng thái `diff` 60 đoạn, 23 giây; nhóm `knn` 43 đoạn, 33 giây; trạng thái `knn` 44 đoạn, 32 giây. Chưa đo Recall@5/MRR.
   - Lệnh đo (chỉ CPU, dựng chỉ mục tạm, không đụng `data/index`; `--out` để không ghi đè `data/eval/variants.json` cũ): `python scripts/eval/eval_variants.py --variants ocr_vlm,slide_group_diff,slide_group_knn,slide_state_diff,slide_state_knn --out data/eval/variants-slide.json`. Cần `vskr slides` + `vskr slide_ocr` cho cả 3 video trước, nếu không thì chỉ video Hệ điều hành được chia theo slide (báo cáo ghi số video).
+- **Kết quả đo 2026-12-05** (Claude chạy theo yêu cầu của chủ dự án; nhãn và điểm chấm do agent độc lập làm, không xem kết quả của hệ thống):
+  - **PR C, Recall@5 / MRR ở `hybrid`, 36 câu** (`data/eval/variants-slide.json`):
+
+    | Cách chia | Tất cả | Lời giảng (23) | Màn hình (10) | Hình (3) | Số đoạn · dài TB |
+    |---|---|---|---|---|---|
+    | Hiện tại (cảnh + 50 giây) | 0,92 / 0,79 | 0,91 / 0,80 | 0,90 / 0,71 | 1,00 / 1,00 | 196 · 44 giây |
+    | Nhóm slide `diff` | 0,83 / 0,72 | 0,83 / 0,70 | 0,80 / 0,70 | 1,00 / 1,00 | 339 · 24 giây |
+    | Nhóm slide `knn` | 0,89 / 0,81 | 0,87 / 0,77 | 0,90 / 0,83 | 1,00 / 1,00 | 261 · 32 giây |
+    | Trạng thái `diff` | 0,86 / 0,70 | 0,83 / 0,67 | 0,90 / 0,73 | 1,00 / 0,83 | 545 · 15 giây |
+    | Trạng thái `knn` | 0,93 / 0,79 | 0,89 / 0,76 | 1,00 / 0,79 | 1,00 / 1,00 | 289 · 28 giây |
+
+    Không biến thể nào tốt hơn rõ (trạng thái `knn` hơn 1 câu ở Recall@5, MRR bằng); các biến thể `diff` cắt đoạn ngắn hơn và kém
+    hơn. Có vẻ độ dài đoạn quan trọng hơn việc ranh giới trùng slide. **Đề xuất: giữ `chunk.mode: scene`**, chia theo slide để lại làm
+    thử nghiệm; chờ chủ dự án quyết.
+  - **Bộ dò slide, đo bằng nhãn của agent** (agent gắn loại cho 15 nhãn của chủ dự án: 13 slide mới, 1 thêm nội dung ở 09:58; chia
+    loại màn hình: slide từ 0:00, code từ 09:42): `diff` P 1,00 · R 0,86 · F1 0,92 (slide mới 11/13, thêm nội dung 1/1); `knn` P 1,00 ·
+    R 0,79 · F1 0,88. Sau gộp bằng OCR, so với nhãn slide mới: `diff` F1 0,83, `knn` F1 0,87, tức gộp chưa giúp trên video này (gộp nhầm
+    00:14, hai slide cùng tiêu đề và còn dòng "phần mềm"; tách nhóm ở 09:58 vì màn hình code trống trước đó không có chữ để so). Video
+    này gần như toàn đổi cả slide nên cần đo thêm trên video gõ code. Phân loại bằng Qwen đúng 12/12 (`diff`) và 10/10 (`knn`) nhóm,
+    nhưng chỉ có 1 nhóm code; đoán mọi nhóm là slide cũng đúng 92%, nên chưa kết luận được.
+  - **36 câu trả lời hiện tại (bản `extract`, `answers-compare.jsonl`)**: đúng 25/36 (0,69), dựa vào nguồn 27/36 (0,75), trích dẫn đúng
+    30/36 (0,83). Sai: pg-05, pg-09, pg-m3, pg-m4, os-f2, os-f3, os-s4, os-s5, os-s6, pg-s1, pg-s2. Hai lần chấm độc lập khớp 34/36 câu
+    ở tiêu chí "đúng" (khác ở os-m2, pg-m3). Lần chấm đầu chỉ thấy 400 ký tự đầu của mỗi nguồn (`compare_context_packing.py` cắt
+    `text[:400]`), nên chỉ lấy lần thứ hai, có toàn văn nguồn từ chỉ mục thật.
+  - File: `data/eval/drafts/answer-reviews-ai-2026-12-05.{jsonl,md}`, `data/eval/slides/user-4a6f11cb6615.agent.json`,
+    `user-4a6f11cb6615.screen.agent.json`, `user-4a6f11cb6615.agent-notes.md`, `*.agent.eval.json`. File nhãn và kết quả đo cũ của chủ
+    dự án giữ nguyên.
 - **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
 - **Phần của chủ dự án:**
-  - Đánh dấu lại loại (slide mới / thêm nội dung) cho 15 nhãn cũ (mở trang nhãn, bấm lại từng nhãn, tải file đè lên file cũ); gán nhãn loại màn hình: `python scripts/eval/label_screen_kinds.py --video user-4a6f11cb6615`; rồi chạy lại `python scripts/eval/eval_slide_states.py --video user-4a6f11cb6615` (không cần chạy lại các bước GPU).
-  - Chạy `vskr slides` → `vskr slide_ocr` (bước sau dùng GPU) cho 2 video còn lại, cần để đo PR C: `vskr slides --video OUlLQK_gN8k --video user-83e07cfd67-9fec63d6b377 --method diff --method knn` → `vskr slide_ocr --video OUlLQK_gN8k --video user-83e07cfd67-9fec63d6b377 --method diff --method knn`; rồi chạy lệnh đo PR C ở trên và gửi kết quả in ra. Video Hệ điều hành đã chạy xong (2026-12-04 22:28–22:53).
-  - Sau đó: gán nhãn 10 phút video SQL Server (có gõ code).
+  - Kiểm 5 câu mẫu của bản chấm do agent: os-m2, pg-m3 (hai lần chấm khác nhau), os-01, pg-09, os-02 (chọn ngẫu nhiên), trong
+    `data/eval/drafts/answer-reviews-ai-2026-12-05.md`. Đồng ý thì bản chấm thành kết quả chính thức.
+  - Kiểm nhãn do agent gán: mở `python scripts/eval/label_slide_changes.py --video user-4a6f11cb6615 --labels data/eval/slides/user-4a6f11cb6615.agent.json`
+    và `python scripts/eval/label_screen_kinds.py --video user-4a6f11cb6615 --every 2 --labels data/eval/slides/user-4a6f11cb6615.screen.agent.json` (cần `--every 2` vì mốc 09:42 không rơi vào ảnh 5 giây),
+    xem kỹ 00:14 (slide mới hay thêm nội dung), 09:58 (thêm nội dung?), 09:38–09:40 (PowerPoint ở chế độ soạn: slide hay khác).
+  - Quyết định giữ `chunk.mode: scene` làm mặc định (đề xuất ở trên).
+  - Sau đó: gán nhãn 10 phút video SQL Server (có gõ code) để đo bước gộp và bước phân loại trên video có nhiều bước thêm nội dung.
 - **Lỗi cũ chờ quyết:** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL đang bị chia đoạn 50 giây đều; đề xuất lấy đầu cảnh từ `frames.json` khi `scenes.json` hỏng (đổi điểm mốc của video này).
 - File chính: `backend/src/vskr/pipeline/slide_change.py`, `slide_ocr.py`, `slide_merge.py`, `slide_classify.py`, `scripts/eval/label_screen_kinds.py`, `scripts/eval/eval_slide_states.py`, `scripts/eval/label_slide_changes.py`, `backend/src/vskr/retrieval/chunker.py` (`make_scene_chunks`, `make_slide_chunks`), `backend/src/vskr/retrieval/index.py`.
 
@@ -83,13 +114,13 @@ Câu trả lời (đếm tự động, chưa phải điểm chấm): 35/36 câu 
 Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hình vẽ).
 
 ## Đang chờ chủ dự án
-- Chấm 36 câu trả lời trong `data/eval/drafts/answers-review.md` (3 nhãn: trả lời đúng, dựa vào nguồn, trích dẫn đúng); ngày 2026-11-28 file mới có 1 ô được tick
+- Kiểm 5 câu mẫu của bản chấm 36 câu do agent làm (2026-12-05, mục "Đang làm dở"); bản chấm tay `answers-review.md` không cần làm nữa nếu đồng ý
 - Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
-- Bộ dò bản 2 (#29, #30, #32 đã gộp): đánh dấu loại 15 nhãn cũ, gán nhãn loại màn hình, chạy đo (lệnh ở mục "Đang làm dở") và gửi kết quả
+- Bộ dò bản 2: kiểm nhãn do agent gán cho video Hệ điều hành; quyết định giữ `chunk.mode: scene`
 - Tài khoản `copilot-test-20261116-0751` trong DB thật: xoá hay giữ
 
 ## Việc tiếp theo (theo thứ tự)
-1. Sau khi chấm: tổng hợp bằng `scripts/eval/summarize_answer_eval.py` và đưa vào báo cáo
+1. Đưa kết quả chấm 36 câu (bản nháp do agent, đúng 25/36) vào báo cáo sau khi chủ dự án kiểm mẫu; tổng hợp bằng `scripts/eval/summarize_answer_eval.py`
 2. Phía sinh câu trả lời, bước 2: kiểm chi tiết kỹ thuật không có trong nguồn và gắn dòng cảnh báo (sau khi chốt PR #24)
 3. Các bước nâng cấp trong [ROADMAP.md](ROADMAP.md) mục 9, theo bản lọc ngày 2026-12-04: chia đoạn theo slide (PR C) → so bộ đọc chữ slide → reranker → chia chương + bộ chọn đường local/Gemini → đồ thị trạng thái v2 + khái niệm kiểu LinearRAG → tầng đóng gói → đánh giá 4 cách. Kế hoạch tìm kiếm đã duyệt ngày 2026-11-22 (chia tập chỉnh/tập đo, convex combination, Contextual Retrieval, reranker) vẫn giữ
 4. Thêm video và câu hỏi: câu không có đáp án (để hiệu chỉnh `min_vector_score`), câu về đoạn code OCR đọc sai

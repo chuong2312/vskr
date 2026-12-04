@@ -81,8 +81,13 @@ class TestScoring(unittest.TestCase):
             {"id": 3, "lines": [{"text": "Bài 1"}, {"text": "Tiến trình"}]}, {"id": 4, "lines": []}]}), encoding="utf-8")
         mapping = [{"image": "img_01.jpg", "video_id": "v1", "state_id": 3},
                    {"image": "img_02.jpg", "video_id": "v1", "state_id": 9}]  # trạng thái không có trong file
-        self.assertEqual(predictions_from_slide_text(mapping, tmp),
+        warnings = []
+        self.assertEqual(predictions_from_slide_text(mapping, tmp, warn=warnings.append),
                          {"img_01.jpg": ["Bài 1", "Tiến trình"], "img_02.jpg": []})
+        self.assertEqual(len(warnings), 1)  # trạng thái 9 không có: cảnh báo thay vì âm thầm tính sai hết
+        self.assertIn("img_02.jpg", warnings[0])
+        with self.assertRaisesRegex(SystemExit, "vskr slide_ocr --video v2"):
+            predictions_from_slide_text([{"image": "x.jpg", "video_id": "v2", "state_id": 1}], tmp)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,10 @@ không bị tính, vì người chép đã bỏ phần khung cố định. Ba th
 Mỗi thước đo tính thêm bản bỏ dấu ở cả hai bên (``đ`` thành ``d``); chênh lệch giữa hai bản là phần sai chỉ do
 dấu. Báo cáo chung, theo từng video, và các dòng sai nhiều nhất để xem tận mắt.
 
+Giới hạn đã biết: CER nội dung không ghép một-một, nên dòng đáp án lặp lại có thể cùng khớp một đoạn OCR, và dòng
+rất ngắn (1–2 ký tự) gần như luôn khớp được ở đâu đó; nên đọc kèm CER theo dòng. Thước đo từ tách theo ``\w+``
+nên ``C++`` và ``C#`` chỉ còn ``c``.
+
 Kết quả in ra màn hình và ghi vào ``--out`` (mặc định ``data/eval/ocr/<label>.cer.json``).
 """
 import argparse
@@ -140,16 +144,26 @@ def summarize(scores):
     }
 
 
-def predictions_from_slide_text(mapping, data_root, method="diff"):
-    """Kết quả EasyOCR đã có (``slide_text.<method>.json``) cho từng ảnh trong ``mapping``."""
+def predictions_from_slide_text(mapping, data_root, method="diff", warn=print):
+    """Kết quả EasyOCR đã có (``slide_text.<method>.json``) cho từng ảnh trong ``mapping``.
+
+    Ảnh mà trạng thái không có trong file hoặc bị lỗi lúc OCR vẫn được chấm (OCR rỗng, sai hết) nhưng có cảnh báo,
+    để không lẫn với trường hợp OCR thật sự không đọc được gì.
+    """
     cache, out = {}, {}
     for item in mapping:
         video = item["video_id"]
         if video not in cache:
             path = Path(data_root) / "videos" / video / f"slide_text.{method}.json"
-            cache[video] = {row["id"]: row for row in json.loads(path.read_text(encoding="utf-8"))["states"]}
-        row = cache[video].get(item["state_id"]) or {}
-        out[item["image"]] = [line.get("text", "") for line in row.get("lines", [])]
+            if not path.is_file():
+                raise SystemExit(f"Chưa có {path}; chạy trước: vskr slide_ocr --video {video} --method {method}, "
+                                 f"hoặc dùng --pred")
+            cache[video] = {row["id"]: row for row in json.loads(path.read_text(encoding="utf-8")).get("states", [])}
+        row = cache[video].get(item["state_id"])
+        if row is None or row.get("error"):
+            reason = "không có trong" if row is None else f"bị lỗi ({row['error']}) trong"
+            warn(f"[cảnh báo] {item['image']}: trạng thái {item['state_id']} {reason} slide_text.{method}.json của {video}")
+        out[item["image"]] = [line.get("text", "") for line in (row or {}).get("lines", [])]
     return out
 
 
@@ -191,7 +205,8 @@ def main():
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--truth", required=True, type=Path, help="chữ chép tay: {ảnh: [dòng]}")
-    ap.add_argument("--mapping", required=True, type=Path, help="[{image, video_id, state_id}] để lấy EasyOCR và chia nhóm")
+    ap.add_argument("--mapping", required=True, type=Path,
+                    help="[{image, video_id, state_id}]: luôn dùng để chia nhóm theo video, và để lấy EasyOCR khi không có --pred")
     ap.add_argument("--pred", type=Path, help="kết quả OCR cần chấm: {ảnh: [dòng]} (mặc định: EasyOCR trong slide_text)")
     ap.add_argument("--method", default="diff", help="cách dò của slide_text khi không có --pred (mặc định diff)")
     ap.add_argument("--label", default="easyocr", help="tên OCR trong báo cáo và tên file kết quả")

@@ -1,6 +1,6 @@
 # CI: chạy toàn bộ test mỗi lần push hoặc mở pull request.
 # Chỉ dựng venv chính (.venv, torch CPU). Không cài bộ cho .venv-vlm (CUDA, EasyOCR, VLM)
-# vì test đã giả lập các bước OCR/VLM/ffmpeg, không cần GPU hay model tải từ mạng.
+# vì test đã giả lập các bước OCR/VLM, không cần GPU hay model tải từ mạng (chỉ cần chương trình ffmpeg).
 name: tests
 
 on:
@@ -33,6 +33,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      # Có test cần chương trình ffmpeg thật: yt-dlp chỉ chọn trình tải FFmpeg (đã giả lập trong test) khi tìm thấy ffmpeg.
+      - name: Cài ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Cài thư viện Python (theo core.lock.txt, torch bản CPU)
         run: |

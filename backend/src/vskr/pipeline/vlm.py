@@ -120,12 +120,13 @@ def _load(cfg, vcfg):
     return torch, processor, model
 
 
-def _caption(torch, processor, model, image, prompt, max_new_tokens):
+def _caption(torch, processor, model, image, prompt, max_new_tokens, **generate_kwargs):
+    """Hỏi model về một ảnh (không lấy mẫu); ``generate_kwargs`` đi thẳng vào ``generate`` (ví dụ ``stopping_criteria``)."""
     messages = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": prompt}]}]
     text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     inputs = processor(text=[text], images=[image], return_tensors="pt").to(model.device)
     with torch.inference_mode():
-        generated = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        generated = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False, **generate_kwargs)
     # generate() trả về cả prompt lẫn câu trả lời; chỉ giải mã phần token mới sinh ra.
     answer = generated[:, inputs["input_ids"].shape[1]:]
     return processor.batch_decode(answer, skip_special_tokens=True)[0].strip()

@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại: đã đo xong PR C, bộ dò slide bản 2 và 36 câu trả lời (2026-12-05); chờ chủ dự án kiểm mẫu và quyết.** Kết quả ở mục "Kết quả đo 2026-12-05" ngay dưới. Tóm tắt: chia đoạn theo slide không tốt hơn cách hiện tại (đề xuất giữ `chunk.mode: scene`); bộ dò `diff` vẫn F1 0,92; gộp bằng OCR chưa giúp trên video Hệ điều hành; câu trả lời đúng 25/36. Nhãn và điểm chấm do agent độc lập làm là bản nháp cho tới khi chủ dự án kiểm mẫu (DECISIONS 2026-12-04). Việc kế tiếp theo ROADMAP mục 9: so bộ đọc chữ slide (SenOCR-Vi, rồi PaddleOCR dò vùng + VietOCR) → reranker → chia chương.
+**Việc hiện tại (2026-12-05): hướng (a) chép màn hình code bằng Qwen đã làm và đo; ba việc nền có PR riêng.** Chủ dự án chọn (a) (DECISIONS 2026-12-05): `vskr code_text`, `chunk.use_code_text`, `chunk.code_text_replaces_ocr`, mặc định tắt. Kết quả ở mục "Đo thêm 2026-12-05 (đợt 3)" ngay dưới: chỉ thay EasyOCR trên màn hình code cho Recall@5 / MRR 0,94 / 0,81 so với 0,92 / 0,79 (hơn 1 câu). PR riêng: CI (#38), xoay vòng audit kèm sửa lỗi 500 khi admin duyệt mức hiển thị (#39), cookie khách hết hạn phía server (#40). Chờ chủ dự án gộp, quyết có bật chữ code không, và kiểm mẫu các bản nháp do agent làm. Việc kế tiếp theo ROADMAP mục 9: SenOCR-Vi cho slide và sơ đồ (cần duyệt tải) → reranker → chia chương.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -90,6 +90,25 @@
       quá lớn để chỉ do thiên lệch, nhưng vẫn cần chủ dự án kiểm 3 ảnh.
     - Hệ quả: hướng "phân loại rồi chỉ dùng Qwen chép màn hình code" (tầng 3B trong các đề xuất) có số đo ủng hộ, và rẻ vì Qwen
       đã có sẵn; SenOCR-Vi vẫn đáng so cho slide và sơ đồ (cần duyệt tải khoảng 4 GB).
+- **Đo thêm 2026-12-05 (đợt 3): hướng (a), Qwen chép màn hình code** (`vskr code_text`, nhóm có nhãn code/terminal của
+  `slide_classify`; `slide_classify` đã chạy thêm cho video PostgreSQL: 241 nhóm → slide 123, code 65, terminal 20, other 33):
+  - Đã chép 112 nhóm của 3 video: Hệ điều hành 12 nhóm (397 dòng, 214 giây), SQL Server 15 (496 dòng, 250 giây), PostgreSQL 85
+    (3039 dòng, 1467 giây); khoảng 18 giây một nhóm; bỏ 43 dòng lặp.
+  - Agent độc lập soi 10 mẫu (Hệ điều hành + SQL Server; `data/eval/ocr/code-text-audit.agent.md`): 230/251 dòng đúng, 18 đọc nhầm
+    (chủ yếu tên database chữ nhỏ), 3 dòng bịa nhưng chỉ là nhiễu giao diện (con trỏ, biểu tượng, một dãy "A … Z"), không bịa code;
+    thiếu nhiều ở màn hình dày chữ (bảng hex); 3 ảnh dừng sớm, 1 do chặn lặp đúng lúc model lặp hỏng, 2 do model tự dừng.
+  - Recall@5 / MRR, 36 câu (`data/eval/variants-code.json`, `variants-code-route.json`):
+
+    | Biến thể | hybrid (mặc định) | màn hình (10 câu, hybrid) | vector | bm25 |
+    |---|---|---|---|---|
+    | Hiện tại: EasyOCR + VLM | 0,92 / 0,79 | 0,90 / 0,71 | 0,83 / 0,76 | 0,86 / 0,72 |
+    | Thêm chữ code (`use_code_text`) | 0,92 / 0,79 | 0,90 / 0,70 | — | — |
+    | Bỏ hẳn EasyOCR (VLM + code) | 0,92 / 0,82 | 0,80 / 0,73 | — | — |
+    | Chỉ thay EasyOCR trên màn hình code (`code_text_replaces_ocr`) | **0,94 / 0,81** | **1,00 / 0,75** | 0,90 / 0,81 | 0,81 / 0,69 |
+
+    Chỉ thay trên màn hình code là biến thể đầu tiên hơn mốc ở `hybrid` (hơn 1 câu, chưa đủ để kết luận chắc); `bm25` kém đi. Bộ 36
+    câu gần như không có câu hỏi về nội dung code, nên cần thêm câu loại đó để đo đúng tác dụng. Muốn bật: đặt
+    `chunk.use_code_text: true` và `chunk.code_text_replaces_ocr: true` rồi `vskr index` (chạy `vskr code_text` cho video mới trước).
 - **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
 - **Phần của chủ dự án:**
   - Kiểm 5 câu mẫu của bản chấm do agent: os-m2, pg-m3 (hai lần chấm khác nhau), os-01, pg-09, os-02 (chọn ngẫu nhiên), trong
@@ -152,12 +171,12 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 2. Phía sinh câu trả lời, bước 2: kiểm chi tiết kỹ thuật không có trong nguồn và gắn dòng cảnh báo (sau khi chốt PR #24)
 3. Các bước nâng cấp trong [ROADMAP.md](ROADMAP.md) mục 9, theo bản lọc ngày 2026-12-04: chia đoạn theo slide (PR C) → so bộ đọc chữ slide → reranker → chia chương + bộ chọn đường local/Gemini → đồ thị trạng thái v2 + khái niệm kiểu LinearRAG → tầng đóng gói → đánh giá 4 cách. Kế hoạch tìm kiếm đã duyệt ngày 2026-11-22 (chia tập chỉnh/tập đo, convex combination, Contextual Retrieval, reranker) vẫn giữ
 4. Thêm video và câu hỏi: câu không có đáp án (để hiệu chỉnh `min_vector_score`), câu về đoạn code OCR đọc sai
-5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2)
+5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2): đã làm ở PR #40, chờ gộp
 6. Tách `web/user/app.js` và `web/admin/admin.js` (cần thử tay trên trình duyệt); trang người học còn ghi cứng 500 ký tự
-7. CI chạy test tự động trên GitHub (GitHub Actions: cài `backend/requirements`, chạy `python -m unittest`); có thể thêm linter như ruff, nhưng phải hỏi trước vì là thư viện mới
+7. CI chạy test tự động trên GitHub: đã làm ở PR #38 (GitHub Actions, chạy xanh khoảng 1 phút), chờ gộp
 8. Job và phiên admin không mất khi khởi động lại server: lưu vào SQLite trong `data/`; job đang chạy lúc tắt server thì chuyển thành lỗi để bấm thử lại
 9. Nút 👍/👎 cho câu trả lời của người học (route mới `/api/feedback`, ghi vào `docs/ACCESS_MATRIX.md`), không lưu IP
-10. Giới hạn dung lượng `data/audit.jsonl`: khi quá ngưỡng thì xoay vòng, giữ các bản gần nhất
+10. Giới hạn dung lượng `data/audit.jsonl`: đã làm ở PR #39 (kèm sửa lỗi 500 khi admin duyệt mức hiển thị), chờ gộp
 
 Mục 7–10 lấy từ nhánh cũ `feat/vskr-hardening` (2026-11-14). Phần còn lại của nhánh đó đã được làm lại trong `main`; code của nhánh viết cho cấu trúc thư mục cũ nên không dùng lại được, phải viết lại. Nhánh đã xoá ngày 2026-12-04 (commit `010519f`).
 

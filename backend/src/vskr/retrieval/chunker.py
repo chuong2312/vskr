@@ -1,4 +1,4 @@
-"""Chunking cửa sổ trượt trên các đoạn ASR. Nguồn phụ (OCR, mô tả hình...) gắn theo thời gian."""
+"""Chia lời giảng (ASR) thành đoạn: cửa sổ trượt, theo cảnh hoặc theo slide. Nguồn phụ (OCR, mô tả hình...) gắn theo thời gian."""
 
 
 def make_chunks(video_id, segments, window_s=50.0, overlap_s=10.0, min_chars=20, extras=None):
@@ -81,5 +81,67 @@ def make_scene_chunks(video_id, segments, scene_starts, window_s=50.0, overlap_s
             chunk["scene_start"] = start
             chunk["scene_end"] = end if end != float("inf") else chunk["end"]
             chunk["source_types"] = list(dict.fromkeys(chunk.get("source_types", []) + ["scene"]))
+            out.append(chunk)
+    return out
+
+
+def _speech_chars(segments):
+    return len(" ".join(s["text"].strip() for s in segments))
+
+
+def make_slide_chunks(video_id, segments, slides, window_s=50.0, overlap_s=10.0, min_chars=20, extras=None,
+                      unit="group"):
+    """Chia lời giảng theo slide: mỗi slide không trống là một khoảng từ đầu slide tới đầu slide kế tiếp.
+
+    ``slides`` là danh sách ``{id, start, blank, screen_kind?}``: nhóm trong ``slide_groups.<method>.json``
+    (``unit="group"``) hoặc trạng thái trong ``slide_states.<method>.json`` (``unit="state"``). Quy tắc:
+
+    - Màn hình trống không tạo ranh giới nên thuộc slide đứng trước; lời giảng trước slide đầu tiên thuộc
+      slide đầu tiên.
+    - Câu nói vắt qua lúc đổi slide thuộc slide mà nó bắt đầu (như ``make_scene_chunks``).
+    - Slide có quá ít lời (ngắn hơn ``min_chars``) được gộp vào slide có lời đứng trước, slide đầu thì gộp vào
+      slide sau, để lời giảng không bị bỏ khỏi chỉ mục như khi ``make_chunks`` bỏ đoạn quá ngắn.
+    - Slide dài hơn ``window_s`` được cắt tiếp bằng cửa sổ trượt (``make_chunks``).
+
+    Mỗi đoạn mang ``slide_id`` (``<video>:<unit>:<id>``), ``slide_start``, ``slide_end``, ``screen_kind`` nếu
+    có, và ``scene_*`` cùng giá trị để đồ thị tri thức vẫn có nút cảnh. Không có slide nào không trống thì
+    trả về danh sách rỗng; nơi gọi tự quay về cách chia khác.
+    """
+    kept = sorted((s for s in slides if not s.get("blank")), key=lambda s: float(s["start"]))
+    clean = sorted((s for s in segments if s.get("text", "").strip()), key=lambda s: s["start"])
+    if not kept or not clean:
+        return []
+    boundaries = [0.0] + [float(s["start"]) for s in kept[1:]] + [float("inf")]
+    spans = []
+    for slide, start, end in zip(kept, boundaries, boundaries[1:]):
+        group = [s for s in clean if start <= float(s["start"]) < end]
+        if group:
+            spans.append({"slide": slide, "start": start, "end": end, "segments": group})
+    merged = []
+    for span in spans:
+        if merged and _speech_chars(span["segments"]) < min_chars:
+            merged[-1]["segments"].extend(span["segments"])
+            merged[-1]["end"] = span["end"]
+        else:
+            merged.append(span)
+    if len(merged) > 1 and _speech_chars(merged[0]["segments"]) < min_chars:
+        first = merged.pop(0)
+        merged[0]["segments"][:0] = first["segments"]
+        merged[0]["start"] = first["start"]
+    out = []
+    for span in merged:
+        slide = span["slide"]
+        slide_id = f"{video_id}:{unit}:{int(slide['id']):04d}"
+        # Slide cuối kéo tới hết video: lấy mốc hết lời giảng thay cho vô cực (JSON không ghi được vô cực).
+        end = span["end"] if span["end"] != float("inf") else max(float(s["end"]) for s in span["segments"])
+        for chunk in make_chunks(video_id, span["segments"], window_s, overlap_s, min_chars, extras):
+            chunk.update({
+                "chunk_id": f"{video_id}:slide:{len(out):04d}",
+                "slide_id": slide_id, "slide_start": span["start"], "slide_end": end,
+                "scene_id": slide_id, "scene_start": span["start"], "scene_end": end,
+                "source_types": list(dict.fromkeys(chunk.get("source_types", []) + ["slide"])),
+            })
+            if slide.get("screen_kind"):
+                chunk["screen_kind"] = slide["screen_kind"]
             out.append(chunk)
     return out

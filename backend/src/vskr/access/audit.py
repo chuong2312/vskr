@@ -27,7 +27,7 @@ def _rotate(path: Path, keep: int) -> None:
 
 
 def write_event(event: str, *, actor: str = "admin", target_id: str | None = None, kind: str | None = None,
-                result: str = "success") -> None:
+                result: str = "success", visibility: str | None = None) -> None:
     """Ghi một sự kiện audit, cắt ngắn từng trường. Không nhận mật khẩu, cookie, token hay IP thô."""
     entry = {
         "at": datetime.now(timezone.utc).isoformat(),
@@ -39,6 +39,8 @@ def write_event(event: str, *, actor: str = "admin", target_id: str | None = Non
         entry["target_id"] = str(target_id)[:160]
     if kind is not None:
         entry["kind"] = str(kind)[:32]
+    if visibility is not None:  # mức hiển thị mới khi admin duyệt nội dung (private/pending/public)
+        entry["visibility"] = str(visibility)[:16]
     cfg = load_config()
     path = data_dir(cfg) / "audit.jsonl"
     try:
@@ -86,5 +88,6 @@ def recent_events(limit: int = 200) -> list[dict]:
                 "result": str(item.get("result", "success"))[:32],
                 **({"target_id": str(item["target_id"])[:160]} if item.get("target_id") is not None else {}),
                 **({"kind": str(item["kind"])[:32]} if item.get("kind") is not None else {}),
+                **({"visibility": str(item["visibility"])[:16]} if item.get("visibility") is not None else {}),
             })
     return events

@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại: bộ dò trạng thái slide bản 2, theo các hướng phổ biến trong cộng đồng.** Chủ dự án thấy bản 1 (tự nghĩ ra) chưa đủ chuyên nghiệp và chọn làm lại theo 3 hướng: khử nền OpenCV + chờ ổn định + lọc trùng; OCR làm bộ lọc chính; kết hợp lời giảng và VLM. Kế hoạch đã soạn, **PR A đang chờ chủ dự án duyệt**:
+**Việc hiện tại: bộ dò trạng thái slide bản 2, theo các hướng phổ biến trong cộng đồng.** Chủ dự án thấy bản 1 (tự nghĩ ra) chưa đủ chuyên nghiệp và chọn làm lại theo 3 hướng: khử nền OpenCV + chờ ổn định + lọc trùng; OCR làm bộ lọc chính; kết hợp lời giảng và VLM. Chủ dự án đã duyệt kế hoạch. **PR A đã làm xong (nhánh `feat/slides-v2-knn`), chờ chủ dự án đánh dấu loại cho 15 nhãn cũ và chạy đo** (lệnh ở dưới):
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -10,6 +10,17 @@
 | C | Chia đoạn chỉ mục theo slide (thay cho chia theo cảnh + cửa sổ 50 giây); đo Recall@5 / MRR kèm độ dài đoạn trung bình | Thay cho "3a" cũ; mặc định vẫn cách cũ cho tới khi đo xong |
 | Sau | Ghép lời giảng để chia chương; VLM (Qwen2.5-VL đã có) phân loại khung khó | Chỉ làm khi A–C có số đo |
 
+- **PR A đã làm (2026-12-04):**
+  - `slide_change.method: diff | knn` (mặc định `diff`). `knn` lấy số gốc của LearnOpenCV (history 15, dist2Threshold 100) và video2pdfslides (chụp khi tiền cảnh < 0,1%, chờ chuyển động ≥ 3%); vùng webcam/chat vẫn bỏ. Ở 1 mẫu/giây mô hình nền cần ~4 mẫu mới nuốt slide mới, nên trạng thái bắt đầu ở mẫu đầu có chuyển động. Đặc điểm đo trên ảnh giả: `knn` bỏ qua thêm 1 node (0,4% nằm giữa hai ngưỡng) và bỏ qua lần quay lại slide vừa rời trong khoảng 30 giây.
+  - Lọc slide lặp lại: dHash (≤ 6 bit) → SSIM (≥ 0,95) → vùng đổi < `min_change_area`; trạng thái quay lại slide cũ giữ trên dòng thời gian với `duplicate_of`. Hai ngưỡng dHash/SSIM là mình tự chọn (LearnOpenCV so dHash khớp hoàn toàn, không dùng SSIM), cần đo.
+  - Kết quả ghi `slide_states.<method>.json`; file cũ `slide_states.json` (bản 1) không còn được đọc, để nguyên.
+  - Lệnh cho chủ dự án: `python scripts/eval/label_slide_changes.py --video user-4a6f11cb6615` (nạp sẵn 15 nhãn cũ, đánh dấu loại, tải file nhãn đè lên file cũ) → `vskr slides --video user-4a6f11cb6615 --method diff --method knn` → `python scripts/eval/eval_slide_states.py --video user-4a6f11cb6615`.
+- **PR B, phần gộp (2026-12-04, nhánh `feat/slides-v2-ocr` nối tiếp PR A):**
+  - Đã đối chiếu (agent đọc nguồn): 3 repo `slide-*` trong ghi chú của chủ dự án không gộp bằng OCR (`slide-detect` không tồn tại; johan456789/slide-extractor dùng pHash ≤ 3 so với khung trước; brene/slide-transition-detector so histogram, lọc trùng với mọi slide, OCR chỉ để xuất chữ). Phương pháp đã công bố dùng được: Yang & Meinel, CSEDU 2012 (khung sau cùng slide nếu dòng chữ đầu và cuối của khung trước còn); psc2code (TOSEM 2020) sửa lỗi OCR bằng edit distance.
+  - Đã làm: `vskr slide_ocr` (EasyOCR trên ảnh đại diện mỗi trạng thái, `.venv-vlm`) → `slide_text.<method>.json`; gộp theo quy tắc Yang → `slide_groups.<method>.json` (giữ mọi bước, ảnh đại diện là bước cuối); phép đo thêm dòng "sau gộp OCR". Ngưỡng tự chọn: `line_match 0.8`, `chrome_ratio 0.5`. Giới hạn đã biết: dòng chỉ khác vài ký tự ("Ví dụ 1"/"Ví dụ 2") bị coi là một.
+  - **Chờ chủ dự án quyết:** phân loại slide / code / terminal. Không có phương pháp công bố nào làm từ chữ OCR; bài đã công bố dùng ảnh + dữ liệu gán nhãn (Yang: SVM trên histogram xám 256 bin, F1 0,91; psc2code: CNN VGG). Ba lựa chọn: (1) quy tắc từ chữ OCR (ký hiệu code, dấu nhắc terminal), ghi rõ là tự nghĩ và đo bằng nhãn; (2) SVM histogram kiểu Yang, cần gán nhãn khung; (3) hỏi Qwen2.5-VL đã có (hướng 3).
+  - Lệnh đo (sau PR A): `vskr slide_ocr --video user-4a6f11cb6615 --method diff --method knn` (GPU) → `python scripts/eval/eval_slide_states.py --video user-4a6f11cb6615`. Ghi chú nghiên cứu ở scratchpad phiên 139f17ce (`research/*.md`).
+  - Agent review độc lập (2026-12-04): 0 lỗi chắc chắn, 5 rủi ro, 2 góp ý. Đã sửa: `slide_ocr --method`, khớp tiền tố chỉ khi dòng ≥ 8 ký tự ("Bài" không còn dính với "Bài toán…"), `max_width` vào dấu nhận biết, một ảnh lỗi không làm mất cả video, nút "Nạp lại từ file nhãn". **Cần đo trên video thật:** với `knn`, nhiễu liên tục nằm giữa 0,1% và 3% (con trỏ to, đồng hồ không bị che) có thể làm bộ dò chờ "yên" mãi và bỏ sót mọi slide sau đó; dấu hiệu là lý do "chưa đứng yên tới hết video" xuất hiện sớm.
 - **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
 - **Phần của chủ dự án:** gán nhãn 10 phút video SQL Server (có gõ code); đánh dấu lại loại (slide mới / thêm nội dung) cho 15 nhãn cũ sau khi trang nhãn được sửa; chạy `vskr slides` cho 2 video còn lại.
 - **Lỗi cũ chờ quyết:** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL đang bị chia đoạn 50 giây đều; đề xuất lấy đầu cảnh từ `frames.json` khi `scenes.json` hỏng (đổi điểm mốc của video này).
@@ -56,7 +67,7 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 ## Đang chờ chủ dự án
 - Chấm 36 câu trả lời trong `data/eval/drafts/answers-review.md` (3 nhãn: trả lời đúng, dựa vào nguồn, trích dẫn đúng); ngày 2026-11-28 file mới có 1 ô được tick
 - Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
-- Duyệt PR A của bộ dò bản 2 (mục "Đang làm dở" ở trên)
+- Bộ dò bản 2, PR A: đánh dấu loại 15 nhãn cũ, chạy đo hai cách (lệnh ở mục "Đang làm dở"), xem và gộp PR
 - Tài khoản `copilot-test-20261116-0751` trong DB thật: xoá hay giữ
 - Xoá 11 nhánh đã gộp trên GitHub (nội dung đều đã có trong `main`); nhánh `feat/vskr-hardening` còn 1 commit chưa gộp, giữ hay bỏ
 

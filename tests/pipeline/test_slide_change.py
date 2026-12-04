@@ -1,4 +1,5 @@
-"""Dò trạng thái slide trên khung hình giả: đổi slide, thêm node, con trỏ chuột, webcam, animation, chớp sáng."""
+"""Dò trạng thái slide trên khung hình giả: đổi slide, thêm node, con trỏ chuột, webcam, animation, chớp sáng,
+quay lại slide cũ; cả hai cách dò ``diff`` và ``knn``."""
 import io
 import json
 import shutil
@@ -13,14 +14,17 @@ import numpy as np
 from vskr.config import load_config
 from vskr.pipeline import slide_change
 from vskr.pipeline.slide_change import (
-    PARAM_KEYS, change_area, detect_states, ignore_mask, params_from, read_gray_frames, work_size,
+    PARAM_KEYS, change_area, detect_states, gray_dhash, ignore_mask, params_from, read_gray_frames, ssim,
+    states_path, work_size,
 )
 
 H, W = 144, 256
 PARAMS = {
-    "sample_fps": 1.0, "work_width": 256, "pixel_threshold": 25, "min_blob_area": 0.0015,
+    "method": "diff", "sample_fps": 1.0, "work_width": 256, "pixel_threshold": 25, "min_blob_area": 0.0015,
     "min_change_area": 0.002, "stable_frames": 3, "stable_area": 0.001, "busy_ratio": 0.2,
     "slide_area": 0.3, "ignore_top": 0.0, "ignore_bottom": 0.0,
+    "knn_history": 15, "knn_dist2_threshold": 100, "knn_warmup": 5, "knn_still_ratio": 0.001,
+    "knn_motion_ratio": 0.03, "dedup_hash_dist": 6, "dedup_ssim": 0.95,
 }
 
 
@@ -38,6 +42,17 @@ def slide(seed=0):
 
 def detect(frames, **overrides):
     return detect_states(frames, [float(i) for i in range(len(frames))], {**PARAMS, **overrides})
+
+
+def knn(frames, **overrides):
+    return detect(frames, method="knn", **overrides)
+
+
+def with_node(img):
+    """Thêm một node nhỏ (khoảng 0,4% khung hình) vào góc dưới phải."""
+    out = img.copy()
+    out[100:110, 200:214] = 0
+    return out
 
 
 class TestDetectStates(unittest.TestCase):
@@ -147,6 +162,117 @@ class TestDetectStates(unittest.TestCase):
         self.assertEqual(bbox[1], 0.0)
 
 
+class TestDuplicates(unittest.TestCase):
+    def test_returning_to_an_earlier_slide_is_marked(self):
+        frames = [slide(0)] * 10 + [slide(1)] * 10 + [slide(0)] * 10
+        result = detect(frames)
+        self.assertEqual([s["start"] for s in result["states"]], [0.0, 10.0, 20.0])
+        self.assertEqual([s["duplicate_of"] for s in result["states"]], [None, None, 0])
+        self.assertEqual((result["state_count"], result["unique_count"]), (3, 2))
+
+    def test_duplicate_points_to_the_first_original(self):
+        frames = [slide(0)] * 8 + [slide(1)] * 8 + [slide(0)] * 8 + [slide(2)] * 8 + [slide(0)] * 8
+        result = detect(frames)
+        self.assertEqual([s["duplicate_of"] for s in result["states"]], [None, None, 0, None, 0])
+
+    def test_adding_a_node_is_not_a_duplicate(self):
+        # SSIM cả khung gần như không đổi khi chỉ thêm 1 node; lớp kiểm vùng đổi giữ lại trạng thái này.
+        base = slide()
+        self.assertGreater(ssim(base, with_node(base)), 0.95)
+        result = detect([base] * 10 + [with_node(base)] * 10)
+        self.assertEqual([s["duplicate_of"] for s in result["states"]], [None, None])
+
+    def test_removing_the_node_again_returns_to_the_first_state(self):
+        base = slide()
+        result = detect([base] * 10 + [with_node(base)] * 10 + [base] * 10)
+        self.assertEqual([s["duplicate_of"] for s in result["states"]], [None, None, 0])
+
+    def test_webcam_does_not_hide_a_revisit(self):
+        rng = np.random.default_rng(11)
+        frames = []
+        for i in range(30):
+            img = slide(1 if 10 <= i < 20 else 0)
+            img[100:140, 190:250] = rng.integers(0, 256, size=(40, 60), dtype=np.uint8)
+            frames.append(img)
+        result = detect(frames)
+        self.assertEqual([s["duplicate_of"] for s in result["states"]], [None, None, 0])
+
+    def test_ssim_and_dhash_basics(self):
+        a, b = slide(0), slide(1)
+        self.assertAlmostEqual(ssim(a, a), 1.0, places=6)
+        self.assertLess(ssim(a, b), 0.9)
+        self.assertEqual(gray_dhash(a), gray_dhash(a.copy()))
+        self.assertNotEqual(gray_dhash(a), gray_dhash(b))
+        mask = np.zeros_like(a, dtype=bool)
+        mask[:, 128:] = True
+        c = a.copy()
+        c[:, 128:] = 0  # chỉ khác trong vùng bỏ qua
+        self.assertEqual(gray_dhash(a, mask), gray_dhash(c, mask))
+        self.assertAlmostEqual(ssim(a[:, :100], c[:, :100]), 1.0, places=6)
+
+
+class TestKnn(unittest.TestCase):
+    def test_static_video_is_one_state(self):
+        result = knn([slide()] * 20)
+        self.assertEqual(result["method"], "knn")
+        self.assertEqual([s["kind"] for s in result["states"]], ["start"])
+
+    def test_new_slide_starts_when_motion_begins(self):
+        result = knn([slide(0)] * 10 + [slide(1)] * 12)
+        self.assertEqual([(s["start"], s["kind"]) for s in result["states"]], [(0.0, "start"), (10.0, "slide")])
+        # Ở 1 mẫu/giây mô hình nền cần vài mẫu mới nuốt slide mới: ảnh đại diện đến sau lúc bắt đầu.
+        self.assertGreater(result["states"][1]["frame_t"], 10.0)
+        self.assertEqual(result["states"][0]["end"], 10.0)
+
+    def test_small_node_stays_below_the_motion_threshold(self):
+        # Đặc điểm của cách gốc: thay đổi nhỏ nằm giữa hai ngưỡng nên không chụp.
+        base = slide()
+        result = knn([base] * 10 + [with_node(base)] * 10)
+        self.assertEqual(len(result["states"]), 1)
+        # Hạ ngưỡng chuyển động xuống dưới cỡ node thì bắt được, và là đổi một phần.
+        result = knn([base] * 10 + [with_node(base)] * 10, knn_motion_ratio=0.002)
+        self.assertEqual([s["kind"] for s in result["states"]], ["start", "partial"])
+
+    def test_webcam_is_masked(self):
+        rng = np.random.default_rng(5)
+        frames = []
+        for i in range(40):
+            img = slide(0 if i < 20 else 1)
+            img[100:140, 190:250] = rng.integers(0, 256, size=(40, 60), dtype=np.uint8)
+            frames.append(img)
+        result = knn(frames)
+        self.assertEqual([s["start"] for s in result["states"]], [0.0, 20.0])
+
+    def test_moving_mouse_cursor_is_ignored(self):
+        frames = []
+        for i in range(30):
+            img = slide()
+            img[60:64, 20 + 7 * i:23 + 7 * i] = 0
+            frames.append(img)
+        self.assertEqual(len(knn(frames)["states"]), 1)
+
+    def test_flash_that_returns_to_the_same_slide_is_dropped(self):
+        black = np.zeros((H, W), dtype=np.uint8)
+        result = knn([slide()] * 10 + [black] + [slide()] * 10)
+        self.assertEqual(len(result["states"]), 1)
+        self.assertIn("giống trạng thái liền trước", [r["reason"] for r in result["rejected"]])
+
+    def test_motion_until_the_end_is_rejected(self):
+        frames = [slide(0)] * 10 + [slide(seed) for seed in range(1, 5)]
+        result = knn(frames)
+        self.assertEqual(len(result["states"]), 1)
+        self.assertEqual(result["rejected"][-1]["reason"], "chưa đứng yên tới hết video")
+
+    def test_revisit_after_a_while_is_marked_with_knn_too(self):
+        result = knn([slide(0)] * 10 + [slide(1)] * 40 + [slide(0)] * 10)
+        self.assertEqual([s["duplicate_of"] for s in result["states"]], [None, None, 0])
+
+    def test_quick_revisit_is_missed_by_knn(self):
+        # Đặc điểm của khử nền: mô hình nền còn nhớ slide vừa rời đi nên quay lại nhanh không thành chuyển động.
+        result = knn([slide(0)] * 10 + [slide(1)] * 10 + [slide(0)] * 10)
+        self.assertEqual([s["start"] for s in result["states"]], [0.0, 10.0])
+
+
 class TestRunAndIO(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -170,8 +296,9 @@ class TestRunAndIO(unittest.TestCase):
         result, reader = self._run()
         reader.assert_called_once()
         self.assertEqual(reader.call_args.args[2], (256, 144))
-        saved = json.loads((self.vdir / "slide_states.json").read_text(encoding="utf-8"))
+        saved = json.loads((self.vdir / "slide_states.diff.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["params"], PARAMS)
+        self.assertEqual(saved["method"], "diff")
         self.assertEqual(saved["state_count"], 2)
         self.assertEqual(saved["states"][-1]["end"], 30.5)
         self.assertEqual(result["sample_count"], 30)
@@ -228,7 +355,32 @@ class TestRunAndIO(unittest.TestCase):
              mock.patch.object(cli, "load_config", return_value=self.cfg), \
              mock.patch.object(slide_change, "run") as run:
             cli.main()
-        run.assert_called_once_with(self.cfg, "v1", force=True)
+        run.assert_called_once_with(self.cfg, "v1", force=True, method=None)
+
+    def test_cli_can_run_both_methods(self):
+        from vskr import cli
+
+        argv = ["vskr", "slides", "--video", "v1", "--method", "diff", "--method", "knn"]
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(cli, "load_config", return_value=self.cfg), \
+             mock.patch.object(slide_change, "run") as run:
+            cli.main()
+        self.assertEqual([c.kwargs["method"] for c in run.call_args_list], ["diff", "knn"])
+
+    def test_each_method_writes_its_own_file(self):
+        self._run()
+        _result, reader = self._run(method="knn")
+        reader.assert_called_once()  # tham số khác (method) nên không dùng lại kết quả của diff
+        self.assertTrue(states_path(self.vdir, "diff").is_file())
+        saved = json.loads(states_path(self.vdir, "knn").read_text(encoding="utf-8"))
+        self.assertEqual((saved["method"], saved["params"]["method"]), ("knn", "knn"))
+        self.assertEqual([s["start"] for s in saved["states"]], [0.0, 15.0])
+
+    def test_unknown_method_is_refused(self):
+        with self.assertRaises(ValueError):
+            params_from(self.cfg, "gmg")
+        with self.assertRaises(ValueError):
+            detect([slide()] * 3, method="mog")
 
 
 if __name__ == "__main__":

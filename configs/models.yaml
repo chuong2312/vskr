@@ -55,6 +55,7 @@ frames:                      # dò phân cảnh và lấy frame cho OCR/VLM; c�
   workers: 6                 # số ffmpeg trích frame song song (máy 20 luồng; để dư CPU cho server/Ollama)
 
 slide_change:                # dò trạng thái slide (thử nghiệm): chưa dùng khi ingest/lập chỉ mục, chạy tay `vskr slides`
+  method: diff               # diff = so với trạng thái đã giữ (bản 1); knn = khử nền KNN kiểu LearnOpenCV/video2pdfslides
   sample_fps: 1.0            # số ảnh lấy mỗi giây video để so
   work_width: 256            # thu ảnh xám về chiều rộng này trước khi so (1 giờ video ≈ 133 MB RAM)
   pixel_threshold: 25        # điểm ảnh coi là "đổi" khi độ sáng lệch hơn mức này (thang 0–255)
@@ -66,6 +67,23 @@ slide_change:                # dò trạng thái slide (thử nghiệm): chưa d
   slide_area: 0.3            # khung bao vùng đổi phủ ≥30% màn hình là slide mới; nhỏ hơn là đổi một phần (thêm node, thêm dòng)
   ignore_top: 0.0            # bỏ dải phía trên màn hình, theo tỉ lệ chiều cao (0 = không bỏ)
   ignore_bottom: 0.0         # bỏ dải phía dưới màn hình (ví dụ 0.1 cho thanh tác vụ)
+  # Cách knn: số gốc của LearnOpenCV (history 15, dist2Threshold 100) và video2pdfslides (0,1% / 3%).
+  knn_history: 15            # số mẫu mô hình nền nhớ (ở 1 mẫu/giây là 15 giây, như video2pdfslides: 45 mẫu ở 3 mẫu/giây)
+  knn_dist2_threshold: 100   # bình phương khoảng cách độ sáng để một điểm ảnh còn là "nền"
+  knn_warmup: 5              # bỏ chừng này mẫu đầu cho mô hình nền học (ở 1 mẫu/giây nó báo 100% tiền cảnh 4 mẫu đầu)
+  knn_still_ratio: 0.001     # tiền cảnh dưới 0,1% vùng được so: màn hình đã yên, chụp trạng thái
+  knn_motion_ratio: 0.03     # tiền cảnh từ 3% trở lên: có chuyển động, chờ yên để chụp trạng thái kế tiếp
+  # Lọc slide lặp lại (cả hai cách): so với MỌI trạng thái đã giữ; cần qua cả dHash, SSIM và vùng đổi < min_change_area.
+  dedup_hash_dist: 6         # dHash 64 bit lệch không quá chừng này bit mới xét tiếp
+  dedup_ssim: 0.95           # SSIM ít nhất chừng này mới coi là cùng nội dung
+
+slide_ocr:                   # đọc chữ trên ảnh đại diện của trạng thái slide (thử nghiệm, chạy tay `vskr slide_ocr`)
+  python: .venv-vlm/bin/python   # cùng venv với OCR; engine, lang, score_threshold lấy từ mục ocr
+  timeout_s: 3600
+  # Gộp bản dựng dần theo Yang & Meinel (CSEDU 2012): dòng đầu và dòng cuối của khung trước còn ở khung sau
+  # thì cùng slide. Hai ngưỡng dưới là tự chọn (bài không nêu số), cần đo bằng nhãn.
+  line_match: 0.8            # hai dòng OCR coi là một khi difflib ratio ≥ mức này (hoặc dòng sau bắt đầu bằng dòng trước)
+  chrome_ratio: 0.5          # dòng có ở ≥50% trạng thái có chữ là khung cố định (thanh tiêu đề, logo), bỏ khi chọn dòng đầu/cuối
 
 ocr:
   enabled: true              # job ingest tự chạy frames → OCR sau ASR; false để ingest nhanh hơn

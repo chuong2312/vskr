@@ -5,7 +5,7 @@ from .config import load_config
 
 
 def main():
-    """Đọc tham số dòng lệnh và chạy lệnh tương ứng: doctor, ingest, asr, frames, slides, ocr, vlm, index, doc, ask, serve, admin."""
+    """Đọc tham số dòng lệnh và chạy lệnh tương ứng: doctor, ingest, asr, frames, slides, slide_ocr, ocr, vlm, index, doc, ask, serve, admin."""
     ap = argparse.ArgumentParser(prog="vskr")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("doctor", help="kiểm tra môi trường")
@@ -19,8 +19,15 @@ def main():
     p = sub.add_parser("frames", help="trích frame (PySceneDetect + lấy mẫu định kỳ + lọc trùng)")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
     p.add_argument("--force", action="store_true")
-    p = sub.add_parser("slides", help="dò trạng thái slide (thử nghiệm): ghi slide_states.json, chưa dùng khi lập chỉ mục")
+    p = sub.add_parser("slides", help="dò trạng thái slide (thử nghiệm): ghi slide_states.<cách dò>.json, chưa dùng khi lập chỉ mục")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
+    p.add_argument("--method", action="append", choices=["diff", "knn"],
+                   help="cách dò, lặp lại để chạy nhiều cách (mặc định: slide_change.method trong models.yaml)")
+    p.add_argument("--force", action="store_true")
+    p = sub.add_parser("slide_ocr", help="đọc chữ trên ảnh đại diện của từng trạng thái slide và gộp bản dựng dần (thử nghiệm, chạy trong .venv-vlm)")
+    p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
+    p.add_argument("--method", action="append", choices=["diff", "knn"],
+                   help="cách dò đã chạy bằng vskr slides, lặp lại được (mặc định: slide_change.method)")
     p.add_argument("--force", action="store_true")
     p = sub.add_parser("ocr", help="đọc chữ trên frame bằng EasyOCR (chạy trong .venv-vlm, xem README)")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
@@ -88,7 +95,19 @@ def main():
         from .retrieval.index import list_video_ids
 
         for vid in args.video or list_video_ids(cfg):
-            slide_change.run(cfg, vid, force=args.force)
+            for method in args.method or [None]:
+                slide_change.run(cfg, vid, force=args.force, method=method)
+    elif args.cmd == "slide_ocr":
+        from .pipeline import slide_ocr
+
+        video_ids = args.video
+        if not video_ids:
+            from .retrieval.index import list_video_ids
+
+            video_ids = list_video_ids(cfg)
+        # Tiến trình con trong .venv-vlm được gọi không kèm --method: nó đọc cách dò từ biến môi trường mà
+        # run_methods đặt, rồi run_step chạy bước ngay tại chỗ.
+        slide_ocr.run_methods(cfg, video_ids, args.method, force=args.force)
     elif args.cmd in ("ocr", "vlm"):
         from .pipeline.steps import run_step
 

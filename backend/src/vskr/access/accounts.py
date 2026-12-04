@@ -30,6 +30,9 @@ COOKIE_NAME = "vskr_user"
 GUEST_COOKIE_NAME = "vskr_guest"
 SESSION_TTL = 14 * 24 * 60 * 60
 SESSION_IDLE_TTL = 7 * 24 * 60 * 60
+# Hạn của danh tính khách: dùng cho cả Max-Age của cookie lẫn kiểm hạn phía server (một con số duy nhất).
+GUEST_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
+GUEST_TOKEN_MAX_LEN = 128
 REGISTRATION_WINDOW = 60 * 60
 REGISTRATION_LIMIT = 5
 GUEST_IDENTITY_WINDOW = 60 * 60
@@ -116,6 +119,11 @@ def _connect():
             usage_id INTEGER PRIMARY KEY AUTOINCREMENT,
             owner_id TEXT NOT NULL,
             created_at INTEGER NOT NULL
+        )""")
+        connection.execute("""CREATE TABLE IF NOT EXISTS guest_identities (
+            owner_id TEXT PRIMARY KEY,
+            first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL
         )""")
         connection.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
             version TEXT PRIMARY KEY,
@@ -373,6 +381,38 @@ def guest_owner_id(token: str) -> str:
     root = data_dir(load_config())
     digest = hmac.new(_guest_owner_key(root), token.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"g:h:{digest}"
+
+
+def touch_guest_identity(token: str, now: float | None = None) -> bool:
+    """Kiểm hạn phía server của danh tính khách; True nếu token còn dùng được, False nếu đã quá hạn.
+
+    Hạn **trượt**: các route khách (``list_projects``, ingest, upload...) đặt lại cookie với
+    ``Max-Age = GUEST_COOKIE_MAX_AGE`` ở mỗi lần dùng, nên trình duyệt coi cookie hết hạn sau
+    30 ngày kể từ lần dùng cuối. Server làm khớp: quá ``GUEST_COOKIE_MAX_AGE`` giây kể từ ``last_seen``
+    thì token bị từ chối (route coi như khách mới và cấp token mới). Token đã quá hạn không bao giờ
+    sống lại: bản ghi được giữ nguyên, ``last_seen`` không được cập nhật nữa.
+
+    Chỉ lưu owner id (HMAC) cùng ``first_seen``/``last_seen``, không lưu token thô.
+
+    Khách cũ: token phát trước khi có bảng này chưa có bản ghi. Lần đầu gặp sau khi triển khai
+    thì tạo bản ghi với mốc là lúc đó (thời gian ân hạn đủ một hạn mới), để không cắt ngang khách
+    đang dùng. Token không phân biệt được với token giả, nên token lạ nào cũng được ân hạn một lần.
+    """
+    if not token or len(token) > GUEST_TOKEN_MAX_LEN:
+        return False
+    now = int(time.time() if now is None else now)
+    owner = guest_owner_id(token)
+    with _connect() as db:
+        row = db.execute("SELECT last_seen FROM guest_identities WHERE owner_id = ?", (owner,)).fetchone()
+        if row is None:
+            db.execute("INSERT OR IGNORE INTO guest_identities (owner_id, first_seen, last_seen) VALUES (?, ?, ?)",
+                       (owner, now, now))
+            return True
+        if now - row["last_seen"] > GUEST_COOKIE_MAX_AGE:
+            return False
+        db.execute("UPDATE guest_identities SET last_seen = ? WHERE owner_id = ? AND last_seen < ?",
+                   (now, owner, now))
+        return True
 
 
 def get_session(token: str | None, *, touch=True):
@@ -637,9 +677,11 @@ def optional_learner_or_admin(request: Request):
                 raise
 
     guest = request.cookies.get(GUEST_COOKIE_NAME)
-    if not guest:
+    if not guest or not touch_guest_identity(guest):
+        # Không có cookie, cookie sai định dạng hoặc quá hạn phía server: coi như khách mới.
         guest = secrets.token_urlsafe(32)
         request.state.new_guest_token = guest
+        touch_guest_identity(guest)
     return {"guest": True, "user_id": None, "owner": guest_owner_id(guest), "guest_token": guest}
 
 
@@ -666,9 +708,9 @@ def set_cookie(response, token: str):
 
 
 def set_guest_cookie(response, token: str):
-    """Đặt cookie khách (30 ngày): HttpOnly, SameSite=Strict, Secure theo cấu hình."""
+    """Đặt cookie khách (``GUEST_COOKIE_MAX_AGE``, trượt theo mỗi lần gọi): HttpOnly, SameSite=Strict, Secure theo cấu hình."""
     from .auth import cookie_secure
-    response.set_cookie(GUEST_COOKIE_NAME, token, max_age=30 * 24 * 60 * 60,
+    response.set_cookie(GUEST_COOKIE_NAME, token, max_age=GUEST_COOKIE_MAX_AGE,
                         httponly=True, secure=cookie_secure(), samesite="strict", path="/")
 
 

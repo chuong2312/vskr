@@ -85,6 +85,12 @@ slide_ocr:                   # đọc chữ trên ảnh đại diện của tr�
   line_match: 0.8            # hai dòng OCR coi là một khi difflib ratio ≥ mức này (hoặc dòng sau bắt đầu bằng dòng trước)
   chrome_ratio: 0.5          # dòng có ở ≥50% trạng thái có chữ là khung cố định (thanh tiêu đề, logo), bỏ khi chọn dòng đầu/cuối
 
+slide_classify:              # phân loại ảnh đại diện nhóm slide: slide/code/terminal/other (thử nghiệm, chạy tay `vskr slide_classify` sau slide_ocr)
+  python: .venv-vlm/bin/python   # cùng venv với VLM; model, load_in_4bit, max_pixels lấy từ mục vlm
+  timeout_s: 3600
+  max_new_tokens: 8          # chỉ cần một từ
+  ocr_chars: 300             # số ký tự chữ OCR kèm vào yêu cầu để tham khảo (như mục vlm)
+
 ocr:
   enabled: true              # job ingest tự chạy frames → OCR sau ASR; false để ingest nhanh hơn
   python: .venv-vlm/bin/python   # chạy chung venv với VLM (torch CUDA); để trống = chạy trong venv hiện tại

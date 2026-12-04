@@ -5,6 +5,7 @@
 tương ứng được cache (LRU, tối đa 512 tập nguồn).
 """
 from collections import OrderedDict
+import logging
 import threading
 
 import numpy as np
@@ -12,6 +13,9 @@ import numpy as np
 from .bm25 import tokenize
 from .fusion import rrf_fuse
 from .knowledge_graph import search_graph
+from .reranker import Reranker
+
+log = logging.getLogger(__name__)
 
 ALLOWED_MASK_CACHE_SIZE = 512
 
@@ -23,6 +27,8 @@ class Retriever:
         self._semantic_terms_cache = {}
         self._allowed_mask_cache = OrderedDict()
         self._allowed_mask_cache_lock = threading.Lock()
+        self._reranker = None
+        self._reranker_lock = threading.Lock()
 
     def _allowed_mask(self, allowed_sources):
         if allowed_sources is None:
@@ -81,7 +87,28 @@ class Retriever:
         self._semantic_terms_cache[cache_key] = semantic_terms
         return semantic_terms
 
+    def _get_reranker(self):
+        with self._reranker_lock:
+            if self._reranker is None:
+                self._reranker = Reranker(self.cfg["rerank"])
+            return self._reranker
+
     def search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None):
+        """Như ``_search``; nếu ``retrieval.rerank.enabled`` thì lấy ``candidates`` đoạn đã lọc quyền,
+        chấm lại bằng cross-encoder rồi trả về ``top_k``. Model lỗi thì giữ thứ tự cũ."""
+        top_k = top_k or self.cfg.get("top_k", 5)
+        rcfg = self.cfg.get("rerank") or {}
+        if not rcfg.get("enabled"):
+            return self._search(query, mode, top_k, experiment, allowed_sources)
+        hits = self._search(query, mode, max(top_k, int(rcfg["candidates"])), experiment, allowed_sources)
+        if len(hits) > 1:
+            scores = self._get_reranker().score(query, [hit["chunk"]["text"] for hit in hits])
+            if scores is not None and len(scores) == len(hits):
+                order = sorted(range(len(hits)), key=lambda i: -scores[i])
+                hits = [{**hits[i], "fused_score": hits[i]["score"], "score": scores[i]} for i in order]
+        return hits[:top_k]
+
+    def _search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None):
         """Trả về tối đa ``top_k`` đoạn tốt nhất: ``[{"idx", "score", "chunk"}, ...]``, tốt nhất trước.
 
         ``mode`` mặc định lấy từ ``retrieval.mode``. Ở các chế độ có vector, nếu đặt

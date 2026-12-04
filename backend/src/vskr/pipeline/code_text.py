@@ -21,7 +21,7 @@ Chặn lặp: trong lúc sinh, dừng khi ``REPEAT_STOP`` dòng cuối giống h
   hết ``max_new_tokens``;
 - thụt đầu dòng của code bị bỏ, vì chỉ dùng để tìm kiếm. Yêu cầu viết bằng tiếng Anh như bước ``vlm``; model và cách nạp
 lấy từ mục ``vlm``. Bước chạy trong venv của mục ``code_text`` (mặc định ``.venv-vlm``) qua ``pipeline.steps.run_step``.
-Đây là bước thử nghiệm, chạy tay bằng ``vskr code_text --video <id> [--method diff]``.
+Đây là bước thử nghiệm: ingest tự chạy khi ``code_text.ingest: true``, hoặc chạy tay bằng ``vskr code_text --video <id> [--method diff]``.
 """
 import time
 

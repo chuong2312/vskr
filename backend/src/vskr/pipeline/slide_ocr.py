@@ -8,8 +8,8 @@ nằm trong ``slide_frames/<method>/`` để truy vết. Sau đó gộp các b�
 nhanh), nên đổi ``slide_ocr.line_match`` hay ``chrome_ratio`` không phải đọc chữ lại.
 
 Bước chạy trong venv của mục ``slide_ocr`` (mặc định ``.venv-vlm``, cùng chỗ với OCR) qua
-``pipeline.steps.run_step``, vì EasyOCR cần torch bản CUDA. Thử nghiệm, chạy tay bằng
-``vskr slide_ocr --video <id> [--method diff --method knn]``; chưa dùng khi ingest, ``vskr index`` chỉ đọc
+``pipeline.steps.run_step``, vì EasyOCR cần torch bản CUDA. Thử nghiệm: ingest tự chạy khi
+``code_text.ingest: true``, hoặc chạy tay bằng ``vskr slide_ocr --video <id> [--method diff --method knn]``; ``vskr index`` chỉ đọc
 ``slide_groups`` khi ``chunk.mode: slide``.
 """
 import copy

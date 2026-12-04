@@ -24,7 +24,7 @@ thường là slide mới) hoặc ``partial`` (đổi một chỗ: thêm hay s�
 cùng mẫu nền chỉ đổi phần chữ nên phân loại theo độ trải rộng của vùng đổi, không theo số điểm ảnh đổi.
 ``bbox`` là khung bao vùng vừa đổi, theo tỉ lệ 0–1 của khung hình, để sau này cắt gửi đúng phần chênh.
 
-Bản thử nghiệm: chưa dùng khi ingest, chạy tay bằng ``vskr slides --video <id>``; ``vskr index`` chỉ đọc
+Bản thử nghiệm: ingest tự chạy bước này khi ``code_text.ingest: true`` (``handlers.jobs._run_slide_steps``), hoặc chạy tay bằng ``vskr slides --video <id>``; ``vskr index`` chỉ đọc
 kết quả khi ``chunk.mode: slide``. Kết quả nằm trong ``slide_states.<method>.json``, kèm các lần đổi bị loại
 và lý do để truy vết. Bước kiểm bằng chữ OCR và gộp bước dựng dần nằm ở ``vskr slide_ocr``.
 """

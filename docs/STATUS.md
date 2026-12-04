@@ -1,4 +1,4 @@
-# Trạng thái dự án (cập nhật 2026-11-28)
+# Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đã xong
 - PR #5–#18 đã gộp vào `main`:
@@ -14,10 +14,14 @@
   - Sắp xếp thư mục: tài liệu vào `docs/`, `scripts/bench/` và `scripts/eval/`, `tests/` chia theo khâu, thêm `docs/ARCHITECTURE.md` (#19)
   - Sửa trang Thử hỏi để khung video không che ô câu hỏi (#20), sau đó chủ dự án revert ở #21; lý do chưa ghi lại
   - Bộ test không gọi tới Ollama thật đang chạy (#22); khung chat người học xoá chữ ngay khi gửi (#23)
-- Đã ghi lộ trình nâng cấp vào [ROADMAP.md](ROADMAP.md): local và Gemini kết hợp, dò trạng thái slide, đồ thị trạng thái bài giảng, tầng đóng gói (đề xuất, chưa triển khai)
+- Đã ghi lộ trình nâng cấp vào [ROADMAP.md](ROADMAP.md): local và Gemini kết hợp, dò trạng thái slide, đồ thị trạng thái bài giảng, tầng đóng gói (#25)
+- Bộ dò trạng thái slide bản 1: lệnh `vskr slides`, trang gán nhãn, phép đo (#26). Đo trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn của chủ dự án): **Precision 1,00 · Recall 0,86 · F1 0,92**. Không dò thừa lần nào; bỏ sót 2 lần đổi lúc giảng viên mở trình soạn code rồi gõ liền (gõ chữ làm màn hình chưa đứng yên). Nới ngưỡng `stable_area` bắt được thêm 1 lần nhưng Precision tụt còn 0,81, nên giữ ngưỡng cũ
+- Dọn ổ C (2026-11-28 → 12-04): từ khoảng 27 GB lên 183 GB trống (Docker rỗng, cache, Temp, ISO, bản sao lưu gộp ổ cũ, Google Drive for desktop). Docker giờ trống: dự án khác cần build lại image
 
 ## Đang mở
-- PR #24 (`feat/context-packing`): chia đều chỗ cho 5 nguồn, giữ mẩu liên quan khi vượt `num_ctx`. Đo offline: số câu bị bỏ nguồn 17/36 → 0; tỉ lệ giữ thuật ngữ của đáp án 0,950 → 0,990. Chưa so câu trả lời thật: `data/eval/drafts/answers-compare.md` chưa có
+- PR #24 (`feat/context-packing`): chia đều chỗ cho 5 nguồn, giữ mẩu liên quan khi vượt `num_ctx`. Đo offline: số câu bị bỏ nguồn 17/36 → 0; tỉ lệ giữ thuật ngữ của đáp án 0,950 → 0,990.
+  - So câu trả lời thật (2026-12-04, 24 câu có prompt khác nhau, agent chấm mù, chủ dự án kiểm mẫu đồng ý 5/5): cũ đúng 15 · một phần 3 · sai 6; mới đúng 14 · một phần 6 · sai 4. Dựa vào nguồn 21 → 19, trích dẫn đúng 20 → 19. Ưu tiên: ngang 18, mới hơn 3, cũ hơn 3. Kết luận: không đổi rõ rệt, ít câu sai hơn; đề xuất gộp làm nền cho tầng đóng gói
+  - Lỗi còn lại nằm ở model 4B: bịa chi tiết (pg-09, os-s6), từ chối dù nguồn có đáp án (pg-s1), sai kiểu dữ liệu (pg-s2). Kết quả chấm: `data/eval/drafts/answers-compare-ai-graded.json`
 
 ## Kết quả đo (36 câu, 3 video, 196 đoạn, Recall@5 / MRR)
 Index gồm lời giảng + OCR đã lọc + VLM (giống index thật):
@@ -35,10 +39,10 @@ Câu trả lời (đếm tự động, chưa phải điểm chấm): 35/36 câu 
 Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hình vẽ).
 
 ## Đang chờ chủ dự án
-- Chạy script so sánh câu trả lời cho PR #24 (cần Ollama bật), chấm các câu thay đổi, rồi quyết gộp hay không
+- Gộp PR #24
 - Chấm 36 câu trả lời trong `data/eval/drafts/answers-review.md` (3 nhãn: trả lời đúng, dựa vào nguồn, trích dẫn đúng); ngày 2026-11-28 file mới có 1 ô được tick
 - Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
-- Chọn bước tiếp theo trong [ROADMAP.md](ROADMAP.md) mục 9
+- Bước 3 trong [ROADMAP.md](ROADMAP.md) mục 9 (gắn bộ dò vào luồng chính, kiểm bằng OCR, chia đoạn theo trạng thái): chờ duyệt kế hoạch
 - Tài khoản `copilot-test-20261116-0751` trong DB thật: xoá hay giữ
 - Xoá 11 nhánh đã gộp trên GitHub (nội dung đều đã có trong `main`); nhánh `feat/vskr-hardening` còn 1 commit chưa gộp, giữ hay bỏ
 

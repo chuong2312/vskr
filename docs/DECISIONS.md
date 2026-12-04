@@ -22,3 +22,4 @@
 | 2026-11-20 | Không lọc chữ trên poster trong vùng camera | Chỉ 7 dòng; quy tắc theo tần suất không phân biệt được với slide, dễ xoá nhầm |
 | 2026-11-20 | Câu trả lời của LLM do chủ dự án chấm, AI không tự chấm | Kết quả chấm phải do người hiểu học liệu đánh giá mới đáng tin để đưa vào báo cáo |
 | 2026-11-28 | Dò trạng thái slide bằng tỉ lệ vùng đổi, chưa kiểm bằng OCR, chạy tay bằng `vskr slides` | SSIM cả khung gần như không đổi khi chỉ thêm 1 node; muốn OCR chạy đúng tại các trạng thái thì phải sửa bước frames và OCR, nên để sang bước gắn vào luồng chính |
+| 2026-12-04 | Cho phép AI chấm câu trả lời khi chấm mù (không biết câu nào thuộc hệ thống nào), do agent độc lập chấm và chủ dự án kiểm mẫu; nới quyết định ngày 2026-11-20 | Lần đầu áp dụng cho PR #24: chủ dự án đồng ý 5/5 câu kiểm mẫu; tiết kiệm thời gian chấm mà vẫn có người xác nhận |

@@ -232,7 +232,7 @@ tests/pipeline|retrieval|packaging|llm/…   [mới]
    - Lưu `answers-review.md`.
    - Duyệt 18 câu nháp; trong đó có 5 câu nhiều bước và 2 câu liên video, cần cho bước 7.
 1. **Tài liệu này.**
-2. **Dò trạng thái slide:** bản 1 đã có, chưa đo trên video thật. Gồm [slide_change.py](../backend/src/vskr/pipeline/slide_change.py) và lệnh `vskr slides`, chạy tay, tắt khỏi ingest và lập chỉ mục; cách dò dùng tỉ lệ vùng đổi, chưa kiểm bằng OCR. Có trang gán nhãn `scripts/eval/label_slide_changes.py` và phép đo `scripts/eval/eval_slide_states.py`. Việc còn lại: chủ dự án gán nhãn 10 phút đầu "[Hệ điều hành] Bài 01", đo F1, chỉnh ngưỡng.
+2. **Dò trạng thái slide:** bản 1 đã có (#26). Đo ngày 2026-12-04 trên 10 phút đầu "[Hệ điều hành] Bài 01": Precision 1,00 · Recall 0,86 · F1 0,92; bỏ sót lúc mở trình soạn code rồi gõ liền, nới ngưỡng thì dò thừa nhiều hơn nên giữ ngưỡng cũ. Cần đo thêm video quay màn hình gõ code (SQL Server) trước khi tin cho loại video đó. Gồm [slide_change.py](../backend/src/vskr/pipeline/slide_change.py) và lệnh `vskr slides`, chạy tay, tắt khỏi ingest và lập chỉ mục; cách dò dùng tỉ lệ vùng đổi, chưa kiểm bằng OCR. Có trang gán nhãn `scripts/eval/label_slide_changes.py` và phép đo `scripts/eval/eval_slide_states.py`. Đủ tốt để sang bước 3.
 3. **Đồ thị trạng thái v2, chỉ gồm các cạnh do thuật toán tạo.** Ranh giới trạng thái đưa vào `make_scene_chunks` ([chunker.py](../backend/src/vskr/retrieval/chunker.py)). Dùng lại `_add_edge`.
 4. **Khái niệm kiểu LinearRAG + PPR + `graph_weight`.**
 5. **Tầng đóng gói**, sau khi PR #24 đã chốt.

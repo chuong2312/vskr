@@ -33,6 +33,7 @@ SESSION_IDLE_TTL = 7 * 24 * 60 * 60
 # Hạn của danh tính khách: dùng cho cả Max-Age của cookie lẫn kiểm hạn phía server (một con số duy nhất).
 GUEST_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 GUEST_TOKEN_MAX_LEN = 128
+GUEST_IDENTITY_MIGRATION = "guest-identities-v1"
 REGISTRATION_WINDOW = 60 * 60
 REGISTRATION_LIMIT = 5
 GUEST_IDENTITY_WINDOW = 60 * 60
@@ -129,6 +130,9 @@ def _connect():
             version TEXT PRIMARY KEY,
             applied_at INTEGER NOT NULL
         )""")
+        # Mốc bắt đầu kiểm hạn danh tính khách; token phát trước mốc này được ân hạn tới mốc + một hạn.
+        connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                           (GUEST_IDENTITY_MIGRATION, int(time.time())))
         connection.commit()
         yield connection
         connection.commit()
@@ -383,36 +387,43 @@ def guest_owner_id(token: str) -> str:
     return f"g:h:{digest}"
 
 
-def touch_guest_identity(token: str, now: float | None = None) -> bool:
-    """Kiểm hạn phía server của danh tính khách; True nếu token còn dùng được, False nếu đã quá hạn.
+def guest_identity_valid(token: str, now: float | None = None) -> bool:
+    """Danh tính khách còn hạn phía server không. Chỉ đọc, không ghi gì vào DB.
 
-    Hạn **trượt**: các route khách (``list_projects``, ingest, upload...) đặt lại cookie với
-    ``Max-Age = GUEST_COOKIE_MAX_AGE`` ở mỗi lần dùng, nên trình duyệt coi cookie hết hạn sau
-    30 ngày kể từ lần dùng cuối. Server làm khớp: quá ``GUEST_COOKIE_MAX_AGE`` giây kể từ ``last_seen``
-    thì token bị từ chối (route coi như khách mới và cấp token mới). Token đã quá hạn không bao giờ
-    sống lại: bản ghi được giữ nguyên, ``last_seen`` không được cập nhật nữa.
+    Hạn **trượt**, khớp với trình duyệt: route khách nào đặt lại cookie (``set_guest_cookie``) cũng đặt
+    ``Max-Age = GUEST_COOKIE_MAX_AGE`` và gọi ``register_guest_identity`` để cập nhật ``last_seen``. Vì vậy server
+    coi token hết hạn khi quá ``GUEST_COOKIE_MAX_AGE`` giây kể từ lần cookie được đặt lại gần nhất, đúng lúc
+    trình duyệt bỏ cookie. Route chỉ đọc không gia hạn.
 
-    Chỉ lưu owner id (HMAC) cùng ``first_seen``/``last_seen``, không lưu token thô.
-
-    Khách cũ: token phát trước khi có bảng này chưa có bản ghi. Lần đầu gặp sau khi triển khai
-    thì tạo bản ghi với mốc là lúc đó (thời gian ân hạn đủ một hạn mới), để không cắt ngang khách
-    đang dùng. Token không phân biệt được với token giả, nên token lạ nào cũng được ân hạn một lần.
+    Token chưa có bản ghi (phát trước khi có bảng ``guest_identities``) chỉ được nhận tới mốc ân hạn: thời điểm
+    bảng được tạo (``schema_migrations``) cộng một hạn. Sau mốc đó, token lạ bị coi như khách mới, nên token cũ bị
+    sao chép không dùng được mãi. Chỉ so owner id (HMAC), không lưu token thô.
     """
     if not token or len(token) > GUEST_TOKEN_MAX_LEN:
         return False
     now = int(time.time() if now is None else now)
-    owner = guest_owner_id(token)
+    owner = guest_owner_id(token)  # tính trước khi mở kết nối: hàm này có thể tự mở kết nối khác để chạy migration
     with _connect() as db:
         row = db.execute("SELECT last_seen FROM guest_identities WHERE owner_id = ?", (owner,)).fetchone()
-        if row is None:
-            db.execute("INSERT OR IGNORE INTO guest_identities (owner_id, first_seen, last_seen) VALUES (?, ?, ?)",
-                       (owner, now, now))
-            return True
-        if now - row["last_seen"] > GUEST_COOKIE_MAX_AGE:
-            return False
-        db.execute("UPDATE guest_identities SET last_seen = ? WHERE owner_id = ? AND last_seen < ?",
-                   (now, owner, now))
-        return True
+        if row is not None:
+            return now - int(row["last_seen"]) <= GUEST_COOKIE_MAX_AGE
+        started = db.execute("SELECT applied_at FROM schema_migrations WHERE version = ?",
+                             (GUEST_IDENTITY_MIGRATION,)).fetchone()
+        return started is not None and now <= int(started["applied_at"]) + GUEST_COOKIE_MAX_AGE
+
+
+def register_guest_identity(token: str, now: float | None = None) -> None:
+    """Ghi hoặc gia hạn danh tính khách khi cookie được phát hay đặt lại; dọn luôn các bản ghi đã quá hạn.
+
+    Chỉ gọi từ ``set_guest_cookie``. Route chỉ đọc và token lạ không tạo bản ghi nên bảng không phình theo số request.
+    """
+    now = int(time.time() if now is None else now)
+    owner = guest_owner_id(token)  # tính trước khi mở kết nối (xem guest_identity_valid)
+    with _connect() as db:
+        db.execute("DELETE FROM guest_identities WHERE last_seen < ?", (now - GUEST_COOKIE_MAX_AGE,))
+        db.execute("""INSERT INTO guest_identities (owner_id, first_seen, last_seen) VALUES (?, ?, ?)
+                      ON CONFLICT(owner_id) DO UPDATE SET last_seen = excluded.last_seen
+                      WHERE excluded.last_seen > guest_identities.last_seen""", (owner, now, now))
 
 
 def get_session(token: str | None, *, touch=True):
@@ -677,11 +688,11 @@ def optional_learner_or_admin(request: Request):
                 raise
 
     guest = request.cookies.get(GUEST_COOKIE_NAME)
-    if not guest or not touch_guest_identity(guest):
-        # Không có cookie, cookie sai định dạng hoặc quá hạn phía server: coi như khách mới.
+    if not guest or not guest_identity_valid(guest):
+        # Không có cookie, cookie sai định dạng hoặc quá hạn phía server: coi như khách mới. Token mới chỉ được
+        # ghi vào DB khi route thật sự phát cookie (set_guest_cookie), nên request chỉ đọc không để lại bản ghi.
         guest = secrets.token_urlsafe(32)
         request.state.new_guest_token = guest
-        touch_guest_identity(guest)
     return {"guest": True, "user_id": None, "owner": guest_owner_id(guest), "guest_token": guest}
 
 
@@ -710,6 +721,7 @@ def set_cookie(response, token: str):
 def set_guest_cookie(response, token: str):
     """Đặt cookie khách (``GUEST_COOKIE_MAX_AGE``, trượt theo mỗi lần gọi): HttpOnly, SameSite=Strict, Secure theo cấu hình."""
     from .auth import cookie_secure
+    register_guest_identity(token)  # server gia hạn đúng lúc trình duyệt được đặt lại Max-Age
     response.set_cookie(GUEST_COOKIE_NAME, token, max_age=GUEST_COOKIE_MAX_AGE,
                         httponly=True, secure=cookie_secure(), samesite="strict", path="/")
 

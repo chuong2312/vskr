@@ -165,12 +165,16 @@ tests/pipeline|retrieval|packaging|llm/…   [mới]
 | Mốc cắt cảnh | PySceneDetect | Giữ |
 | Đối chứng | OmniShotCut | Bỏ: nhắm YouTube/TikTok, không phải bài giảng |
 | Chọn frame | FOCUS/QCA | Thay bằng ý của MarKey (thông tin mới so với tập đã chọn). Chọn frame theo câu hỏi thì chế độ agentic của Gemini đã làm sẵn |
-| OCR | PP-OCRv6 | Thử **SenOCR-Vi**, giữ EasyOCR làm mốc. PP-OCRv6 thiếu chữ hai dấu ([DECISIONS.md](DECISIONS.md)) |
+| OCR | PP-OCRv6; bản tổng hợp 04/12: PaddleOCR (dò vùng) + VietOCR | Thử **SenOCR-Vi** trước (chạy bằng transformers, không cần Paddle), giữ EasyOCR làm mốc. SenOCR-Vi không đạt thì thử PaddleOCR **chỉ phần dò vùng chữ** (CPU hoặc ONNX, tránh xung đột thư viện GPU) + VietOCR. Phần đọc chữ của PP-OCRv6 thiếu chữ hai dấu ([DECISIONS.md](DECISIONS.md)). Đo tỉ lệ ký tự sai (CER) trên 20–30 slide chép tay |
 | Bố cục, bảng | PP-StructureV3 | Bỏ: họ Paddle xung đột với torch; SenOCR-Vi đã đọc được bảng và công thức |
 | Hiểu frame | Florence-2-large | Thử **Qwen3.5-2B** thay Qwen2.5-VL-3B |
-| Âm thanh | faster-whisper | Giữ. Có thể thử Qwen3-ASR-1.7B trên một mẫu |
+| Phân loại slide | Qwen3-VL, Vintern-1B-v3.5 | Giữ Qwen2.5-VL-3B (`vskr slide_classify`, 4 nhãn). Thử Qwen3.5-2B hoặc Vintern-1B-v3.5 khi đã có nhãn để đo |
+| Chép code, bảng | Qwen-VL chép nguyên văn ra Markdown | Chỉ làm khi có câu hỏi về code bị OCR đọc sai. Đối chiếu với chữ OCR và đánh dấu dòng lệch, vì tắt lấy mẫu (`temperature=0`) không chống được bịa |
+| Âm thanh | faster-whisper; bản tổng hợp 04/12: ChunkFormer | Giữ. Có thể thử Qwen3-ASR-1.7B hoặc ChunkFormer trên một mẫu (ChunkFormer đo trên tiếng Việt thuần, bài giảng chen tiếng Anh chưa biết) |
 | Ghép slide | MaViLS | Giữ ý. Chỉ cần khi có file slide PDF tải lên riêng; khi đó lấy chữ từ PDF thay OCR |
 | Tìm kiếm | BGE-M3 + FAISS | Đo e5-large hoặc bge-m3 kết hợp BM25. FAISS chưa cần với 196 đoạn |
+| Xếp hạng lại | Vietnamese_Reranker (chưa kiểm chứng) | bge-reranker-v2-m3, đo Recall@5/MRR |
+| Chia chương | LLM hoặc Gemini đọc JSON chữ slide | Lời giảng + chữ slide; Ollama trước, Gemini theo mục 2 (chỉ nội dung public). Đo bằng mốc chương do chủ dự án đánh dấu |
 | Đóng gói | Python | Giữ (mục 4) |
 | API | CountTokens + Files API | Thêm chế độ agentic làm mốc; chọn model theo quota; bỏ Batch vì không có bản miễn phí |
 
@@ -179,6 +183,12 @@ tests/pipeline|retrieval|packaging|llm/…   [mới]
 - AtlasKV nguyên bản.
 - Dời thư mục theo kiểu `xla__tracking`.
 - Xử lý trên điện thoại. Điện thoại chỉ chụp tài liệu rồi tải lên qua PWA; nếu sau này cần chạy trên máy thì Gemma 4 E2B/E4B là ứng viên thực tế nhất.
+- Từ bản tổng hợp ngày 04/12 (xem DECISIONS 2026-12-04):
+  - Lấy khung hình chính (I-frame) bằng FFmpeg thay bộ dò slide: I-frame do bộ mã hoá video đặt, không bám theo lúc slide đổi.
+  - YOLOv8 + CLIP/SigLIP để tách vùng slide, người giảng: YOLO tải sẵn chỉ nhận "người", muốn nhận khung slide phải gán nhãn và huấn luyện; thư viện `ultralytics` theo giấy phép AGPL.
+  - ChromaDB: 196 đoạn quét NumPy đủ nhanh; đổi kho phải làm lại phần lọc quyền xem.
+  - LightRAG và tách câu hỏi thành 3 luồng (lời giảng, chữ màn hình, sơ đồ): chờ câu hỏi nhiều bước, và chờ số đo theo loại bằng chứng cho thấy chỗ yếu (hiện 0,91 / 0,90 / 1,00).
+  - Docling/MinerU, ColVintern, embedding tiếng Việt riêng: để sau.
 
 ## 7. Đánh giá
 
@@ -228,16 +238,19 @@ tests/pipeline|retrieval|packaging|llm/…   [mới]
 ## 9. Các bước (mỗi bước là 1 PR, duyệt riêng)
 
 0. **Việc của chủ dự án:**
-   - Chạy so sánh câu trả lời cho PR #24 và chấm.
-   - Lưu `answers-review.md`.
-   - Duyệt 18 câu nháp; trong đó có 5 câu nhiều bước và 2 câu liên video, cần cho bước 7.
+   - Đo bộ dò slide bản 2: gán nhãn trên 2 trang, chạy `vskr slides` → `slide_ocr` → `slide_classify` → `eval_slide_states.py` (lệnh ở [STATUS.md](STATUS.md)).
+   - Chấm câu trả lời trong `answers-review.md`; duyệt 18 câu nháp, trong đó có 5 câu nhiều bước và 2 câu liên video, cần cho bước 7.
 1. **Tài liệu này.**
-2. **Dò trạng thái slide:** bản 1 đã có (#26). Đo ngày 2026-12-04 trên 10 phút đầu "[Hệ điều hành] Bài 01": Precision 1,00 · Recall 0,86 · F1 0,92; bỏ sót lúc mở trình soạn code rồi gõ liền, nới ngưỡng thì dò thừa nhiều hơn nên giữ ngưỡng cũ. Cần đo thêm video quay màn hình gõ code (SQL Server) trước khi tin cho loại video đó. **Bản 2** (2026-12-04, đã duyệt): làm lại theo cách phổ biến trong cộng đồng (khử nền KNN, lọc slide lặp lại, OCR gộp các bước hiện dần và gõ code, phân loại slide/code/terminal), giữ bản 1 để so sánh. PR A (cách dò `knn`, lọc slide lặp lại, trang nhãn có loại), PR B (gộp bước dựng dần bằng OCR theo Yang & Meinel) và phân loại slide/code/terminal bằng Qwen2.5-VL đã làm, chờ đo trên nhãn; chi tiết và thứ tự PR ở [STATUS.md](STATUS.md) mục "Đang làm dở". Bước 3 bên dưới sẽ chia đoạn theo slide của bản 2. Gồm [slide_change.py](../backend/src/vskr/pipeline/slide_change.py) và lệnh `vskr slides`, chạy tay, tắt khỏi ingest và lập chỉ mục; bản 1 dò bằng tỉ lệ vùng đổi, chưa kiểm bằng OCR; bản 2 thêm `vskr slide_ocr` (gộp bằng chữ OCR) và `vskr slide_classify`. Có trang gán nhãn `scripts/eval/label_slide_changes.py` và phép đo `scripts/eval/eval_slide_states.py`. Đủ tốt để sang bước 3.
-3. **Đồ thị trạng thái v2, chỉ gồm các cạnh do thuật toán tạo.** Ranh giới trạng thái đưa vào `make_scene_chunks` ([chunker.py](../backend/src/vskr/retrieval/chunker.py)). Dùng lại `_add_edge`.
-4. **Khái niệm kiểu LinearRAG + PPR + `graph_weight`.**
-5. **Tầng đóng gói**, sau khi PR #24 đã chốt.
-6. **Bộ chọn đường và Gemini:** lúc hỏi đáp, và lớp hiểu sâu lúc xử lý video.
-7. **Đánh giá 4 cách** (mục 7).
+2. **Dò trạng thái slide:** bản 1 (#26) đo trên 10 phút đầu "[Hệ điều hành] Bài 01": Precision 1,00 · Recall 0,86 · F1 0,92, bỏ sót lúc mở trình soạn code rồi gõ liền. Bản 2 đã gộp (#29, #30, #32): cách dò `knn`, lọc slide lặp lại, gộp bước dựng dần bằng OCR theo Yang & Meinel (`vskr slide_ocr`), phân loại slide/code/terminal/other bằng Qwen2.5-VL (`vskr slide_classify`). Chạy tay, chưa dùng khi ingest hay lập chỉ mục; chờ đo trên nhãn.
+3. **Chia đoạn theo slide (PR C).** Đơn vị là một slide: lời giảng, chữ màn hình và mô tả hình trong khoảng thời gian của slide; slide quá dài thì cắt tiếp. Thay cho chia theo cảnh + cửa sổ 50 giây. Mặc định vẫn cách cũ; đo Recall@5/MRR và độ dài đoạn trung bình bằng `eval_variants.py`. Tốt hơn thì mới nối `vskr slides` vào ingest và đổi mặc định (PR riêng).
+4. **So bộ đọc chữ slide:** SenOCR-Vi trước, rồi PaddleOCR (chỉ dò vùng) + VietOCR; EasyOCR làm mốc; đo CER trên 20–30 slide chép tay. Cần duyệt tải.
+5. **Xếp hạng lại** bằng bge-reranker-v2-m3. Cần duyệt tải.
+6. **Chia chương bằng lời giảng + chữ slide, bộ chọn đường và Gemini** (mục 2: chỉ nội dung public, 1 request mỗi video, lỗi hoặc hết quota thì về Ollama). Cần mốc chương do chủ dự án đánh dấu để đo.
+7. **Đồ thị trạng thái v2** (chỉ gồm cạnh do thuật toán tạo, dùng lại `_add_edge`) và **khái niệm kiểu LinearRAG + PPR + `graph_weight`**, khi đã có câu hỏi nhiều bước.
+8. **Tầng đóng gói** (PR #24 đã gộp).
+9. **Đánh giá 4 cách** (mục 7).
+
+Thứ tự bước 3–6 theo bản lọc ngày 2026-12-04 (DECISIONS): mỗi tầng chỉ thử một ứng viên so với cái đang có, đo rồi mới thay. Các bước đồ thị và đóng gói giữ nguyên nội dung, chỉ lùi sau.
 
 Ba việc cần duyệt tải riêng: SenOCR-Vi (khoảng 4 GB), e5-large hoặc bge-m3 (khoảng 2,2 GB), reranker bge-reranker-v2-m3 (khoảng 2,3 GB).
 
@@ -288,6 +301,15 @@ Ba việc cần duyệt tải riêng: SenOCR-Vi (khoảng 4 GB), e5-large hoặc
 - Số tham số của PERSIST v1.1 và OmniShotCut v1.5.
 - Con số F1 0,879 của bài Slide Annotation System, lấy từ bản ý tưởng.
 - Quota chính thức của Gemini.
+- Từ bản tổng hợp ngày 04/12, tra không ra: ColVintern-1B, `AITeamVN/Vietnamese_Embedding_v2`, `Vietnamese_Reranker`, PP-DocLayoutV4, PaddleOCR-VL-1.8, tên model `gemini-4-hydrogen`. Chưa tra: hai bài MDPI "Speech-Anchored Segmentation" và "Slide Number ROI Tracking", EC-RAG, AdaVideoRAG, RAG-Anything, LightRAG (EMNLP 2025).
+
+### 10.5. Kết quả tìm trên mạng (04/12/2026)
+- **PaddleOCR-VL-1.6** (28/05/2026): 96,33 trên OmniDocBench v1.6, chạy hai giai đoạn PP-DocLayoutV3 rồi model 0,9B. Điểm đo trên trang tài liệu (PDF, ảnh scan), không phải màn hình bài giảng; chưa thấy số đo tiếng Việt. SenOCR-Vi (mục 10.2) là bản tinh chỉnh tiếng Việt của nó.
+- **Vintern-1B-v3.5** (5CD-AI): tinh chỉnh từ InternVL2.5-1B bằng dữ liệu tiếng Việt, nạp bằng transformers (`trust_remote_code`). vi-MTVQA 41,9; DocVQA 78,8, thấp hơn model gốc (84,8).
+- **ChunkFormer-Large-Vie** (110M, ICASSP 2025): WER trung bình 8,31 trên Vivos, Common Voice và VLSP, so với 14,89 của Whisper-large-v3. Các bộ này là tiếng Việt thuần.
+- **LectureLens** là dự án hackathon FOSS Hack 26 (YOLOv8, PaddleOCR, CLIP, pgvector + RRF), không dùng PaddleOCR-VL, ChromaDB hay Gemini như một số bài tổng hợp mô tả.
+- **Gemini gói miễn phí:** trang giá ghi dữ liệu gửi qua gói miễn phí có thể được dùng để cải thiện sản phẩm của Google. Quy tắc chỉ gửi nội dung public (mục 2) vì vậy càng cần giữ.
+- **Nhận định sai hay gặp:** "`temperature=0` chống bịa" (tắt lấy mẫu chỉ làm kết quả lặp lại; bước `vlm` đã tắt lấy mẫu mà model 3B vẫn trả lời sai); "VietOCR chuẩn 99% dấu, không bịa chữ" (không có nguồn).
 
 ## 11. Nguồn
 
@@ -296,6 +318,7 @@ Ba việc cần duyệt tải riêng: SenOCR-Vi (khoảng 4 GB), e5-large hoặc
   - [Video understanding](https://ai.google.dev/gemini-api/docs/generate-content/video-understanding)
   - [Agentic video](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-agentic-video-in-gemini/)
   - [Pricing](https://ai.google.dev/gemini-api/docs/pricing)
+  - [Rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
   - [Terms (bản lưu)](https://ai.google.dev/gemini-api/terms-archive/terms_10_07_25)
   - Diễn đàn: [20 RPD](https://discuss.ai.google.dev/t/gemini-3-8-flash-free-tier-20-rpd-is-too-limited-for-practical-evaluation/180609), [Flash-Lite 500](https://discuss.ai.google.dev/t/free-tier-daily-quota-not-reset-at-midnight-pacific-on-2-nov-2026-429-limit-500-after-one-request-gemini-3-5-flash-lite/197849), [Gemini 4 caching](https://discuss.ai.google.dev/t/title-gemini-4-removes-explicit-context-caching-my-per-call-cost-goes-up-4x-with-no-way-to-control-it/200723), [lỗi cắt video YouTube](https://discuss.ai.google.dev/t/videometadata-clipping-on-youtube-urls-no-longer-clips-audio-frames-still-clipped-20x-token-inflation-on-long-videos/178970)
 - Cắt cảnh, chọn frame, slide:
@@ -313,6 +336,10 @@ Ba việc cần duyệt tải riêng: SenOCR-Vi (khoảng 4 GB), e5-large hoặc
   - [Gemma 4](https://blog.google/innovation-and-ai/technology/developers-tools/gemma-4/)
   - [Qwen3-ASR](https://arxiv.org/html/2601.21337)
   - [Bảng ASR tiếng Việt](https://models.handy.computer/languages/vi)
+  - [PaddleOCR-VL-1.6 trên Hugging Face](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6)
+  - [Vintern-1B-v3.5](https://huggingface.co/5CD-AI/Vintern-1B-v3_5)
+  - [ChunkFormer-Large-Vie](https://huggingface.co/khanhld/chunkformer-large-vie), [bài ICASSP 2025](https://www.arxiv.org/pdf/2502.14673)
+  - [LectureLens (FOSS Hack 26)](https://fossunited.org/hack/fosshack26/p/flsf0tvk6h)
 - Tìm kiếm tiếng Việt:
   - [EACL 2026](https://aclanthology.org/2026.findings-eacl.110.pdf)
   - [SEA-BED](https://arxiv.org/html/2508.12243v1)

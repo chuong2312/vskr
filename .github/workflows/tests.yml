@@ -1,0 +1,59 @@
+# CI: chạy toàn bộ test mỗi lần push hoặc mở pull request.
+# Chỉ dựng venv chính (.venv, torch CPU). Không cài bộ cho .venv-vlm (CUDA, EasyOCR, VLM)
+# vì test đã giả lập các bước OCR/VLM, không cần GPU hay model tải từ mạng (chỉ cần chương trình ffmpeg).
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Không có .env trên CI; không đặt biến này thì 2 test project trong test_public_api sẽ lỗi.
+      VSKR_COOKIE_SECURE: "false"
+      PYTHONPATH: backend/src
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/requirements/*.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # Có test cần chương trình ffmpeg thật: yt-dlp chỉ chọn trình tải FFmpeg (đã giả lập trong test) khi tìm thấy ffmpeg.
+      - name: Cài ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Cài thư viện Python (theo core.lock.txt, torch bản CPU)
+        run: |
+          uv venv --python 3.12 .venv
+          # torch CPU cài trước từ index riêng của PyTorch, như README.
+          uv pip install --python .venv/bin/python "torch==2.15.0+cpu" --index-url https://download.pytorch.org/whl/cpu
+          # Bỏ torch (đã cài ở trên), các gói nvidia-* (chỉ để chạy ASR trên GPU) và dòng "-e ./backend".
+          grep -v -E '^(torch==|nvidia-|-e )' backend/requirements/core.lock.txt > "$RUNNER_TEMP/core.ci.txt"
+          uv pip install --python .venv/bin/python -r "$RUNNER_TEMP/core.ci.txt"
+          # docs.txt (PyMuPDF, python-docx) cho test đọc PDF/DOCX.
+          uv pip install --python .venv/bin/python -r backend/requirements/docs.txt
+          uv pip install --python .venv/bin/python --editable backend --no-deps
+
+      - name: Chạy test Python
+        run: .venv/bin/python -m unittest discover -s tests -t .
+
+      - name: Chạy test Node
+        run: |
+          node tests/web/test_admin_url_safety.cjs
+          node --check web/admin/admin.js

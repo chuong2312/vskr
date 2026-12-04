@@ -117,6 +117,18 @@ class TestEvalVariants(unittest.TestCase):
         self.assertIn("theo slide 1/1 video", report)
         self.assertIn("== hybrid (mặc định) ==", report)
 
+    def test_code_variants_add_or_replace_screen_text(self):
+        write_json(video_dir(self.cfg, "v1") / "code_text.diff.json", {"rows": [
+            {"start": 100, "end": 140, "text": "CODEWORDQWEN", "type": "code", "lines": ["CODEWORDQWEN"]}]})
+        self.questions.append({"id": "cd", "type": "fact", "evidence": "screen", "question": "CODEWORDQWEN",
+                               "relevant": [{"video_id": "v1", "start": 100, "end": 140}]})
+        results = self._run(["ocr_vlm", "ocr_vlm_code", "vlm_code"])
+        self.assertEqual(self._top1(results["ocr_vlm"], "cd"), 0.0)
+        self.assertEqual(self._top1(results["ocr_vlm_code"], "cd"), 1.0)
+        self.assertEqual(self._top1(results["vlm_code"], "cd"), 1.0)
+        self.assertEqual(self._top1(results["vlm_code"], "sc"), 0.0)  # bỏ EasyOCR: chữ chỉ có trong OCR không còn
+        self.assertEqual(results["ocr_vlm_code"]["files_found"]["code_text.diff.json"], 1)
+
     def test_slide_variants_cover_every_detection_method(self):
         from vskr.pipeline.slide_change import METHODS
 

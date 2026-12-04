@@ -76,9 +76,8 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 ## Đang chờ chủ dự án
 - Chấm 36 câu trả lời trong `data/eval/drafts/answers-review.md` (3 nhãn: trả lời đúng, dựa vào nguồn, trích dẫn đúng); ngày 2026-11-28 file mới có 1 ô được tick
 - Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
-- Bộ dò bản 2, PR A: đánh dấu loại 15 nhãn cũ, chạy đo hai cách (lệnh ở mục "Đang làm dở"), xem và gộp PR
+- Bộ dò bản 2 (#29, #30, #32 đã gộp): đánh dấu loại 15 nhãn cũ, gán nhãn loại màn hình, chạy đo (lệnh ở mục "Đang làm dở") và gửi kết quả
 - Tài khoản `copilot-test-20261116-0751` trong DB thật: xoá hay giữ
-- Xoá 11 nhánh đã gộp trên GitHub (nội dung đều đã có trong `main`); nhánh `feat/vskr-hardening` còn 1 commit chưa gộp, giữ hay bỏ
 
 ## Việc tiếp theo (theo thứ tự)
 1. Sau khi chấm: tổng hợp bằng `scripts/eval/summarize_answer_eval.py` và đưa vào báo cáo
@@ -87,7 +86,12 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 4. Thêm video và câu hỏi: câu không có đáp án (để hiệu chỉnh `min_vector_score`), câu về đoạn code OCR đọc sai
 5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2)
 6. Tách `web/user/app.js` và `web/admin/admin.js` (cần thử tay trên trình duyệt); trang người học còn ghi cứng 500 ký tự
-7. CI chạy test tự động trên GitHub
+7. CI chạy test tự động trên GitHub (GitHub Actions: cài `backend/requirements`, chạy `python -m unittest`); có thể thêm linter như ruff, nhưng phải hỏi trước vì là thư viện mới
+8. Job và phiên admin không mất khi khởi động lại server: lưu vào SQLite trong `data/`; job đang chạy lúc tắt server thì chuyển thành lỗi để bấm thử lại
+9. Nút 👍/👎 cho câu trả lời của người học (route mới `/api/feedback`, ghi vào `docs/ACCESS_MATRIX.md`), không lưu IP
+10. Giới hạn dung lượng `data/audit.jsonl`: khi quá ngưỡng thì xoay vòng, giữ các bản gần nhất
+
+Mục 7–10 lấy từ nhánh cũ `feat/vskr-hardening` (2026-11-14). Phần còn lại của nhánh đó đã được làm lại trong `main`; code của nhánh viết cho cấu trúc thư mục cũ nên không dùng lại được, phải viết lại. Nhánh đã xoá ngày 2026-12-04 (commit `010519f`).
 
 ## Tạm hoãn
 - Đọc code tốt hơn (VLM đọc nguyên văn, VietOCR, Surya): câu màn hình đã đạt 0.90. Ứng viên mới là SenOCR-Vi (chạy bằng transformers, không cần Paddle), cần duyệt tải khoảng 4 GB; xem [ROADMAP.md](ROADMAP.md) mục 6

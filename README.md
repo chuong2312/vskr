@@ -188,7 +188,7 @@ Chỉ điền `VSKR_TRUSTED_PROXIES` bằng địa chỉ/CIDR thực của proxy
 
 Sao lưu thư mục `data/` định kỳ để giữ video, audio, transcript, chỉ mục, tài liệu, kết quả đánh giá và `audit.jsonl`. Tạo bản sao nhất quán bằng cách dừng VSKR trước khi sao chép, hoặc dùng snapshot filesystem. Sao lưu `.env` và `configs/models.yaml` riêng ở kho mã hóa có quyền truy cập hạn chế; `.env` chứa hash xác thực. `cache/` chỉ chứa model/download cache và có thể tải lại, nhưng giữ nó giúp tránh tải model lớn lần nữa.
 
-Admin session được giữ trong RAM, hết sau 8 giờ tuyệt đối hoặc 60 phút không hoạt động; restart server thu hồi mọi session. Hàng đợi tác vụ cũng ở RAM nên trạng thái job hiện tại mất khi restart. URL ingest có kiểm tra/pin địa chỉ và từ chối downloader giao thức không an toàn; guest URL ingest mặc định tắt cho đến khi operator bật cấu hình và xác nhận egress firewall.
+Admin session được lưu trong `data/admin_sessions.sqlite3` (chỉ lưu băm token), hết sau 8 giờ tuyệt đối hoặc 60 phút không hoạt động, và còn dùng được sau khi restart server. Trạng thái job nằm trong `data/jobs.sqlite3`; job đang chờ/chạy lúc restart được đánh dấu lỗi để bấm Thử lại. URL ingest có kiểm tra/pin địa chỉ và từ chối downloader giao thức không an toàn; guest URL ingest mặc định tắt cho đến khi operator bật cấu hình và xác nhận egress firewall.
 
 Để giảm tải GPU nếu Whisper float16 thiếu VRAM, đặt `asr.compute_type` thành `int8_float16`. Để chạy ASR bằng CPU, đặt `asr.device: cpu` và `asr.compute_type: int8`; tốc độ sẽ chậm hơn.
 

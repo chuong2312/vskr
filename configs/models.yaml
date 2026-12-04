@@ -77,6 +77,14 @@ slide_change:                # dò trạng thái slide (thử nghiệm): chưa d
   dedup_hash_dist: 6         # dHash 64 bit lệch không quá chừng này bit mới xét tiếp
   dedup_ssim: 0.95           # SSIM ít nhất chừng này mới coi là cùng nội dung
 
+slide_ocr:                   # đọc chữ trên ảnh đại diện của trạng thái slide (thử nghiệm, chạy tay `vskr slide_ocr`)
+  python: .venv-vlm/bin/python   # cùng venv với OCR; engine, lang, score_threshold lấy từ mục ocr
+  timeout_s: 3600
+  # Gộp bản dựng dần theo Yang & Meinel (CSEDU 2012): dòng đầu và dòng cuối của khung trước còn ở khung sau
+  # thì cùng slide. Hai ngưỡng dưới là tự chọn (bài không nêu số), cần đo bằng nhãn.
+  line_match: 0.8            # hai dòng OCR coi là một khi difflib ratio ≥ mức này (hoặc dòng sau bắt đầu bằng dòng trước)
+  chrome_ratio: 0.5          # dòng có ở ≥50% trạng thái có chữ là khung cố định (thanh tiêu đề, logo), bỏ khi chọn dòng đầu/cuối
+
 ocr:
   enabled: true              # job ingest tự chạy frames → OCR sau ASR; false để ingest nhanh hơn
   python: .venv-vlm/bin/python   # chạy chung venv với VLM (torch CUDA); để trống = chạy trong venv hiện tại

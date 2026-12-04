@@ -3,7 +3,9 @@ import json
 import re
 import unittest
 
-from scripts.eval.eval_slide_states import evaluate, format_comparison, format_report, match_changes
+from scripts.eval.eval_slide_states import (
+    evaluate, format_comparison, format_report, groups_as_states, match_changes, slide_labels,
+)
 from scripts.eval.label_slide_changes import build_label_page, initial_labels, thumb_times, thumbnail_cmd
 
 
@@ -90,6 +92,7 @@ class TestLabelPage(unittest.TestCase):
         self.assertIn("slide mới", page)
         self.assertIn("thêm nội dung", page)
         self.assertIn("chưa chọn loại", page)
+        self.assertIn("Nạp lại từ file nhãn", page)
         self.assertEqual(json.loads(re.search(r"const PRESET = (.*?);", page).group(1)), preset)
         self.assertIn("kinds", page)
 
@@ -145,6 +148,24 @@ class TestKindsAndMethods(unittest.TestCase):
         table = format_comparison([("diff", a), ("knn", a)])
         self.assertEqual(len(table.splitlines()), 3)
         self.assertTrue(table.splitlines()[2].startswith("knn | 3 | 2 |"))
+
+
+class TestGroupEvaluation(unittest.TestCase):
+    def test_group_starts_are_scored_against_new_slide_labels_only(self):
+        groups = {"method": "diff", "groups": [
+            {"start": 0.0, "blank": False}, {"start": 12.0, "blank": False}, {"start": 90.0, "blank": False}]}
+        labels = {"start": 0, "end": 600, "changes": [0, 12, 34, 90],
+                  "kinds": {"12": "slide", "34": "partial", "90": "slide"}}
+        only = slide_labels(labels)
+        self.assertEqual(only["changes"], [12.0, 90.0])
+        result = evaluate(groups_as_states(groups), only)
+        self.assertEqual((result["tp"], result["fp"], result["fn"]), (2, 0, 0))
+
+    def test_untyped_labels_block_group_scoring(self):
+        labels = {"start": 0, "end": 600, "changes": [0, 12, 34], "kinds": {"12": "slide"}}
+        self.assertIsNone(slide_labels(labels))
+        # Nhãn ở giây đầu đoạn không phải lần đổi nên không cần loại.
+        self.assertIsNotNone(slide_labels(dict(labels, changes=[0, 12])))
 
 
 if __name__ == "__main__":

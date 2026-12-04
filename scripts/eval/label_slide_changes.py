@@ -8,7 +8,8 @@ chỉ con trỏ chuột, webcam hay khung chat đổi. Lựa chọn được lư
 mất. Bấm "Tải file nhãn", rồi chép file tải về vào ``data/eval/slides/<video_id>.json``.
 
 Nếu đã có file nhãn cho cùng đoạn thời gian (mặc định ``data/eval/slides/<video_id>.json``, hoặc
-``--labels``), trang nạp sẵn các nhãn đó; nhãn chưa có loại hiện khung xám gạch đứt để đánh dấu lại. File
+``--labels``), trang nạp sẵn các nhãn đó; nhãn chưa có loại hiện khung xám gạch đứt để đánh dấu lại.
+Lựa chọn đã lưu trong trình duyệt được ưu tiên; nút "Nạp lại từ file nhãn" bỏ chúng và nạp lại file. File
 nhãn giữ danh sách ``changes`` như cũ và thêm ``kinds`` (giây → ``slide`` hoặc ``partial``).
 
     python scripts/eval/label_slide_changes.py --video user-4a6f11cb6615
@@ -100,7 +101,7 @@ button {{ font-size: 15px; padding: 6px 14px; }}
 lần 2: <b style="color:#1565c0">thêm nội dung</b> (thêm node, mũi tên, dòng chữ, dòng code lên slide đang có);
 lần 3: bỏ chọn. Không bấm khi chỉ con trỏ chuột, webcam hay khung chat đổi.
 Ảnh cứ {every:g} giây một ảnh, từ {fmt_time(start)} đến {fmt_time(end)}.</p>
-<p><button id="save">Tải file nhãn</button> Đã chọn: <b id="count">0</b>
+<p><button id="save">Tải file nhãn</button> <button id="reload">Nạp lại từ file nhãn</button> Đã chọn: <b id="count">0</b>
 (slide mới <b id="count-slide">0</b> · thêm nội dung <b id="count-partial">0</b> ·
 chưa chọn loại <b id="count-unknown">0</b>).
 Chép file tải về vào <code>data/eval/slides/{html.escape(video_id)}.json</code>.</p>
@@ -118,7 +119,7 @@ function loadSaved() {{
   if (!Array.isArray(raw)) return new Map(PRESET);
   return new Map(raw.map((item) => Array.isArray(item) ? item : [item, null]));
 }}
-const chosen = loadSaved();
+let chosen = loadSaved();
 const NEXT = {{slide: "partial", partial: undefined}};
 function refresh() {{
   for (const fig of document.querySelectorAll("figure")) {{
@@ -141,6 +142,14 @@ document.querySelector(".grid").addEventListener("click", (event) => {{
   const current = chosen.has(t) ? chosen.get(t) : undefined;
   const next = current ? NEXT[current] : "slide";
   if (next) chosen.set(t, next); else chosen.delete(t);
+  refresh();
+}});
+// Trình duyệt giữ lựa chọn cũ và ưu tiên nó hơn file nhãn; nút này bỏ lựa chọn trong trình duyệt và nạp lại file.
+const reload = document.getElementById("reload");
+reload.disabled = PRESET.length === 0;
+reload.addEventListener("click", () => {{
+  if (!confirm("Bỏ các lựa chọn đang có trên trang và nạp lại từ file nhãn?")) return;
+  chosen = new Map(PRESET);
   refresh();
 }});
 document.getElementById("save").addEventListener("click", () => {{

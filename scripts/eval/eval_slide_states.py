@@ -15,6 +15,10 @@ Nếu file nhãn có ``kinds`` (slide mới / thêm nội dung), bản đo thêm
 lần dò khớp có cùng loại. Trạng thái "quay lại slide cũ" (``duplicate_of``) vẫn tính là một lần đổi; bản đo
 ghi riêng số lần như vậy.
 
+Nếu đã chạy ``vskr slide_ocr`` (có ``slide_groups.<method>.json``), bản đo thêm dòng "sau gộp OCR": đầu mỗi
+nhóm slide so với các nhãn loại "slide mới" (nhãn "thêm nội dung" phải nằm trong nhóm, không phải đầu
+nhóm). Phần này cần mọi nhãn đã có loại.
+
 Kết quả in ra màn hình và ghi vào ``data/eval/slides/<id>.<method>.eval.json``.
 """
 import argparse
@@ -23,6 +27,7 @@ from datetime import datetime, timezone
 
 from vskr.config import data_dir, load_config, video_dir
 from vskr.pipeline.slide_change import METHODS, states_path
+from vskr.pipeline.slide_ocr import groups_path
 from vskr.util import fmt_time, read_json, write_json
 
 KIND_NAMES = {"slide": "slide mới", "partial": "thêm nội dung"}
@@ -132,6 +137,24 @@ def format_report(video_id, result, params=None):
     return "\n".join(lines)
 
 
+def groups_as_states(groups_payload):
+    """Đổi các nhóm slide thành dạng trạng thái để dùng lại ``evaluate``: mỗi đầu nhóm là một lần đổi slide."""
+    states = [{"start": g["start"], "kind": "start" if i == 0 else "slide", "blank": g.get("blank", False),
+               "duplicate_of": None, "change_area": None, "bbox": None}
+              for i, g in enumerate(groups_payload.get("groups", []))]
+    return {"method": groups_payload.get("method"), "states": states}
+
+
+def slide_labels(labels_payload):
+    """Chỉ giữ nhãn loại "slide mới"; trả về None nếu còn nhãn chưa có loại (không chấm nhóm được)."""
+    kinds = {float(t): kind for t, kind in (labels_payload.get("kinds") or {}).items()}
+    changes = [float(t) for t in labels_payload.get("changes", [])]
+    start = float(labels_payload.get("start", 0.0))
+    if any(kinds.get(t) not in KIND_NAMES for t in changes if t > start):
+        return None
+    return {**labels_payload, "changes": [t for t in changes if kinds.get(t) == "slide"], "kinds": {}}
+
+
 def format_comparison(results):
     """Bảng so các cách dò trên cùng file nhãn; ``results`` là danh sách (cách dò, kết quả ``evaluate``)."""
     lines = ["Cách dò | Dò được | Khớp | Precision | Recall | F1 | Quay lại slide cũ"]
@@ -181,6 +204,18 @@ def main():
             "algorithm_version": states_payload.get("algorithm_version"),
             **result,
         })
+        gfile = groups_path(vdir, method)
+        if gfile.is_file():
+            only_slides = slide_labels(labels_payload)
+            if only_slides is None:
+                print(f"[{method}] bỏ qua phần sau gộp OCR: còn nhãn chưa chọn loại (mở lại trang nhãn để đánh dấu)")
+            else:
+                grouped = evaluate(groups_as_states(read_json(gfile)), only_slides, args.tolerance, args.count_blank)
+                results.append((f"{method} + gộp OCR", grouped))
+                print(f"Sau gộp OCR ({method}), so với nhãn slide mới: Precision {grouped['precision']:.3f} · "
+                      f"Recall {grouped['recall']:.3f} · F1 {grouped['f1']:.3f} "
+                      f"({grouped['detected_count']} đầu nhóm, {grouped['label_count']} nhãn)")
+                print()
     if len(results) > 1:
         print(format_comparison(results))
 

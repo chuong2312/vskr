@@ -1,8 +1,8 @@
 """Trạng thái dùng chung của server: service (index + model), các khoá GPU/index và trạng thái hệ thống.
 
 Mọi module khác trong ``handlers`` lấy trạng thái từ đây, nên đây là nơi duy nhất giữ biến toàn cục.
-Job chạy tuần tự trên một luồng (``_job_executor``) để không vượt 8 GB VRAM; trạng thái job và phiên
-admin chỉ nằm trong RAM, mất khi khởi động lại.
+Job chạy tuần tự trên một luồng (``_job_executor``) để không vượt 8 GB VRAM; ``_jobs`` chỉ là bộ đệm RAM; trạng thái job được
+ghi vào SQLite (``job_store``) và nạp lại khi khởi động.
 """
 import logging
 import re

@@ -19,6 +19,7 @@ from ...pipeline.ingest import check_duration, ingest, ingest_file, probe_durati
 from ...util import fmt_time, read_json, write_json
 from ...access import audit, accounts
 from ...pipeline.url_safety import UnsafeUrlError, validate_ingest_url
+from . import job_store
 from .runtime import (
     _gpu_model_lock, _index_build_lock, _init_service, _job_executor, _job_reservations, _jobs, _jobs_lock,
     _safe_diagnostic, state,
@@ -32,6 +33,7 @@ def _forget_jobs(kind, item_id):
                    (job.get("document_id") if kind == "document" else job.get("video_id")) == item_id]
         for job_id, _job in matches:
             _jobs.pop(job_id, None)
+            job_store.delete_job_record(job_id)
             source_path = (_job.get("_source") or {}).get("path")
             if source_path and kind == "document":
                 Path(source_path).unlink(missing_ok=True)
@@ -92,6 +94,7 @@ def delete_job(job_id: str):
 
             with _jobs_lock:
                 _jobs.pop(job_id, None)
+                job_store.delete_job_record(job_id)
         except Exception:
             with _jobs_lock:
                 current = _jobs.get(job_id)
@@ -105,6 +108,16 @@ def _update_job(job_id, **changes):
     with _jobs_lock:
         if job_id in _jobs:
             _jobs[job_id].update(changes)
+            job_store.save_job(_jobs[job_id])
+
+
+def restore_jobs():
+    """Nạp job từ DB vào RAM khi server khởi động; job đang chờ/chạy thành lỗi để người dùng bấm Thử lại."""
+    restored = job_store.load_jobs()
+    with _jobs_lock:
+        for job in restored:
+            _jobs.setdefault(job["job_id"], job)
+    return len(restored)
 
 
 def _process_ingest_job(job_id, source):
@@ -316,10 +329,12 @@ def _queue_job(source, title=None, *, reservation_id=None):
             "created_at": datetime.now(timezone.utc).isoformat(),
             "_source": source,
         }
+        job_store.save_job(_jobs[job_id])
         try:
             _job_executor.submit(_process_ingest_job, job_id, source)
         except Exception:
             _jobs.pop(job_id, None)
+            job_store.delete_job_record(job_id)
             raise
     return job_id
 
@@ -486,7 +501,7 @@ def get_job(job_id: str):
         if job is None:
             raise HTTPException(404, "Không tìm thấy job này trong phiên server hiện tại.")
         result = {key: value for key, value in job.items() if not key.startswith("_")}
-        if result.get("status") == "error":
+        if result.get("status") == "error" and job.get("_error") != job_store.RESTART_ERROR:
             result["message"] = "Tác vụ thất bại. Xem nhật ký máy chủ."
             result["error_type"] = job.get("_error", "pipeline")
             result["error_detail"] = job.get("_error_detail", "")
@@ -501,7 +516,7 @@ def list_jobs(limit: int = 100):
     result = []
     for job in jobs:
         item = {key: value for key, value in job.items() if not key.startswith("_")}
-        if item.get("status") == "error":
+        if item.get("status") == "error" and job.get("_error") != job_store.RESTART_ERROR:
             item["message"] = "Tác vụ thất bại. Xem nhật ký máy chủ."
             item["error_type"] = str(job.get("_error", "pipeline"))[:80]
             item["error_detail"] = _safe_diagnostic(job.get("_error_detail", ""))

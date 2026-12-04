@@ -14,8 +14,9 @@ from . import admin, handlers, public
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Khi server khởi động: cảnh báo cấu hình còn thiếu và nạp service dùng chung."""
+    """Khi server khởi động: cảnh báo cấu hình còn thiếu, khôi phục job từ DB và nạp service dùng chung."""
     warn_if_unconfigured()
+    handlers.jobs.restore_jobs()
     handlers.runtime._init_service()
     yield
 

@@ -3,8 +3,8 @@ import json
 import re
 import unittest
 
-from scripts.eval.eval_slide_states import evaluate, format_report, match_changes
-from scripts.eval.label_slide_changes import build_label_page, thumb_times, thumbnail_cmd
+from scripts.eval.eval_slide_states import evaluate, format_comparison, format_report, match_changes
+from scripts.eval.label_slide_changes import build_label_page, initial_labels, thumb_times, thumbnail_cmd
 
 
 class TestMatchChanges(unittest.TestCase):
@@ -82,6 +82,69 @@ class TestLabelPage(unittest.TestCase):
         self.assertNotIn("http", page)  # trang chạy trên máy, không tải gì từ mạng
         settings = re.search(r"const SETTINGS = (\{.*?\});", page).group(1)
         self.assertEqual(json.loads(settings)["video_id"], "v1")
+        self.assertEqual(json.loads(re.search(r"const PRESET = (.*?);", page).group(1)), [])
+
+    def test_page_offers_both_kinds_and_embeds_the_preset(self):
+        preset = [[2.0, None], [14.0, "partial"]]
+        page = build_label_page("v1", "Bài", [(0.0, "a.jpg")], 0.0, 600.0, 2.0, preset)
+        self.assertIn("slide mới", page)
+        self.assertIn("thêm nội dung", page)
+        self.assertIn("chưa chọn loại", page)
+        self.assertEqual(json.loads(re.search(r"const PRESET = (.*?);", page).group(1)), preset)
+        self.assertIn("kinds", page)
+
+    def test_initial_labels_from_an_old_file(self):
+        old = {"start": 0, "end": 600, "changes": [0, 2, 14]}
+        self.assertEqual(initial_labels(old, 0.0, 600.0), [[0.0, None], [2.0, None], [14.0, None]])
+        typed = dict(old, kinds={"14": "partial", "2.0": "slide", "0": "lạ"})
+        self.assertEqual(initial_labels(typed, 0.0, 600.0), [[0.0, None], [2.0, "slide"], [14.0, "partial"]])
+        # Đoạn thời gian khác thì không nạp, để không đặt nhãn lên nhầm ảnh.
+        self.assertEqual(initial_labels(old, 600.0, 1200.0), [])
+        self.assertEqual(initial_labels(None, 0.0, 600.0), [])
+
+
+class TestKindsAndMethods(unittest.TestCase):
+    def setUp(self):
+        self.states = {"method": "knn", "states": [
+            {"start": 0.0, "kind": "start", "blank": False, "duplicate_of": None},
+            {"start": 12.0, "kind": "slide", "blank": False, "duplicate_of": None},
+            {"start": 34.0, "kind": "slide", "blank": False, "duplicate_of": None},
+            {"start": 60.0, "kind": "slide", "blank": False, "duplicate_of": 0,
+             "change_area": 0.5, "bbox": [0, 0, 1, 1]},
+        ]}
+        self.labels = {"start": 0, "end": 600, "changes": [12, 34, 80, 90],
+                       "kinds": {"12": "slide", "34": "partial", "80": "partial"}}
+
+    def test_recall_by_kind_and_kind_agreement(self):
+        result = evaluate(self.states, self.labels)
+        by_kind = result["by_kind"]
+        self.assertEqual((by_kind["slide"]["found"], by_kind["slide"]["labels"]), (1, 1))
+        self.assertEqual((by_kind["partial"]["found"], by_kind["partial"]["labels"]), (1, 2))
+        self.assertEqual(by_kind["partial"]["missed"], [80.0])
+        self.assertEqual(by_kind["untyped_labels"], 1)
+        # Nhãn 34 là "thêm nội dung" nhưng bộ dò đoán "slide": 1/2 cặp đúng loại.
+        self.assertEqual(by_kind["kind_agreement"], {"matched_typed": 2, "same_kind": 1, "ratio": 0.5})
+        report = format_report("v1", result)
+        self.assertIn("cách dò knn", report)
+        self.assertIn("slide mới 1/1 · thêm nội dung 1/2 · chưa chọn loại 1", report)
+        self.assertIn("Đoán đúng loại: 1/2", report)
+
+    def test_revisits_are_counted_and_shown(self):
+        result = evaluate(self.states, self.labels)
+        self.assertEqual(result["revisit_count"], 1)
+        self.assertIn("(quay lại trạng thái 0)", format_report("v1", result))
+
+    def test_labels_without_kinds_keep_the_old_report(self):
+        labels = {k: v for k, v in self.labels.items() if k != "kinds"}
+        result = evaluate(self.states, labels)
+        self.assertNotIn("by_kind", result)
+        self.assertNotIn("Recall theo loại", format_report("v1", result))
+
+    def test_comparison_table(self):
+        a = evaluate(self.states, self.labels)
+        table = format_comparison([("diff", a), ("knn", a)])
+        self.assertEqual(len(table.splitlines()), 3)
+        self.assertTrue(table.splitlines()[2].startswith("knn | 3 | 2 |"))
 
 
 if __name__ == "__main__":

@@ -2,9 +2,14 @@
 
 Script cắt ảnh nhỏ cứ ``--every`` giây một ảnh trong đoạn [``--start``, ``--end``] của video (mặc định
 10 phút đầu), rồi ghi một trang HTML mở trên máy: không cần mạng, không gửi gì ra ngoài. Trên trang, bấm
-vào ảnh ĐẦU TIÊN có nội dung mới (slide mới, thêm node, mũi tên, dòng chữ, dòng code). Không bấm khi chỉ
-con trỏ chuột, webcam hay khung chat đổi. Lựa chọn được lưu trong trình duyệt nên tải lại trang không
+vào ảnh ĐẦU TIÊN có nội dung mới; bấm lần nữa để đổi loại: lần 1 là "slide mới" (cả màn hình đổi), lần 2 là
+"thêm nội dung" (thêm node, mũi tên, dòng chữ, dòng code lên slide đang có), lần 3 bỏ chọn. Không bấm khi
+chỉ con trỏ chuột, webcam hay khung chat đổi. Lựa chọn được lưu trong trình duyệt nên tải lại trang không
 mất. Bấm "Tải file nhãn", rồi chép file tải về vào ``data/eval/slides/<video_id>.json``.
+
+Nếu đã có file nhãn cho cùng đoạn thời gian (mặc định ``data/eval/slides/<video_id>.json``, hoặc
+``--labels``), trang nạp sẵn các nhãn đó; nhãn chưa có loại hiện khung xám gạch đứt để đánh dấu lại. File
+nhãn giữ danh sách ``changes`` như cũ và thêm ``kinds`` (giây → ``slide`` hoặc ``partial``).
 
     python scripts/eval/label_slide_changes.py --video user-4a6f11cb6615
     python scripts/eval/label_slide_changes.py --video <id> --start 600 --end 1200 --every 2
@@ -37,8 +42,28 @@ def thumb_times(count, start, every):
     return [round(float(start) + k * float(every), 2) for k in range(count)]
 
 
-def build_label_page(video_id, title, items, start, end, every):
-    """Trang HTML gán nhãn. ``items`` là danh sách (giây, đường dẫn ảnh tương đối)."""
+KINDS = ("slide", "partial")
+
+
+def initial_labels(labels_payload, start, end):
+    """Nhãn nạp sẵn từ một file nhãn cũ: danh sách ``[giây, loại hoặc None]``.
+
+    Chỉ dùng khi file nhãn có cùng đoạn [start, end]; loại lạ hoặc thiếu thành ``None`` (chưa chọn loại).
+    """
+    if not labels_payload:
+        return []
+    if float(labels_payload.get("start", 0.0)) != float(start) or float(labels_payload.get("end", -1)) != float(end):
+        return []
+    kinds = {float(t): kind for t, kind in (labels_payload.get("kinds") or {}).items()}
+    out = []
+    for t in sorted({float(t) for t in labels_payload.get("changes", [])}):
+        kind = kinds.get(t)
+        out.append([t, kind if kind in KINDS else None])
+    return out
+
+
+def build_label_page(video_id, title, items, start, end, every, initial=None):
+    """Trang HTML gán nhãn. ``items`` là danh sách (giây, đường dẫn ảnh tương đối); ``initial`` là nhãn nạp sẵn."""
     figures = "\n".join(
         f'<figure data-t="{t}"><img src="{html.escape(src)}" loading="lazy" alt="">'
         f"<figcaption>{fmt_time(t)}</figcaption></figure>"
@@ -46,6 +71,7 @@ def build_label_page(video_id, title, items, start, end, every):
     )
     settings = json.dumps({"video_id": video_id, "start": start, "end": end, "every": every},
                           ensure_ascii=False).replace("</", "<\\/")
+    preset = json.dumps(initial or []).replace("</", "<\\/")
     return f"""<!doctype html>
 <html lang="vi">
 <head>
@@ -56,20 +82,27 @@ body {{ font-family: system-ui, sans-serif; margin: 16px; background: #f6f6f6; c
 header {{ position: sticky; top: 0; background: #f6f6f6; padding: 8px 0; z-index: 1; }}
 .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }}
 figure {{ margin: 0; background: #fff; border: 3px solid transparent; cursor: pointer; }}
-figure.on {{ border-color: #d22; }}
+figure.slide {{ border-color: #d22; }}
+figure.partial {{ border-color: #1565c0; }}
+figure.unknown {{ border: 3px dashed #888; }}
 figure img {{ width: 100%; display: block; }}
 figcaption {{ font-size: 13px; padding: 2px 6px; }}
-figure.on figcaption::after {{ content: " · đổi ở đây"; color: #d22; font-weight: 600; }}
+figure.slide figcaption::after {{ content: " · slide mới"; color: #d22; font-weight: 600; }}
+figure.partial figcaption::after {{ content: " · thêm nội dung"; color: #1565c0; font-weight: 600; }}
+figure.unknown figcaption::after {{ content: " · chưa chọn loại"; color: #666; font-weight: 600; }}
 button {{ font-size: 15px; padding: 6px 14px; }}
 </style>
 </head>
 <body>
 <header>
 <h1>Gán nhãn đổi nội dung: {html.escape(title)}</h1>
-<p>Bấm vào <b>ảnh đầu tiên</b> có nội dung mới: slide mới, thêm node, mũi tên, dòng chữ hay dòng code.
-Không bấm khi chỉ con trỏ chuột, webcam hay khung chat đổi. Bấm lần nữa để bỏ chọn.
+<p>Bấm vào <b>ảnh đầu tiên</b> có nội dung mới. Bấm lần 1: <b style="color:#d22">slide mới</b> (cả màn hình đổi);
+lần 2: <b style="color:#1565c0">thêm nội dung</b> (thêm node, mũi tên, dòng chữ, dòng code lên slide đang có);
+lần 3: bỏ chọn. Không bấm khi chỉ con trỏ chuột, webcam hay khung chat đổi.
 Ảnh cứ {every:g} giây một ảnh, từ {fmt_time(start)} đến {fmt_time(end)}.</p>
-<p><button id="save">Tải file nhãn</button> Đã chọn: <b id="count">0</b>.
+<p><button id="save">Tải file nhãn</button> Đã chọn: <b id="count">0</b>
+(slide mới <b id="count-slide">0</b> · thêm nội dung <b id="count-partial">0</b> ·
+chưa chọn loại <b id="count-unknown">0</b>).
 Chép file tải về vào <code>data/eval/slides/{html.escape(video_id)}.json</code>.</p>
 </header>
 <div class="grid">
@@ -77,25 +110,44 @@ Chép file tải về vào <code>data/eval/slides/{html.escape(video_id)}.json</
 </div>
 <script>
 const SETTINGS = {settings};
+const PRESET = {preset};
 const KEY = "vskr-slide-labels-" + SETTINGS.video_id + "-" + SETTINGS.start + "-" + SETTINGS.end;
-const chosen = new Set(JSON.parse(localStorage.getItem(KEY) || "[]"));
-const counter = document.getElementById("count");
+// Lưu dạng [[giây, loại]]; bản cũ của trang lưu mảng giây, đọc vào thành "chưa chọn loại".
+function loadSaved() {{
+  const raw = JSON.parse(localStorage.getItem(KEY) || "null");
+  if (!Array.isArray(raw)) return new Map(PRESET);
+  return new Map(raw.map((item) => Array.isArray(item) ? item : [item, null]));
+}}
+const chosen = loadSaved();
+const NEXT = {{slide: "partial", partial: undefined}};
 function refresh() {{
   for (const fig of document.querySelectorAll("figure")) {{
-    fig.classList.toggle("on", chosen.has(Number(fig.dataset.t)));
+    const t = Number(fig.dataset.t);
+    const kind = chosen.has(t) ? (chosen.get(t) || "unknown") : "";
+    for (const name of ["slide", "partial", "unknown"]) fig.classList.toggle(name, name === kind);
   }}
-  counter.textContent = chosen.size;
+  const kinds = [...chosen.values()];
+  document.getElementById("count").textContent = chosen.size;
+  document.getElementById("count-slide").textContent = kinds.filter((k) => k === "slide").length;
+  document.getElementById("count-partial").textContent = kinds.filter((k) => k === "partial").length;
+  document.getElementById("count-unknown").textContent = kinds.filter((k) => !k).length;
   localStorage.setItem(KEY, JSON.stringify([...chosen]));
 }}
 document.querySelector(".grid").addEventListener("click", (event) => {{
   const fig = event.target.closest("figure");
   if (!fig) return;
   const t = Number(fig.dataset.t);
-  if (chosen.has(t)) chosen.delete(t); else chosen.add(t);
+  // Chưa chọn hoặc chưa có loại → slide mới → thêm nội dung → bỏ chọn.
+  const current = chosen.has(t) ? chosen.get(t) : undefined;
+  const next = current ? NEXT[current] : "slide";
+  if (next) chosen.set(t, next); else chosen.delete(t);
   refresh();
 }});
 document.getElementById("save").addEventListener("click", () => {{
-  const labels = {{...SETTINGS, changes: [...chosen].sort((a, b) => a - b), labeled_at: new Date().toISOString()}};
+  const changes = [...chosen.keys()].sort((a, b) => a - b);
+  const kinds = {{}};
+  for (const t of changes) if (chosen.get(t)) kinds[String(t)] = chosen.get(t);
+  const labels = {{...SETTINGS, changes, kinds, labeled_at: new Date().toISOString()}};
   const blob = new Blob([JSON.stringify(labels, null, 2)], {{type: "application/json"}});
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -118,6 +170,7 @@ def main():
     ap.add_argument("--end", type=float, default=600.0, help="giây kết thúc (mặc định 600 = 10 phút)")
     ap.add_argument("--every", type=float, default=2.0, help="khoảng cách giữa hai ảnh, giây (mặc định 2)")
     ap.add_argument("--width", type=int, default=320, help="chiều rộng ảnh nhỏ, px (mặc định 320)")
+    ap.add_argument("--labels", help="file nhãn để nạp sẵn (mặc định data/eval/slides/<video_id>.json nếu có)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -130,7 +183,10 @@ def main():
     if end <= args.start or args.every <= 0:
         ap.error("đoạn thời gian hoặc --every không hợp lệ.")
 
-    out_dir = data_dir(cfg) / "eval" / "slides" / args.video
+    slides_dir = data_dir(cfg) / "eval" / "slides"
+    labels_file = Path(args.labels) if args.labels else slides_dir / f"{args.video}.json"
+    preset = initial_labels(read_json(labels_file), args.start, end) if labels_file.is_file() else []
+    out_dir = slides_dir / args.video
     thumbs = out_dir / "thumbs"
     thumbs.mkdir(parents=True, exist_ok=True)
     for old in thumbs.glob("t_*.jpg"):
@@ -143,10 +199,10 @@ def main():
     items = [(t, f"thumbs/{p.name}") for t, p in zip(thumb_times(len(files), args.start, args.every), files)]
     page = out_dir / "label.html"
     page.write_text(
-        build_label_page(args.video, meta.get("title") or args.video, items, args.start, end, args.every),
+        build_label_page(args.video, meta.get("title") or args.video, items, args.start, end, args.every, preset),
         encoding="utf-8",
     )
-    print(f"[nhãn] {len(items)} ảnh, trang: {page}")
+    print(f"[nhãn] {len(items)} ảnh, nạp sẵn {len(preset)} nhãn, trang: {page}")
     # Dùng đường dẫn đầy đủ: WSL không phải lúc nào cũng có thư mục của Windows trong PATH.
     print(f'Mở trên Windows: /mnt/c/Windows/explorer.exe "$(wslpath -w {Path(page).resolve()})"')
 

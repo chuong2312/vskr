@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại: bộ dò trạng thái slide bản 2, theo các hướng phổ biến trong cộng đồng.** Chủ dự án thấy bản 1 (tự nghĩ ra) chưa đủ chuyên nghiệp và chọn làm lại theo 3 hướng: khử nền OpenCV + chờ ổn định + lọc trùng; OCR làm bộ lọc chính; kết hợp lời giảng và VLM. Chủ dự án đã duyệt kế hoạch. **PR A (#29), PR B phần gộp (#30) và phần phân loại (nhánh `feat/slides-v2-classify`, nối tiếp #30) đã làm xong, chờ chủ dự án duyệt, gán nhãn và chạy đo** (lệnh ở dưới). Thứ tự gộp: #29 → #30 → PR phân loại; mỗi lần gộp xong thì đổi base của PR kế tiếp về `main`.
+**Việc hiện tại: bộ dò trạng thái slide bản 2, theo các hướng phổ biến trong cộng đồng.** Chủ dự án thấy bản 1 (tự nghĩ ra) chưa đủ chuyên nghiệp và chọn làm lại theo 3 hướng: khử nền OpenCV + chờ ổn định + lọc trùng; OCR làm bộ lọc chính; kết hợp lời giảng và VLM. **PR A (#29), PR B phần gộp (#30) và phần phân loại (#32, nội dung của #31) đã gộp vào `main`; chờ chủ dự án gán nhãn và chạy đo** (lệnh ở dưới). **Việc kế tiếp** theo bản lọc ngày 2026-12-04 (DECISIONS, ROADMAP mục 9): PR C chia đoạn theo slide, mặc định tắt cho tới khi đo; kế hoạch chờ chủ dự án duyệt. Sau đó: so bộ đọc chữ slide (SenOCR-Vi, rồi PaddleOCR dò vùng + VietOCR) → reranker → chia chương.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -28,10 +28,9 @@
   - Chưa chạy model thật, chưa có số đo.
 - **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
 - **Phần của chủ dự án:**
-  - Duyệt và gộp #29 → #30 → PR phân loại.
   - Đánh dấu lại loại (slide mới / thêm nội dung) cho 15 nhãn cũ; gán nhãn loại màn hình: `python scripts/eval/label_screen_kinds.py --video user-4a6f11cb6615`.
   - Chạy (`slide_ocr` và `slide_classify` dùng GPU): `vskr slides --video user-4a6f11cb6615 --method diff --method knn` → `vskr slide_ocr --video user-4a6f11cb6615 --method diff --method knn` → `vskr slide_classify --video user-4a6f11cb6615 --method diff --method knn` → `python scripts/eval/eval_slide_states.py --video user-4a6f11cb6615`, rồi gửi kết quả in ra.
-  - Sau đó: gán nhãn 10 phút video SQL Server (có gõ code); chạy `vskr slides` cho 2 video còn lại.
+  - Sau đó: gán nhãn 10 phút video SQL Server (có gõ code); chạy `vskr slides` và `vskr slide_ocr` cho cả 3 video (PR C cần dữ liệu slide của mọi video để đo Recall@5/MRR).
 - **Lỗi cũ chờ quyết:** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL đang bị chia đoạn 50 giây đều; đề xuất lấy đầu cảnh từ `frames.json` khi `scenes.json` hỏng (đổi điểm mốc của video này).
 - File chính: `backend/src/vskr/pipeline/slide_change.py`, `slide_ocr.py`, `slide_merge.py`, `slide_classify.py`, `scripts/eval/label_screen_kinds.py`, `scripts/eval/eval_slide_states.py`, `scripts/eval/label_slide_changes.py`, `backend/src/vskr/retrieval/chunker.py` (`make_scene_chunks`), `backend/src/vskr/retrieval/index.py`.
 
@@ -82,7 +81,7 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 ## Việc tiếp theo (theo thứ tự)
 1. Sau khi chấm: tổng hợp bằng `scripts/eval/summarize_answer_eval.py` và đưa vào báo cáo
 2. Phía sinh câu trả lời, bước 2: kiểm chi tiết kỹ thuật không có trong nguồn và gắn dòng cảnh báo (sau khi chốt PR #24)
-3. Các bước nâng cấp trong [ROADMAP.md](ROADMAP.md) mục 9: dò trạng thái slide → đồ thị trạng thái v2 → khái niệm kiểu LinearRAG + PPR → tầng đóng gói → bộ chọn đường local/Gemini → đánh giá 4 cách. Kế hoạch tìm kiếm đã duyệt ngày 2026-11-22 (chia tập chỉnh/tập đo, convex combination, Contextual Retrieval, reranker) vẫn giữ; phần graph của kế hoạch đó nay nằm trong ROADMAP
+3. Các bước nâng cấp trong [ROADMAP.md](ROADMAP.md) mục 9, theo bản lọc ngày 2026-12-04: chia đoạn theo slide (PR C) → so bộ đọc chữ slide → reranker → chia chương + bộ chọn đường local/Gemini → đồ thị trạng thái v2 + khái niệm kiểu LinearRAG → tầng đóng gói → đánh giá 4 cách. Kế hoạch tìm kiếm đã duyệt ngày 2026-11-22 (chia tập chỉnh/tập đo, convex combination, Contextual Retrieval, reranker) vẫn giữ
 4. Thêm video và câu hỏi: câu không có đáp án (để hiệu chỉnh `min_vector_score`), câu về đoạn code OCR đọc sai
 5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2)
 6. Tách `web/user/app.js` và `web/admin/admin.js` (cần thử tay trên trình duyệt); trang người học còn ghi cứng 500 ký tự

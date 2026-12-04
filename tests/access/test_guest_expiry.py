@@ -1,12 +1,16 @@
 """Hạn phía server của danh tính khách (SECURITY-REVIEW #2): hạn trượt khớp cookie, ân hạn có mốc, bảng không phình."""
 import os
+import sqlite3
 import tempfile
-import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from vskr.access import accounts
-from vskr.access.accounts import GUEST_COOKIE_MAX_AGE, GUEST_COOKIE_NAME, guest_identity_valid, register_guest_identity
+from vskr.access.accounts import (
+    GUEST_COOKIE_MAX_AGE, GUEST_COOKIE_NAME, GUEST_GRACE_MIGRATION, guest_identity_status, guest_identity_valid,
+    register_guest_identity,
+)
 from vskr.api import app
 
 from tests.asgi_client import ASGITestClient
@@ -31,11 +35,20 @@ class GuestExpiryBase(unittest.TestCase):
             return db.execute("SELECT applied_at FROM schema_migrations WHERE version = ?",
                               (accounts.GUEST_IDENTITY_MIGRATION,)).fetchone()[0]
 
+    def open_grace(self):
+        """Giả lập DB đã có dữ liệu khách cũ lúc tạo bảng: thêm mốc ân hạn bằng mốc bắt đầu."""
+        start = self.started()
+        with accounts._connect() as db:
+            db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)", (GUEST_GRACE_MIGRATION, start))
+        return start
+
 
 class TestGuestIdentityFunctions(GuestExpiryBase):
     def test_registered_token_slides_and_then_expires(self):
         base = self.started()
         register_guest_identity("tok-a", now=base)
+        self.assertEqual(guest_identity_status("tok-a", now=base + GUEST_COOKIE_MAX_AGE), "known")  # đúng biên
+        self.assertIsNone(guest_identity_status("tok-a", now=base + GUEST_COOKIE_MAX_AGE + 1))
         self.assertTrue(guest_identity_valid("tok-a", now=base + GUEST_COOKIE_MAX_AGE - 1))
         register_guest_identity("tok-a", now=base + GUEST_COOKIE_MAX_AGE - 10)  # cookie được đặt lại: gia hạn
         self.assertTrue(guest_identity_valid("tok-a", now=base + 2 * GUEST_COOKIE_MAX_AGE - 20))
@@ -49,13 +62,40 @@ class TestGuestIdentityFunctions(GuestExpiryBase):
         self.assertFalse(guest_identity_valid("tok-a", now=base + GUEST_COOKIE_MAX_AGE + 1))
         self.assertFalse(guest_identity_valid("tok-a", now=base + GUEST_COOKIE_MAX_AGE + 2))
 
-    def test_unknown_tokens_are_accepted_only_until_the_grace_deadline_and_never_written(self):
+    def test_fresh_database_has_no_grace_for_unknown_tokens(self):
         start = self.started()
-        self.assertTrue(guest_identity_valid("token-cu-truoc-khi-co-bang", now=start + 10))
-        self.assertFalse(guest_identity_valid("token-cu-truoc-khi-co-bang", now=start + GUEST_COOKIE_MAX_AGE + 1))
+        self.assertIsNone(guest_identity_status("token-tu-chon", now=start + 10))  # DB mới: không có token cũ để ân hạn
+        self.assertEqual(self.rows(), 0)
+
+    def test_grace_only_until_the_deadline_and_reading_never_writes(self):
+        start = self.open_grace()
+        self.assertEqual(guest_identity_status("token-cu", now=start + GUEST_COOKIE_MAX_AGE), "grace")  # đúng biên
+        self.assertIsNone(guest_identity_status("token-cu", now=start + GUEST_COOKIE_MAX_AGE + 1))
         for n in range(20):
             guest_identity_valid(f"token-gia-{n}", now=start + 10)
         self.assertEqual(self.rows(), 0)
+
+    def test_grace_marker_is_set_only_when_legacy_guest_data_exists(self):
+        path = Path(self.tmp.name) / "accounts.sqlite3"
+        with sqlite3.connect(path) as db:  # DB của bản cũ: đã có project của khách
+            db.execute("CREATE TABLE projects (project_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, "
+                       "created_at INTEGER NOT NULL)")
+            db.execute("INSERT INTO projects VALUES ('p1', 'g:h:abc', 'cũ', 0)")
+        with accounts._connect() as db:
+            grace = db.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (GUEST_GRACE_MIGRATION,)).fetchone()
+        self.assertIsNotNone(grace)
+
+    def test_expired_then_cleaned_token_is_not_revived(self):
+        start = self.open_grace()
+        register_guest_identity("tok-a", now=start)
+        register_guest_identity("tok-b", now=start + GUEST_COOKIE_MAX_AGE + 5)  # dọn tok-a
+        self.assertIsNone(guest_identity_status("tok-a", now=start + GUEST_COOKIE_MAX_AGE + 5))  # đã quá mốc ân hạn
+
+    def test_registering_never_moves_last_seen_backwards(self):
+        base = self.started()
+        register_guest_identity("tok-a", now=base + 100)
+        register_guest_identity("tok-a", now=base)
+        self.assertEqual(guest_identity_status("tok-a", now=base + 100 + GUEST_COOKIE_MAX_AGE), "known")
 
     def test_registering_cleans_expired_rows(self):
         base = self.started()
@@ -85,6 +125,18 @@ class TestGuestExpiryRoutes(GuestExpiryBase):
                 client.cookies.clear()
                 self.assertEqual(client.get("/api/status").status_code, 200)
         self.assertEqual(self.rows(), 0)
+
+    def test_grace_tokens_count_towards_the_new_identity_limit(self):
+        self.open_grace()
+        with ASGITestClient(app, authenticated_learner=False) as client:
+            codes = []
+            for n in range(accounts.GUEST_IDENTITY_LIMIT + 1):
+                client.cookies.clear()
+                client.cookies.set(GUEST_COOKIE_NAME, f"token-tu-chon-{n}")
+                codes.append(client.get("/api/projects").status_code)
+        self.assertEqual(codes[:-1], [200] * accounts.GUEST_IDENTITY_LIMIT)
+        self.assertEqual(codes[-1], 429)  # token tự chọn bị giới hạn như danh tính mới
+        self.assertLessEqual(self.rows(), accounts.GUEST_IDENTITY_LIMIT)
 
     def test_expired_guest_gets_a_new_identity_and_loses_old_private_projects(self):
         with ASGITestClient(app, authenticated_learner=False) as client:

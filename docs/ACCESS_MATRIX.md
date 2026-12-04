@@ -79,6 +79,7 @@ từ việc ẩn nút hoặc đường dẫn trong giao diện.
   giữ response public tối thiểu trong khi vẫn đáp ứng dashboard quản trị.
 - `/api/admin/ask` là route thử hỏi của quản trị; nó không mở rộng quyền của
   endpoint public `/api/ask`.
+- Danh tính khách (cookie `vskr_guest`) hết hạn phía server sau 30 ngày kể từ lần cookie được đặt lại gần nhất; chỉ các route đặt cookie (`GET`/`POST /api/projects`, `POST /api/ingest`, `POST /api/documents`) gia hạn, route chỉ đọc thì không (SECURITY-REVIEW #2).
 - Truy xuất luôn áp dụng visibility ở server, kể cả khi có `project_id` hoặc
   danh sách nguồn được yêu cầu. Thiếu `visibility` được xem là `private`;
   migration một lần ghi tường minh `public` cho dữ liệu legacy không có owner

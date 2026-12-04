@@ -34,6 +34,8 @@ SESSION_IDLE_TTL = 7 * 24 * 60 * 60
 GUEST_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 GUEST_TOKEN_MAX_LEN = 128
 GUEST_IDENTITY_MIGRATION = "guest-identities-v1"
+# Chỉ có khi lúc tạo bảng guest_identities, DB đã có dữ liệu của khách cũ: token cũ được ân hạn một hạn.
+GUEST_GRACE_MIGRATION = "guest-identities-grace-v1"
 REGISTRATION_WINDOW = 60 * 60
 REGISTRATION_LIMIT = 5
 GUEST_IDENTITY_WINDOW = 60 * 60
@@ -130,9 +132,19 @@ def _connect():
             version TEXT PRIMARY KEY,
             applied_at INTEGER NOT NULL
         )""")
-        # Mốc bắt đầu kiểm hạn danh tính khách; token phát trước mốc này được ân hạn tới mốc + một hạn.
-        connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                           (GUEST_IDENTITY_MIGRATION, int(time.time())))
+        # Mốc bắt đầu kiểm hạn danh tính khách, ghi một lần. Token phát trước mốc chỉ được ân hạn (tới mốc + một
+        # hạn) khi DB đã có dữ liệu của khách cũ; DB cài mới không có token cũ nên không cần ân hạn.
+        if connection.execute("SELECT 1 FROM schema_migrations WHERE version = ?",
+                              (GUEST_IDENTITY_MIGRATION,)).fetchone() is None:
+            started = int(time.time())
+            legacy = connection.execute(
+                "SELECT 1 FROM projects WHERE owner_id LIKE 'g:%' UNION SELECT 1 FROM ingest_usage WHERE owner_id LIKE 'g:%' LIMIT 1"
+            ).fetchone()
+            connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                               (GUEST_IDENTITY_MIGRATION, started))
+            if legacy is not None:
+                connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                                   (GUEST_GRACE_MIGRATION, started))
         connection.commit()
         yield connection
         connection.commit()
@@ -387,29 +399,35 @@ def guest_owner_id(token: str) -> str:
     return f"g:h:{digest}"
 
 
-def guest_identity_valid(token: str, now: float | None = None) -> bool:
-    """Danh tính khách còn hạn phía server không. Chỉ đọc, không ghi gì vào DB.
+def guest_identity_status(token: str, now: float | None = None) -> str | None:
+    """Trạng thái phía server của danh tính khách: ``"known"``, ``"grace"`` hoặc ``None`` (quá hạn, không hợp lệ). Chỉ đọc.
 
     Hạn **trượt**, khớp với trình duyệt: route khách nào đặt lại cookie (``set_guest_cookie``) cũng đặt
     ``Max-Age = GUEST_COOKIE_MAX_AGE`` và gọi ``register_guest_identity`` để cập nhật ``last_seen``. Vì vậy server
     coi token hết hạn khi quá ``GUEST_COOKIE_MAX_AGE`` giây kể từ lần cookie được đặt lại gần nhất, đúng lúc
     trình duyệt bỏ cookie. Route chỉ đọc không gia hạn.
 
-    Token chưa có bản ghi (phát trước khi có bảng ``guest_identities``) chỉ được nhận tới mốc ân hạn: thời điểm
-    bảng được tạo (``schema_migrations``) cộng một hạn. Sau mốc đó, token lạ bị coi như khách mới, nên token cũ bị
-    sao chép không dùng được mãi. Chỉ so owner id (HMAC), không lưu token thô.
+    ``"grace"``: token chưa có bản ghi nhưng còn trong thời gian ân hạn. Chỉ có khi lúc tạo bảng, DB đã có dữ liệu của
+    khách cũ (``GUEST_GRACE_MIGRATION``), và kéo dài tới mốc đó cộng một hạn. Nơi gọi coi token loại này như danh tính
+    mới (tính vào giới hạn tạo danh tính theo IP), nên token tự chọn không ghi được bản ghi không giới hạn. Sau mốc
+    đó, token lạ là ``None``: token cũ bị sao chép không dùng được mãi. Chỉ so owner id (HMAC), không lưu token thô.
     """
     if not token or len(token) > GUEST_TOKEN_MAX_LEN:
-        return False
+        return None
     now = int(time.time() if now is None else now)
     owner = guest_owner_id(token)  # tính trước khi mở kết nối: hàm này có thể tự mở kết nối khác để chạy migration
     with _connect() as db:
         row = db.execute("SELECT last_seen FROM guest_identities WHERE owner_id = ?", (owner,)).fetchone()
         if row is not None:
-            return now - int(row["last_seen"]) <= GUEST_COOKIE_MAX_AGE
-        started = db.execute("SELECT applied_at FROM schema_migrations WHERE version = ?",
-                             (GUEST_IDENTITY_MIGRATION,)).fetchone()
-        return started is not None and now <= int(started["applied_at"]) + GUEST_COOKIE_MAX_AGE
+            return "known" if now - int(row["last_seen"]) <= GUEST_COOKIE_MAX_AGE else None
+        grace = db.execute("SELECT applied_at FROM schema_migrations WHERE version = ?",
+                           (GUEST_GRACE_MIGRATION,)).fetchone()
+        return "grace" if grace is not None and now <= int(grace["applied_at"]) + GUEST_COOKIE_MAX_AGE else None
+
+
+def guest_identity_valid(token: str, now: float | None = None) -> bool:
+    """Danh tính khách còn dùng được không (đã biết và còn hạn, hoặc còn ân hạn); xem ``guest_identity_status``."""
+    return guest_identity_status(token, now) is not None
 
 
 def register_guest_identity(token: str, now: float | None = None) -> None:
@@ -688,10 +706,14 @@ def optional_learner_or_admin(request: Request):
                 raise
 
     guest = request.cookies.get(GUEST_COOKIE_NAME)
-    if not guest or not guest_identity_valid(guest):
+    status = guest_identity_status(guest) if guest else None
+    if status is None:
         # Không có cookie, cookie sai định dạng hoặc quá hạn phía server: coi như khách mới. Token mới chỉ được
         # ghi vào DB khi route thật sự phát cookie (set_guest_cookie), nên request chỉ đọc không để lại bản ghi.
         guest = secrets.token_urlsafe(32)
+        request.state.new_guest_token = guest
+    elif status == "grace":
+        # Token cũ trong thời gian ân hạn: giữ nguyên token nhưng tính như danh tính mới (giới hạn theo IP).
         request.state.new_guest_token = guest
     return {"guest": True, "user_id": None, "owner": guest_owner_id(guest), "guest_token": guest}
 

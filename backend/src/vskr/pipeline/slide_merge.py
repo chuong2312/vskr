@@ -7,7 +7,7 @@ các dòng đó không còn (hoặc tiêu đề, thường là dòng đầu, đ�
 
 Phần tự chọn, không có trong bài (cần đo bằng nhãn):
 - So dòng sau khi chuẩn hoá (NFC, chữ thường, gộp khoảng trắng): khớp khi dòng sau bắt đầu bằng dòng
-  trước (dòng code đang gõ dở) hoặc ``difflib`` ratio ≥ ``line_match`` (chịu lỗi OCR; psc2code cũng sửa
+  trước (dòng code đang gõ dở; chỉ khi dòng trước dài ≥ 8 ký tự) hoặc ``difflib`` ratio ≥ ``line_match`` (chịu lỗi OCR; psc2code cũng sửa
   lỗi OCR bằng edit distance nhưng không nêu ngưỡng). Giới hạn: hai dòng chỉ khác vài ký tự ("Ví dụ 1",
   "Ví dụ 2") bị coi là một, nên hai slide chỉ khác số thứ tự có thể bị gộp.
 - Bỏ dòng "khung cố định" trước khi chọn dòng đầu/cuối: dòng có mặt ở ≥ ``chrome_ratio`` số trạng thái
@@ -25,6 +25,9 @@ from difflib import SequenceMatcher
 MERGE_KEYS = ("line_match", "chrome_ratio")
 _MIN_LINE_CHARS = 3
 _MIN_STATES_FOR_CHROME = 10
+# Chỉ cho khớp kiểu "dòng sau bắt đầu bằng dòng trước" khi dòng trước đủ dài; nếu không, tiêu đề ngắn như
+# "Bài" hay "SQL" sẽ khớp với mọi dòng bắt đầu như vậy ở slide khác.
+_MIN_PREFIX_CHARS = 8
 
 
 def normalize(text):
@@ -36,7 +39,9 @@ def normalize(text):
 def line_found(line, lines, threshold):
     """``line`` có xuất hiện trong ``lines`` không: trùng đầu dòng (đang gõ dở) hoặc giống ít nhất ``threshold``."""
     for other in lines:
-        if other.startswith(line) or SequenceMatcher(None, line, other).ratio() >= threshold:
+        if len(line) >= _MIN_PREFIX_CHARS and other.startswith(line):
+            return True
+        if SequenceMatcher(None, line, other).ratio() >= threshold:
             return True
     return False
 

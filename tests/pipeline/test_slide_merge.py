@@ -28,6 +28,13 @@ class TestLineRules(unittest.TestCase):
         self.assertTrue(line_found("select * fr", ["select * from users"], 0.8))
         self.assertFalse(line_found("tiến trình", ["bộ nhớ ảo"], 0.8))
 
+    def test_short_lines_need_a_close_match_not_just_a_prefix(self):
+        # "Bài" là tiền tố của mọi dòng bắt đầu bằng "Bài ..." ở slide khác: không được coi là đã tìm thấy.
+        self.assertFalse(line_found("bài", ["bài toán người bán hàng"], 0.8))
+        self.assertFalse(is_build(["bài"], ["bài toán người bán hàng"], PARAMS))
+        # Dòng code đang gõ dở (đủ dài) vẫn khớp với dòng đã gõ xong ở khung sau.
+        self.assertTrue(line_found("create table sinh", ["create table sinhvien ("], 0.8))
+
     def test_chrome_lines_need_enough_states(self):
         texts = [["google chrome", f"slide {i}"] for i in range(9)] + [["khác"], ["khác nữa"]]
         self.assertEqual(chrome_lines(texts, 0.5), {"google chrome"})

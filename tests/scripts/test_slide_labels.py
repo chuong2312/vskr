@@ -92,6 +92,7 @@ class TestLabelPage(unittest.TestCase):
         self.assertIn("slide mới", page)
         self.assertIn("thêm nội dung", page)
         self.assertIn("chưa chọn loại", page)
+        self.assertIn("Nạp lại từ file nhãn", page)
         self.assertEqual(json.loads(re.search(r"const PRESET = (.*?);", page).group(1)), preset)
         self.assertIn("kinds", page)
 

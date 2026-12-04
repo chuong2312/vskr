@@ -1,6 +1,7 @@
 """Bước slide_ocr: đọc chữ trên ảnh đại diện của trạng thái slide (giả lập ffmpeg và EasyOCR, không cần GPU)."""
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -93,6 +94,24 @@ class TestSlideOcr(unittest.TestCase):
         self.cfg["ocr"]["score_threshold"] = 0.5
         _result, grab, _engine = self._run()
         self.assertEqual(grab.call_count, 2)
+        self.cfg["frames"]["max_width"] = 960  # ảnh nhỏ hơn thì chữ đọc được có thể khác
+        _result, grab, _engine = self._run()
+        self.assertEqual(grab.call_count, 2)
+
+    def test_one_failing_frame_does_not_lose_the_others(self):
+        def flaky(_video, t, _out, _width):
+            if t == 7.0:
+                raise RuntimeError("ffmpeg lỗi")
+
+        with mock.patch.object(frames, "grab_frame", side_effect=flaky), \
+             mock.patch.object(ocr, "_engine", return_value=lambda path: [{"text": "Bài 1", "score": 0.9, "box": None}]), \
+             mock.patch("sys.stdout", new_callable=io.StringIO):
+            slide_ocr.run(self.cfg, ["v1"])
+        saved = json.loads(text_path(self.vdir, "diff").read_text(encoding="utf-8"))
+        self.assertEqual(saved["error_count"], 1)
+        self.assertIn("ffmpeg lỗi", saved["states"][0]["error"])
+        self.assertEqual(saved["states"][0]["lines"], [])
+        self.assertEqual(saved["states"][1]["lines"][0]["text"], "Bài 1")
 
     def test_missing_states_file_is_skipped_with_a_hint(self):
         states_path(self.vdir, "diff").unlink()
@@ -110,8 +129,9 @@ class TestSlideOcr(unittest.TestCase):
 
     def test_helpers(self):
         self.assertEqual([s["id"] for s in states_to_read(self.states)], [1, 2])
-        sig = source_signature(self.states, self.cfg["ocr"])
+        sig = source_signature(self.states, self.cfg["ocr"], 1280)
         self.assertEqual(sig["frame_times"], [0.0, 7.0, 22.0])
+        self.assertEqual(sig["max_width"], 1280)
         self.assertEqual(sig["ocr"], {"engine": "easyocr", "lang": ["vi", "en"], "score_threshold": 0.4})
 
     def test_cli_delegates_to_the_step_venv(self):
@@ -122,6 +142,30 @@ class TestSlideOcr(unittest.TestCase):
              mock.patch("vskr.pipeline.steps.run_step") as run_step:
             cli.main()
         run_step.assert_called_once_with(self.cfg, "slide_ocr", ["v1"], force=False)
+
+    def test_cli_method_reaches_the_child_through_the_environment(self):
+        from vskr import cli
+
+        seen = []
+
+        def fake_run_step(cfg, step, video_ids, force=False):
+            seen.append((cfg["slide_change"]["method"], os.environ.get(slide_ocr.METHOD_ENV), step))
+
+        argv = ["vskr", "slide_ocr", "--video", "v1", "--method", "diff", "--method", "knn"]
+        os.environ.pop(slide_ocr.METHOD_ENV, None)
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(cli, "load_config", return_value=self.cfg), \
+             mock.patch("vskr.pipeline.steps.run_step", side_effect=fake_run_step):
+            cli.main()
+        self.assertEqual(seen, [("diff", "diff", "slide_ocr"), ("knn", "knn", "slide_ocr")])
+        self.assertNotIn(slide_ocr.METHOD_ENV, os.environ)  # trả lại môi trường như cũ
+        self.assertEqual(self.cfg["slide_change"]["method"], "diff")  # cấu hình gốc không bị sửa
+
+    def test_environment_override_selects_the_method_in_the_child(self):
+        from vskr.config import load_config
+
+        with mock.patch.dict(os.environ, {slide_ocr.METHOD_ENV: "knn"}):
+            self.assertEqual(load_config()["slide_change"]["method"], "knn")
 
     def test_models_yaml_has_a_step_venv(self):
         from vskr.config import load_config

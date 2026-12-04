@@ -9,13 +9,18 @@ nhanh), nên đổi ``slide_ocr.line_match`` hay ``chrome_ratio`` không phải 
 
 Bước chạy trong venv của mục ``slide_ocr`` (mặc định ``.venv-vlm``, cùng chỗ với OCR) qua
 ``pipeline.steps.run_step``, vì EasyOCR cần torch bản CUDA. Thử nghiệm, chạy tay bằng
-``vskr slide_ocr --video <id>``; chưa dùng khi ingest hay lập chỉ mục.
+``vskr slide_ocr --video <id> [--method diff --method knn]``; chưa dùng khi ingest hay lập chỉ mục.
 """
+import copy
+import os
 import time
+from contextlib import contextmanager
 
 from ..config import video_dir
 from ..util import read_json, write_json
 
+# Biến môi trường ghi đè ``slide_change.method`` (cách ghi đè ``VSKR__<MỤC>__<KHOÁ>`` của config).
+METHOD_ENV = "VSKR__SLIDE_CHANGE__METHOD"
 # Khoá của mục ``ocr`` ảnh hưởng tới kết quả; đổi một khoá thì phải đọc lại.
 OCR_KEYS = ("engine", "lang", "score_threshold")
 
@@ -49,7 +54,7 @@ def write_groups(vdir, method, states_payload, text_payload, params):
     return payload
 
 
-def source_signature(states_payload, ocfg):
+def source_signature(states_payload, ocfg, max_width):
     """Dấu nhận biết đầu vào: tham số dò, phiên bản thuật toán, các mốc ảnh và cấu hình OCR.
 
     Kết quả cũ chỉ được dùng lại khi dấu này trùng, nên chạy lại ``vskr slides`` hay đổi OCR sẽ đọc lại.
@@ -59,6 +64,7 @@ def source_signature(states_payload, ocfg):
         "params": states_payload.get("params"),
         "frame_times": [s.get("frame_t") for s in states_payload.get("states", [])],
         "ocr": {key: ocfg.get(key) for key in OCR_KEYS},
+        "max_width": max_width,
     }
 
 
@@ -92,7 +98,7 @@ def run(cfg, video_ids=None, force=False):
                   f"vskr slides --video {video_id} --method {method}")
             continue
         states_payload = read_json(sfile)
-        signature = source_signature(states_payload, ocfg)
+        signature = source_signature(states_payload, ocfg, max_width)
         out = text_path(vdir, method)
         if out.is_file() and not force:
             cached = read_json(out)
@@ -120,18 +126,57 @@ def run(cfg, video_ids=None, force=False):
         targets = states_to_read(states_payload)
         for n, state in enumerate(targets, start=1):
             image = frame_dir / f"s_{int(state['id']):04d}.jpg"
-            grab_frame(vpath, float(state["frame_t"]), image, max_width)
-            lines = engine(image)
-            rows.append({"id": state["id"], "frame_t": state["frame_t"],
-                         "path": f"slide_frames/{method}/{image.name}", "lines": lines})
+            row = {"id": state["id"], "frame_t": state["frame_t"], "path": f"slide_frames/{method}/{image.name}"}
+            try:
+                grab_frame(vpath, float(state["frame_t"]), image, max_width)
+                row["lines"] = engine(image)
+            except Exception as exc:  # một ảnh lỗi không được làm mất cả video đã đọc
+                row["lines"] = []
+                row["error"] = f"{type(exc).__name__}: {exc}"[:300]
+                print(f"[slide_ocr] {video_id}: lỗi ở trạng thái {state['id']} ({row['error']}); bỏ qua", flush=True)
+            rows.append(row)
             if n % 25 == 0 or n == len(targets):
                 elapsed = time.time() - started
                 print(f"[slide_ocr] {video_id}: {n}/{len(targets)} trạng thái ({elapsed:.0f}s)", flush=True)
         payload = {"video_id": video_id, "method": method, "source": signature,
-                   "seconds": round(time.time() - started, 1), "states": rows}
+                   "seconds": round(time.time() - started, 1),
+                   "error_count": sum(1 for r in rows if r.get("error")), "states": rows}
         write_json(out, payload)
         print(f"[slide_ocr] {video_id}: đọc {len(rows)} trạng thái, "
               f"{sum(len(r['lines']) for r in rows)} dòng chữ ({payload['seconds']}s)")
         write_groups(vdir, method, states_payload, payload, grouping)
         results.append(payload)
     return results
+
+
+def run_methods(cfg, video_ids, methods, force=False):
+    """Chạy bước (qua ``run_step``) cho từng cách dò trong ``methods``; ``None`` là cách trong models.yaml.
+
+    Tiến trình con trong ``.venv-vlm`` tự đọc lại models.yaml, nên cách dò được truyền cho nó bằng biến môi
+    trường ``VSKR__SLIDE_CHANGE__METHOD`` (cách ghi đè cấu hình có sẵn), còn khi chạy ngay trong tiến trình
+    này thì bằng bản sao cấu hình.
+    """
+    from .steps import run_step
+
+    for method in methods or [None]:
+        if method is None:
+            run_step(cfg, "slide_ocr", video_ids, force=force)
+            continue
+        run_cfg = copy.deepcopy(cfg)
+        run_cfg["slide_change"]["method"] = method
+        with _env(METHOD_ENV, method):
+            run_step(run_cfg, "slide_ocr", video_ids, force=force)
+
+
+@contextmanager
+def _env(name, value):
+    """Đặt tạm một biến môi trường, trả lại giá trị cũ khi xong."""
+    old = os.environ.get(name)
+    os.environ[name] = value
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = old

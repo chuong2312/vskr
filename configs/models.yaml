@@ -121,6 +121,10 @@ chunk:
   window_s: 50
   overlap_s: 10
   min_chars: 20
+  mode: scene                # scene: theo cảnh + cửa sổ trượt (mặc định); slide: theo slide (thử nghiệm, cần vskr slides / slide_ocr; video thiếu dữ liệu slide thì chia theo cảnh)
+  slide_method: diff         # cách dò slide khi mode: slide (diff | knn)
+  slide_unit: group          # group: nhóm sau gộp OCR (slide_groups.<cách dò>.json); state: trạng thái thô (slide_states.<cách dò>.json)
+  slide_window_s: 50         # slide nói lâu hơn mức này thì cắt tiếp bằng cửa sổ trượt (chồng overlap_s)
   use_screen_text: true      # index các file screen_text.json (OCR) và captions.json (VLM) nếu có
   screen_text_filter:        # lọc chữ rác OCR lúc lập chỉ mục; screen_text.json gốc giữ nguyên
     enabled: true

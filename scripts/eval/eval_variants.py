@@ -8,10 +8,13 @@ thật và không sửa file nào trong data/videos. Kết quả in ra là Recal
     python scripts/eval/eval_variants.py
     python scripts/eval/eval_variants.py --questions data/eval/drafts/spoken.jsonl --variants transcript
     python scripts/eval/eval_variants.py --variants ocr_vlm,slide_group_diff,slide_group_knn,slide_state_diff,slide_state_knn
+    python scripts/eval/eval_variants.py --variants ocr_vlm,ocr_vlm_code,vlm_code --out data/eval/variants-code.json
 
 Các biến thể ``slide_*`` dùng cùng nguồn với ``ocr_vlm``, chỉ khác cách chia đoạn (``chunk.mode: slide``),
 nên so với ``ocr_vlm``. Video chưa có dữ liệu slide thì vẫn chia theo cảnh; báo cáo ghi số video thật sự
-được chia theo slide và độ dài đoạn trung bình.
+được chia theo slide và độ dài đoạn trung bình. ``ocr_vlm_code`` thêm chữ Qwen chép từ màn hình code
+(``vskr code_text``), ``vlm_code`` dùng chữ đó thay hẳn EasyOCR, ``ocr_code_route`` chỉ thay EasyOCR trong khoảng
+thời gian của nhóm code (màn hình khác giữ EasyOCR).
 
 Mặc định không gọi Ollama để trích quan hệ cho đồ thị (thêm --relations để bật), vì đầu ra của
 LLM thay đổi giữa các lần dựng và sẽ làm nhiễu phép so sánh giữa các biến thể.
@@ -50,10 +53,18 @@ for _method in ("diff", "knn"):
             OCR_FILES + ("captions.json",) + index_mod.slide_files(_method),
             {"mode": "slide", "slide_unit": _unit, "slide_method": _method},
         )
+# Chữ Qwen chép từ màn hình code (vskr code_text): thêm vào OCR + VLM, hoặc thay hẳn EasyOCR.
+CODE_FILES = ("code_text.diff.json",)
+VARIANTS["ocr_vlm_code"] = (OCR_FILES + ("captions.json",) + CODE_FILES, {"use_code_text": True, "code_text_method": "diff"})
+VARIANTS["vlm_code"] = (("captions.json",) + CODE_FILES, {"use_code_text": True, "code_text_method": "diff"})
+# Định tuyến: màn hình code dùng chữ Qwen thay EasyOCR, màn hình khác giữ EasyOCR.
+VARIANTS["ocr_code_route"] = (OCR_FILES + ("captions.json",) + CODE_FILES,
+                              {"use_code_text": True, "code_text_method": "diff", "code_text_replaces_ocr": True})
 VARIANT_LABELS = {"transcript": "chỉ transcript", "ocr_raw": "+ OCR chưa lọc", "ocr": "+ OCR",
                   "vlm": "+ VLM", "ocr_vlm": "+ OCR + VLM", "ocr_vlm_persistent": "+ OCR + VLM, lọc thêm",
                   "slide_group_diff": "nhóm slide diff", "slide_group_knn": "nhóm slide knn",
-                  "slide_state_diff": "trạng thái diff", "slide_state_knn": "trạng thái knn"}
+                  "slide_state_diff": "trạng thái diff", "slide_state_knn": "trạng thái knn",
+                  "ocr_vlm_code": "OCR+VLM+code", "vlm_code": "VLM+code", "ocr_code_route": "code thay OCR"}
 REQUIRED_EXTRAS = ("screen_text.json", "captions.json")
 GROUP_LABELS = {"spoken": "lời nói", "screen": "màn hình", "figure": "hình vẽ",
                 "unspecified": "chưa gắn", "all": "tất cả"}
@@ -123,6 +134,8 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
     for artifact, count in found.items():
         if count == 0 and artifact in REQUIRED_EXTRAS:
             print(f"[cảnh báo] {name}: chưa video nào có {artifact}, biến thể này sẽ giống 'transcript'.")
+    if chunk_overrides.get("use_code_text") and found.get(CODE_FILES[0]) == 0:
+        print(f"[cảnh báo] {name}: chưa video nào có {CODE_FILES[0]}; chạy trước: vskr code_text --video <id>")
     if chunk_overrides.get("mode") == "slide":
         states_name, groups_name, _kinds = index_mod.slide_files(chunk_overrides["slide_method"])
         needed = groups_name if chunk_overrides["slide_unit"] == "group" else states_name

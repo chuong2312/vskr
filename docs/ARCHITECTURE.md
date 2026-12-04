@@ -36,7 +36,7 @@ flowchart TB
         c_service["service.py + qa.py<br/>tìm kiếm rồi gọi LLM, gắn trích dẫn"]
     end
 
-    s_data[("data/<br/>videos, documents, index, eval,<br/>accounts.sqlite3, admin_sessions.sqlite3,<br/>jobs.sqlite3, audit.jsonl")]
+    s_data[("data/<br/>videos, documents, index, eval,<br/>accounts.sqlite3, admin_sessions.sqlite3,<br/>jobs.sqlite3, audit.jsonl (xoay vòng)")]
     x_ollama["Ollama · qwen3.5:4b<br/>localhost:11434"]
 
     u_learner -->|HTTP + cookie phiên| a_public
@@ -173,11 +173,11 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 
 | Đường dẫn | Việc |
 |---|---|
-| `backend/src/vskr/cli.py` | lệnh `vskr`: ingest, asr, frames, slides, slide_ocr, slide_classify, ocr, vlm, index, doc, ask, serve, doctor, admin |
+| `backend/src/vskr/cli.py` | lệnh `vskr`: ingest, asr, frames, slides, slide_ocr, slide_classify, code_text, ocr, vlm, index, doc, ask, serve, doctor, admin |
 | `backend/src/vskr/config.py`, `util.py` | đọc cấu hình (`models.yaml`, `.env`, biến `VSKR__*`); hàm dùng chung |
 | `backend/src/vskr/service.py`, `qa.py` | giữ chỉ mục và bộ tìm kiếm; dựng prompt, gọi Ollama, tách trích dẫn |
 | `backend/src/vskr/evaluation.py`, `doctor.py` | chấm Recall@5, MRR; kiểm tra môi trường |
-| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify (dò, gộp và phân loại trạng thái slide: thử nghiệm, chạy tay), asr, ocr, vlm, steps, documents |
+| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm, chạy tay), asr, ocr, vlm, steps, documents |
 | `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |
 | `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py`, `admin.py`; `limits.py`; logic trong `handlers/` |

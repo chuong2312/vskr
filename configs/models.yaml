@@ -91,6 +91,14 @@ slide_classify:              # phân loại ảnh đại diện nhóm slide: sli
   max_new_tokens: 8          # chỉ cần một từ
   ocr_chars: 300             # số ký tự chữ OCR kèm vào yêu cầu để tham khảo (như mục vlm)
 
+code_text:                   # chép nguyên văn màn hình code/terminal bằng Qwen2.5-VL (thử nghiệm, chạy tay `vskr code_text` sau slide_classify)
+  python: .venv-vlm/bin/python   # cùng venv với VLM; model, load_in_4bit lấy từ mục vlm
+  timeout_s: 7200
+  labels: [code, terminal]   # chỉ chép nhóm có nhãn này (EasyOCR đọc kém chữ code nhỏ: CER 54% so với 4,5% của Qwen, đo 2026-12-05)
+  max_new_tokens: 1024
+  max_pixels: 921600         # 1280×720: giữ gần cỡ gốc vì chữ code nhỏ
+  max_repeat: 2              # giữ tối đa chừng này dòng giống nhau liên tiếp (model đôi khi lặp vô hạn)
+
 ocr:
   enabled: true              # job ingest tự chạy frames → OCR sau ASR; false để ingest nhanh hơn
   python: .venv-vlm/bin/python   # chạy chung venv với VLM (torch CUDA); để trống = chạy trong venv hiện tại
@@ -125,6 +133,9 @@ chunk:
   slide_method: diff         # cách dò slide khi mode: slide (diff | knn)
   slide_unit: group          # group: nhóm sau gộp OCR (slide_groups.<cách dò>.json); state: trạng thái thô (slide_states.<cách dò>.json)
   slide_window_s: 50         # slide nói lâu hơn mức này thì cắt tiếp bằng cửa sổ trượt (chồng overlap_s)
+  use_code_text: false       # thêm chữ Qwen chép từ màn hình code (code_text.<cách dò>.json, vskr code_text) vào đoạn; thử nghiệm
+  code_text_method: diff     # cách dò của code_text khi use_code_text: true (diff | knn)
+  code_text_replaces_ocr: false  # true: trong khoảng thời gian của nhóm code, bỏ chữ EasyOCR và chỉ dùng chữ Qwen
   use_screen_text: true      # index các file screen_text.json (OCR) và captions.json (VLM) nếu có
   screen_text_filter:        # lọc chữ rác OCR lúc lập chỉ mục; screen_text.json gốc giữ nguyên
     enabled: true
@@ -167,3 +178,7 @@ llm:
   context_packing: extract
   keep_alive: 30s              # nhả RAM/VRAM sớm sau khi trả lời
   timeout_s: 300
+
+audit:
+  max_bytes: 5000000         # file audit.jsonl chạm ngưỡng này (byte) thì xoay vòng sang audit.jsonl.1
+  keep: 3                    # số bản cũ giữ lại (audit.jsonl.1 ... .3); bản cũ hơn bị xoá

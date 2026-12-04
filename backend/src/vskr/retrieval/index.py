@@ -78,6 +78,8 @@ CHUNK_MODES = ("scene", "slide")
 SLIDE_UNITS = ("group", "state")
 # Khoá của mục ``chunk`` chỉ dùng khi chia theo slide (``mode: slide``).
 SLIDE_CHUNK_KEYS = ("slide_method", "slide_unit", "slide_window_s")
+# Khoá của mục ``chunk`` chỉ dùng khi thêm chữ Qwen chép từ màn hình code (``use_code_text: true``).
+CODE_TEXT_KEYS = ("use_code_text", "code_text_method", "code_text_replaces_ocr")
 
 
 def slide_files(method):
@@ -88,14 +90,20 @@ def slide_files(method):
 def chunk_signature(chunk_cfg):
     """Phần cấu hình chia đoạn quyết định kết quả, để so chỉ mục đã dựng với cấu hình hiện tại.
 
-    Chỉ mục dựng trước khi có khoá ``mode`` được coi là ``scene``. Khi không chia theo slide, các khoá
-    ``slide_*`` không ảnh hưởng tới kết quả nên không được so.
+    Chỉ mục dựng trước khi có khoá ``mode`` được coi là ``scene``, trước khi có ``use_code_text`` thì coi là tắt.
+    Khoá ``slide_*`` khi không chia theo slide, và ``code_text_method`` khi không dùng chữ code, không ảnh hưởng
+    tới kết quả nên không được so.
     """
     signature = dict(chunk_cfg or {})
     if signature.get("mode", "scene") == "scene":
         signature.pop("mode", None)
         for key in SLIDE_CHUNK_KEYS:
             signature.pop(key, None)
+    if not signature.get("use_code_text", False):
+        for key in CODE_TEXT_KEYS:
+            signature.pop(key, None)
+    else:
+        signature.setdefault("code_text_replaces_ocr", False)  # khoá vắng mặt (bản trước khi có khoá này) là tắt
     return signature
 
 
@@ -192,8 +200,15 @@ def build(cfg, embedder, progress=None, output_dir=None):
         if ch["slide_method"] not in METHODS or ch["slide_unit"] not in SLIDE_UNITS:
             raise ValueError(f"chunk.slide_method phải là một trong {', '.join(METHODS)} và chunk.slide_unit "
                              f"một trong {', '.join(SLIDE_UNITS)}")
+    use_code_text = bool(ch.get("use_code_text", False))
+    if use_code_text:
+        from ..pipeline.slide_change import METHODS
+
+        if ch.get("code_text_method") not in METHODS:
+            raise ValueError(f"chunk.code_text_method phải là một trong {', '.join(METHODS)} khi chunk.use_code_text: true")
     chunks = []
     chunking = {}
+    code_rows = {}
     for vid in list_video_ids(cfg):
         vdir = video_dir(cfg, vid)
         video_meta = read_json(vdir / "meta.json")
@@ -204,11 +219,27 @@ def build(cfg, embedder, progress=None, output_dir=None):
             print(f"[index] bỏ qua {vid}: chưa có transcript.json")
             continue
         segs = read_json(tp)["segments"]
-        extras = []
+        screen_rows, captions = [], []
         if ch.get("use_screen_text", True):
-            extras.extend(_screen_text(vid, vdir, ch.get("screen_text_filter") or {}))
+            screen_rows = _screen_text(vid, vdir, ch.get("screen_text_filter") or {})
             if (vdir / "captions.json").is_file():
-                extras.extend(read_json(vdir / "captions.json"))
+                captions = read_json(vdir / "captions.json")
+        code_extras = []
+        if use_code_text:
+            from ..pipeline.code_text import code_text_path
+
+            cfile = code_text_path(vdir, ch["code_text_method"])
+            rows = [row for row in read_json(cfile).get("rows", []) if row.get("text")] if cfile.is_file() else []
+            code_extras = [{"start": row["start"], "end": row["end"], "text": row["text"], "type": "code"} for row in rows]
+            code_rows[vid] = len(rows)
+            if not cfile.is_file():
+                print(f"[index] {vid}: chưa có {cfile.name}; không có chữ code từ Qwen")
+            if ch.get("code_text_replaces_ocr"):
+                # Màn hình code: bỏ dòng EasyOCR trong khoảng thời gian của nhóm code, dùng chữ Qwen chép thay. Qwen chỉ
+                # chép ảnh đại diện (bước cuối, đầy đủ nhất) nên chữ chỉ có ở bước giữa rồi mất (ví dụ cuộn trang) sẽ mất.
+                screen_rows = [r for r in screen_rows
+                               if not any(r["end"] > c["start"] and r["start"] < c["end"] for c in code_extras)]
+        extras = screen_rows + captions + code_extras
         if not extras:
             extras = None
         how = None
@@ -289,6 +320,7 @@ def build(cfg, embedder, progress=None, output_dir=None):
         "embedding": cfg["embedding"],
         "chunk": ch,
         "chunking": chunking,
+        "code_text": code_rows,
         "embed_seconds": round(time.time() - t0, 1),
     }
     write_json(idir / "index_info.json", info)

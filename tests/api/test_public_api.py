@@ -120,6 +120,9 @@ class TestPublicCatalog(unittest.TestCase):
     def test_guest_can_poll_own_job_but_not_another_guests_job(self):
         job = {"job_id": "job-a", "owner_id": accounts.guest_owner_id("guest-a"), "status": "running",
                "phase": "download", "message": "Đang tải", "title": "Bài học"}
+        # Server chỉ nhận token khách đã được phát (đăng ký khi đặt cookie); giả lập hai cookie đã phát.
+        accounts.register_guest_identity("guest-a")
+        accounts.register_guest_identity("guest-b")
         with mock.patch.object(handlers.jobs, "get_job", return_value=job):
             with ASGITestClient(app, authenticated_learner=False) as first:
                 first.cookies.set("vskr_guest", "guest-a")
@@ -505,6 +508,7 @@ class TestPublicCatalog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir, \
                 mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": temp_dir, "VSKR_COOKIE_SECURE": "false"}):
             owner_id = accounts.guest_owner_id(token)
+            accounts.register_guest_identity(token)  # cookie đã được phát thì server mới nhận token này
 
             def visible(_kind, source_id, viewer_id, *, shared_only=False):
                 return (source_id == "own-private" and viewer_id == owner_id and not shared_only)

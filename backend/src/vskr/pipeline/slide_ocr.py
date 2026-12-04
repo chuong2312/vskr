@@ -3,7 +3,9 @@
 Đầu vào là ``slide_states.<method>.json`` do ``vskr slides`` ghi (cách dò lấy từ ``slide_change.method``).
 Với mỗi trạng thái không trống, bước này cắt một ảnh cỡ đầy đủ tại ``frame_t`` (ảnh màn hình đã đứng
 yên), đọc chữ bằng engine của mục ``ocr`` trong models.yaml, rồi ghi ``slide_text.<method>.json``. Ảnh
-nằm trong ``slide_frames/<method>/`` để truy vết.
+nằm trong ``slide_frames/<method>/`` để truy vết. Sau đó gộp các bản dựng dần của cùng một slide
+(:mod:`vskr.pipeline.slide_merge`) và ghi ``slide_groups.<method>.json``; bước gộp chạy lại mỗi lần (rất
+nhanh), nên đổi ``slide_ocr.line_match`` hay ``chrome_ratio`` không phải đọc chữ lại.
 
 Bước chạy trong venv của mục ``slide_ocr`` (mặc định ``.venv-vlm``, cùng chỗ với OCR) qua
 ``pipeline.steps.run_step``, vì EasyOCR cần torch bản CUDA. Thử nghiệm, chạy tay bằng
@@ -21,6 +23,30 @@ OCR_KEYS = ("engine", "lang", "score_threshold")
 def text_path(vdir, method):
     """File kết quả OCR của một cách dò: ``slide_text.<method>.json``."""
     return vdir / f"slide_text.{method}.json"
+
+
+def groups_path(vdir, method):
+    """File nhóm slide sau khi gộp bản dựng dần: ``slide_groups.<method>.json``."""
+    return vdir / f"slide_groups.{method}.json"
+
+
+def merge_params(cfg):
+    """Tham số gộp lấy từ mục ``slide_ocr`` trong models.yaml."""
+    from .slide_merge import MERGE_KEYS
+
+    section = cfg["slide_ocr"]
+    return {key: section[key] for key in MERGE_KEYS}
+
+
+def write_groups(vdir, method, states_payload, text_payload, params):
+    """Gộp bản dựng dần và ghi ``slide_groups.<method>.json``; trả về nội dung đã ghi."""
+    from .slide_merge import merge_payload
+
+    payload = merge_payload(states_payload, text_payload, params)
+    write_json(groups_path(vdir, method), payload)
+    print(f"[slide_ocr] {states_payload.get('video_id')}: {payload['state_count']} trạng thái → "
+          f"{payload['group_count']} slide (gộp {payload['merged_states']} bước dựng dần)")
+    return payload
 
 
 def source_signature(states_payload, ocfg):
@@ -53,6 +79,7 @@ def run(cfg, video_ids=None, force=False):
     from .slide_change import params_from, states_path
 
     method = params_from(cfg)["method"]
+    grouping = merge_params(cfg)
     ocfg = cfg.get("ocr", {})
     max_width = int(cfg.get("frames", {}).get("max_width", 1280))
     engine = None
@@ -67,9 +94,12 @@ def run(cfg, video_ids=None, force=False):
         states_payload = read_json(sfile)
         signature = source_signature(states_payload, ocfg)
         out = text_path(vdir, method)
-        if out.is_file() and not force and read_json(out).get("source") == signature:
-            print(f"[slide_ocr] bỏ qua {video_id} (đã có {out.name} cho cùng kết quả dò, dùng --force để chạy lại)")
-            continue
+        if out.is_file() and not force:
+            cached = read_json(out)
+            if cached.get("source") == signature:
+                print(f"[slide_ocr] dùng lại {out.name} của {video_id} (cùng kết quả dò; --force để đọc lại)")
+                write_groups(vdir, method, states_payload, cached, grouping)
+                continue
         meta = read_json(vdir / "meta.json")
         vpath = resolve_source(vdir, meta)
         if not meta.get("has_video_file") or vpath is None:
@@ -102,5 +132,6 @@ def run(cfg, video_ids=None, force=False):
         write_json(out, payload)
         print(f"[slide_ocr] {video_id}: đọc {len(rows)} trạng thái, "
               f"{sum(len(r['lines']) for r in rows)} dòng chữ ({payload['seconds']}s)")
+        write_groups(vdir, method, states_payload, payload, grouping)
         results.append(payload)
     return results

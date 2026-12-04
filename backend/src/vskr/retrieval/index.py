@@ -183,6 +183,12 @@ def build(cfg, embedder, progress=None, output_dir=None):
     if mode == "slide":
         from ..pipeline.slide_change import METHODS
 
+        # Kiểm trước khi đọc video nào, để cấu hình sai không làm hỏng việc dựng chỉ mục giữa chừng.
+        missing = [f"chunk.{key}" for key in SLIDE_CHUNK_KEYS if key not in ch]
+        if missing:
+            raise ValueError(f"chunk.mode: slide cần thêm {', '.join(missing)} trong models.yaml")
+        if float(ch["slide_window_s"]) <= float(ch["overlap_s"]):
+            raise ValueError("chunk.slide_window_s phải lớn hơn chunk.overlap_s")
         if ch["slide_method"] not in METHODS or ch["slide_unit"] not in SLIDE_UNITS:
             raise ValueError(f"chunk.slide_method phải là một trong {', '.join(METHODS)} và chunk.slide_unit "
                              f"một trong {', '.join(SLIDE_UNITS)}")

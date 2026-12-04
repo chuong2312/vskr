@@ -97,9 +97,16 @@ class TestSlideIndex(unittest.TestCase):
             self.assertIsNone(slide_units(self.v1, "diff", "group"))
 
     def test_invalid_settings_are_refused(self):
-        for bad in ({"mode": "cảnh"}, {"mode": "slide", "slide_unit": "khung"}, {"mode": "slide", "slide_method": "x"}):
+        for bad in ({"mode": "cảnh"}, {"mode": "slide", "slide_unit": "khung"}, {"mode": "slide", "slide_method": "x"},
+                    {"mode": "slide", "slide_window_s": 10}):  # overlap_s là 10: cửa sổ trượt không tiến được
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                self._build(**dict({"slide_unit": "group", "slide_method": "diff"}, **bad))
+                self._build(**dict({"slide_unit": "group", "slide_method": "diff", "slide_window_s": 50}, **bad))
+
+    def test_missing_slide_keys_are_named_before_any_video_is_read(self):
+        del self.cfg["chunk"]["slide_window_s"]
+        with self.assertRaisesRegex(ValueError, "chunk.slide_window_s"):
+            self._build(mode="slide")
+        self.assertFalse((self.tmp / "index").exists())
 
     def test_file_names_match_the_pipeline_steps(self):
         from vskr.pipeline.slide_change import METHODS, states_path

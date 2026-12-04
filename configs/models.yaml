@@ -54,7 +54,7 @@ frames:                      # dò phân cảnh và lấy frame cho OCR/VLM; c�
   max_width: 1280
   workers: 6                 # số ffmpeg trích frame song song (máy 20 luồng; để dư CPU cho server/Ollama)
 
-slide_change:                # dò trạng thái slide (thử nghiệm): chưa dùng khi ingest/lập chỉ mục, chạy tay `vskr slides`
+slide_change:                # dò trạng thái slide (thử nghiệm): chưa dùng khi ingest, chạy tay `vskr slides`; vskr index chỉ đọc khi chunk.mode: slide
   method: diff               # diff = so với trạng thái đã giữ (bản 1); knn = khử nền KNN kiểu LearnOpenCV/video2pdfslides
   sample_fps: 1.0            # số ảnh lấy mỗi giây video để so
   work_width: 256            # thu ảnh xám về chiều rộng này trước khi so (1 giờ video ≈ 133 MB RAM)

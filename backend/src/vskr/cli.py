@@ -19,7 +19,7 @@ def main():
     p = sub.add_parser("frames", help="trích frame (PySceneDetect + lấy mẫu định kỳ + lọc trùng)")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
     p.add_argument("--force", action="store_true")
-    p = sub.add_parser("slides", help="dò trạng thái slide (thử nghiệm): ghi slide_states.<cách dò>.json, chưa dùng khi lập chỉ mục")
+    p = sub.add_parser("slides", help="dò trạng thái slide (thử nghiệm): ghi slide_states.<cách dò>.json, lập chỉ mục chỉ dùng khi chunk.mode: slide")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
     p.add_argument("--method", action="append", choices=["diff", "knn"],
                    help="cách dò, lặp lại để chạy nhiều cách (mặc định: slide_change.method trong models.yaml)")

@@ -106,6 +106,7 @@
     | Bỏ hẳn EasyOCR (VLM + code) | 0,92 / 0,82 | 0,80 / 0,73 | — | — |
     | Chỉ thay EasyOCR trên màn hình code (`code_text_replaces_ocr`) | **0,94 / 0,81** | **1,00 / 0,75** | 0,90 / 0,81 | 0,81 / 0,69 |
 
+  - **Trên 15 câu hỏi nháp về nội dung code** (agent độc lập soạn từ ảnh màn hình code, chưa duyệt; `data/eval/drafts/code-review.md`, `variants-code-questions.json`): `hybrid` EasyOCR + VLM 0,40 / 0,24 → thêm chữ code 0,53 / 0,42 → chỉ thay EasyOCR trên màn hình code **0,73 / 0,41**; `bm25` 0,27 → 0,60 (thêm) / 0,47 (thay). Câu hỏi soạn từ chính ảnh đại diện Qwen đã chép nên có thể hơi thiên về Qwen, nhưng chênh lệch lớn. Hai câu (code-05, code-06) không biến thể nào tìm thấy; cần chủ dự án duyệt bộ câu trước khi dùng làm kết quả chính thức.
     Chỉ thay trên màn hình code là biến thể đầu tiên hơn mốc ở `hybrid` (hơn 1 câu, chưa đủ để kết luận chắc); `bm25` kém đi. Bộ 36
     câu gần như không có câu hỏi về nội dung code, nên cần thêm câu loại đó để đo đúng tác dụng. Muốn bật: đặt
     `chunk.use_code_text: true` và `chunk.code_text_replaces_ocr: true` rồi `vskr index` (chạy `vskr code_text` cho video mới trước).

@@ -71,19 +71,25 @@
     accuracy 0,86 so với mốc "mọi nhóm là code" 0,79; `knn` 10 nhóm, accuracy 0,60, thấp hơn mốc "mọi nhóm là other" 0,70. Lỗi chủ yếu:
     hoạt ảnh mở đầu, desktop và màn hình chờ (other) bị đoán là slide hoặc code. Cách gán nhãn lúc gõ code ảnh hưởng nhiều tới
     Precision/Recall, nên cần nhãn đã kiểm trước khi kết luận.
-  - **EasyOCR so với chữ chép tay** (25 ảnh độ phân giải đầy đủ chọn ngẫu nhiên từ 3 video, `scripts/eval/eval_ocr_cer.py`,
-    `data/eval/ocr/`):
+  - **EasyOCR và Qwen2.5-VL-3B so với chữ chép tay** (25 ảnh độ phân giải đầy đủ chọn ngẫu nhiên từ 3 video,
+    `scripts/eval/eval_ocr_cer.py`, `data/eval/ocr/`; Qwen chép nguyên văn bằng `scripts/eval/vlm_ocr.py`, không tải thêm gì):
 
-    | Nhóm ảnh | CER nội dung | Phần sai chỉ do dấu | Tìm thấy từ |
-    |---|---|---|---|
-    | Slide tiếng Việt (Hệ điều hành, 9 ảnh) | 5,8% | 0,1% | 94% |
-    | PostgreSQL (sơ đồ tư duy, cây đối tượng, 8 ảnh) | 27,7% | 2,3% | 51% |
-    | SQL Server (code trong SSMS, 8 ảnh) | 54,3% | 1,7% | 13% |
-    | Tất cả | 25,0% | 1,5% | 61% |
+    | Nhóm ảnh | EasyOCR: CER nội dung · tìm thấy từ | Qwen chép nguyên văn: CER nội dung · tìm thấy từ |
+    |---|---|---|
+    | Slide tiếng Việt (Hệ điều hành, 9 ảnh) | 5,8% · 94% | 2,9% · 94% |
+    | PostgreSQL (sơ đồ tư duy, cây đối tượng, 8 ảnh) | 27,7% · 51% | 8,6% · 86% |
+    | SQL Server (code trong SSMS, 8 ảnh) | 54,3% · 13% | 4,5% · 95% |
+    | Tất cả | 25,0% · 61% | 5,9% · 91% |
 
-    EasyOCR không rớt dấu đáng kể trên slide; điểm yếu thật là chữ code nhỏ (ví dụ "CREATE" thành "CREAIE", dòng code bị nối với cây
-    Object Explorer). Bước so bộ đọc chữ (ROADMAP mục 9, bước 4) nên tập trung vào màn hình code. "CER theo dòng" (ghép một-một) là
-    53,8%, cao hơn vì EasyOCR nối các chữ cùng hàng thành một dòng.
+    - EasyOCR không rớt dấu đáng kể (phần sai chỉ do dấu 1,5%, trên slide 0,1%); điểm yếu thật là chữ code nhỏ ("CREATE" thành
+      "CREAIE", dòng code bị nối với cây Object Explorer).
+    - Qwen tốt hơn rõ, nhất là code, nhưng: chậm (trung bình khoảng 19 giây một ảnh, EasyOCR khoảng 1 giây); lặp vô hạn ở 2/25
+      ảnh (img_12: 455 dòng "0", img_24: 325 dòng "| | |") tới hết giới hạn token; vẫn đọc nhầm chữ nhỏ (`pg_wal` thành `pg_val`).
+      CER nội dung không phạt chữ thừa, nên dùng thật phải chặn lặp và cắt dòng lặp.
+    - Đáp án do agent (cũng là một mô hình nhìn ảnh) chép, có thể thiên về cách đọc của VLM; chênh lệch ở code (4,5% so với 54%)
+      quá lớn để chỉ do thiên lệch, nhưng vẫn cần chủ dự án kiểm 3 ảnh.
+    - Hệ quả: hướng "phân loại rồi chỉ dùng Qwen chép màn hình code" (tầng 3B trong các đề xuất) có số đo ủng hộ, và rẻ vì Qwen
+      đã có sẵn; SenOCR-Vi vẫn đáng so cho slide và sơ đồ (cần duyệt tải khoảng 4 GB).
 - **Mốc so sánh:** bản 1 trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn): Precision 1,00 · Recall 0,86 · F1 0,92. Nhãn ở `data/eval/slides/user-4a6f11cb6615.json`, ảnh ở `data/eval/slides/user-4a6f11cb6615/`.
 - **Phần của chủ dự án:**
   - Kiểm 5 câu mẫu của bản chấm do agent: os-m2, pg-m3 (hai lần chấm khác nhau), os-01, pg-09, os-02 (chọn ngẫu nhiên), trong

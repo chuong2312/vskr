@@ -22,7 +22,8 @@ class TestHelpers(unittest.TestCase):
 
     def test_parse_label_without_a_label_is_unknown(self):
         self.assertEqual(parse_label("Tôi không chắc"), "unknown")
-        self.assertEqual(parse_label("slides"), "unknown")  # không nhận từ ghép, tránh khớp nhầm
+        self.assertEqual(parse_label("slideshow"), "unknown")  # không nhận từ ghép, tránh khớp nhầm
+        self.assertEqual(parse_label("Slides"), "slide")  # số nhiều vẫn nhận
         self.assertEqual(parse_label(None), "unknown")
 
     def test_prompt_lists_every_label_and_adds_ocr_text(self):
@@ -129,6 +130,23 @@ class TestRun(unittest.TestCase):
         self.assertEqual([name for name, _ in asked], ["s_0003.jpg"])
         saved = json.loads(kinds_path(self.vdir, "diff").read_text(encoding="utf-8"))
         self.assertIn("ffmpeg lỗi", saved["groups"][1]["error"])
+
+    def test_model_load_failure_stops_without_writing_results(self):
+        with mock.patch.object(vlm, "_load", side_effect=RuntimeError("CUDA out of memory")) as load, \
+             mock.patch("sys.stdout", new_callable=io.StringIO):
+            with self.assertRaises(RuntimeError):
+                slide_classify.run(self.cfg, ["v1"])
+        load.assert_called_once()  # không thử nạp lại cho từng nhóm
+        self.assertFalse(kinds_path(self.vdir, "diff").exists())
+
+    def test_results_with_errors_are_asked_again(self):
+        self._run({"s_0002.jpg": RuntimeError("ảnh hỏng"), "s_0003.jpg": "code"})
+        _result, _load, asked = self._run()
+        self.assertEqual([name for name, _ in asked], ["s_0002.jpg", "s_0003.jpg"])
+        saved = json.loads(kinds_path(self.vdir, "diff").read_text(encoding="utf-8"))
+        self.assertEqual(saved["error_count"], 0)
+        _result, _load, asked = self._run()
+        self.assertEqual(asked, [])  # hết lỗi thì dùng lại
 
     def test_missing_slide_ocr_output_is_skipped_with_a_hint(self):
         groups_path(self.vdir, "diff").unlink()

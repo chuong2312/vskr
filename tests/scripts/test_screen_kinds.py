@@ -93,6 +93,7 @@ class TestScreenPage(unittest.TestCase):
         self.assertIn('const PRESET = [[0.0, "slide"], [5.0, "code"]];', page)
         self.assertIn('const ORDER = ["slide", "code", "terminal", "other"];', page)
         self.assertIn("v1.screen.json", page)
+        self.assertIn("SETTINGS.end, SETTINGS.every]", page)  # đổi bước ảnh thì không dùng lại mốc cũ trong trình duyệt
         self.assertNotRegex(page, r"#[0-9a-f]{5}\b")  # mã màu hỏng khi ghép độ trong suốt vào mã 3 chữ số
 
     def test_initial_segments_from_an_old_file(self):

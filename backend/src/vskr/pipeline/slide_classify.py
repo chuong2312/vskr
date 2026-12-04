@@ -26,7 +26,8 @@ PROMPT_VERSION = 1
 # Khoá của mục ``vlm`` ảnh hưởng tới câu trả lời của model.
 VLM_KEYS = ("model", "load_in_4bit", "max_pixels")
 
-_LABEL_WORD = re.compile(r"\b(" + "|".join(LABELS) + r")\b")
+# Nhận cả số nhiều ("Slides") vì model đôi khi trả lời như vậy.
+_LABEL_WORD = re.compile(r"\b(" + "|".join(LABELS) + r")s?\b")
 
 
 def kinds_path(vdir, method):
@@ -93,7 +94,8 @@ def run(cfg, video_ids=None, force=False):
     """Phân loại các nhóm slide của từng video; ghi ``slide_kinds.<method>.json``.
 
     Video chưa có kết quả của ``vskr slide_ocr`` bị bỏ qua kèm lời nhắc. Nhóm màn hình trống không hỏi
-    model mà ghi ``other``. Model chỉ được nạp khi có nhóm cần hỏi; một ảnh lỗi chỉ ghi ``error`` cho nhóm đó.
+    model mà ghi ``other``. Model chỉ được nạp khi có nhóm cần hỏi; nạp lỗi thì dừng cả bước. Một ảnh lỗi chỉ
+    ghi ``error`` cho nhóm đó, và kết quả có lỗi không được dùng lại ở lần chạy sau (hỏi lại cả video).
     """
     from .slide_change import METHODS
     from .slide_ocr import groups_path, text_path
@@ -103,7 +105,7 @@ def run(cfg, video_ids=None, force=False):
         raise ValueError(f"slide_change.method không hợp lệ: {method!r} (chọn một trong {', '.join(METHODS)})")
     vcfg = cfg.get("vlm", {})
     ccfg = cfg["slide_classify"]
-    max_pixels = int(vcfg.get("max_pixels", 602112))
+    max_pixels = int(vcfg["max_pixels"])
     max_new_tokens = int(ccfg["max_new_tokens"])
     ocr_chars = int(ccfg["ocr_chars"])
     loaded = None
@@ -118,7 +120,8 @@ def run(cfg, video_ids=None, force=False):
         groups_payload, text_payload = read_json(gfile), read_json(tfile)
         signature = source_signature(groups_payload, text_payload, vcfg, ccfg)
         out = kinds_path(vdir, method)
-        if out.is_file() and not force and read_json(out).get("source") == signature:
+        cached = read_json(out) if out.is_file() and not force else None
+        if cached and cached.get("source") == signature and not cached.get("error_count"):
             print(f"[slide_classify] dùng lại {out.name} của {video_id} (cùng đầu vào; --force để hỏi lại)")
             continue
         texts = {row["id"]: row for row in text_payload.get("states", [])}
@@ -130,21 +133,23 @@ def run(cfg, video_ids=None, force=False):
             text_row = texts.get(group["rep_id"])
             if group.get("blank") or text_row is None:
                 row.update(label="other", answer=None, blank=True)  # màn hình trống: không có ảnh để hỏi
-                rows.append(row)
-                continue
-            row["path"] = text_row.get("path")
-            try:
-                if text_row.get("error"):
-                    raise RuntimeError(f"không có ảnh vì slide_ocr lỗi: {text_row['error']}")
+            elif text_row.get("error"):
+                row.update(path=text_row.get("path"), label=UNKNOWN, answer=None,
+                           error=f"không có ảnh vì slide_ocr lỗi: {text_row['error']}"[:300])
+            else:
+                row["path"] = text_row.get("path")
                 if loaded is None:
+                    # Nạp model ngoài try: lỗi nạp (ví dụ hết VRAM) dừng cả bước, không ghi kết quả toàn unknown.
                     from .vlm import _load
 
                     loaded = _load(cfg, vcfg)
-                answer = _ask_model(loaded, vdir / text_row["path"],
-                                    build_prompt(ocr_text_of(text_row, ocr_chars)), max_pixels, max_new_tokens)
-                row.update(label=parse_label(answer), answer=answer)
-            except Exception as exc:  # một ảnh lỗi không được làm mất cả video đã hỏi
-                row.update(label=UNKNOWN, answer=None, error=f"{type(exc).__name__}: {exc}"[:300])
+                try:
+                    answer = _ask_model(loaded, vdir / text_row["path"],
+                                        build_prompt(ocr_text_of(text_row, ocr_chars)), max_pixels, max_new_tokens)
+                    row.update(label=parse_label(answer), answer=answer)
+                except Exception as exc:  # một ảnh lỗi không được làm mất cả video đã hỏi
+                    row.update(label=UNKNOWN, answer=None, error=f"{type(exc).__name__}: {exc}"[:300])
+            if row.get("error"):
                 print(f"[slide_classify] {video_id}: lỗi ở nhóm {group['id']} ({row['error']}); bỏ qua", flush=True)
             rows.append(row)
             if n % 25 == 0 or n == len(groups):

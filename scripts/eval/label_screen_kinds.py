@@ -109,7 +109,8 @@ const SETTINGS = {settings};
 const PRESET = {preset};
 const NAMES = {names};
 const ORDER = {order};
-const KEY = "vskr-screen-labels-" + SETTINGS.video_id + "-" + SETTINGS.start + "-" + SETTINGS.end;
+// Khoá gồm cả bước ảnh: đổi --every thì mốc cũ không còn ảnh tương ứng.
+const KEY = ["vskr-screen-labels", SETTINGS.video_id, SETTINGS.start, SETTINGS.end, SETTINGS.every].join("-");
 function loadSaved() {{
   const raw = JSON.parse(localStorage.getItem(KEY) || "null");
   return new Map(Array.isArray(raw) ? raw : PRESET);

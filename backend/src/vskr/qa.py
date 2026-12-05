@@ -192,14 +192,21 @@ def _pack_extract(question, texts, remaining, term_weights=None):
     return bodies, truncated
 
 
-def build_time_note(start, end=None, code_ranges=()):
+def build_time_note(start, end=None, code_ranges=(), nearby=False):
     """Ghi chú hệ thống gửi kèm khi câu hỏi nhắc tới mốc hoặc khoảng thời gian của video đang chọn.
 
     ``end`` là ``None`` thì hỏi về một mốc, ngược lại là khoảng ``[start, end]``. ``code_ranges`` là các khoảng
     ``(a, b)`` giây của màn hình code trong khoảng đó (có thể rỗng). Ghi chú chỉ giúp mô hình hiểu bối cảnh; nó
-    không phải nguồn đánh số nên không được trích dẫn.
+    không phải nguồn đánh số nên không được trích dẫn. ``nearby`` là ``True`` khi mốc/khoảng không có đoạn nào và
+    các nguồn là đoạn gần nhất nằm ngoài đó (``Retriever.search_time``); ghi chú khi ấy nói rõ để mô hình không kể
+    như thể các nguồn nằm trong khoảng được hỏi.
     """
-    if end is None:
+    if nearby:
+        asked = fmt_time(start) if end is None else format_ranges([(start, end)])
+        note = (f"Người hỏi hỏi về {asked} của video, nhưng lúc đó không có lời giảng hay chữ nào được ghi lại. Các "
+                "nguồn ở trên là các đoạn gần nhất trước hoặc sau lúc đó, không nằm trong lúc được hỏi; nói rõ điều này "
+                "rồi trả lời dựa trên chúng.")
+    elif end is None:
         note = (f"Người hỏi đang hỏi về thời điểm {fmt_time(start)} của video. Các nguồn ở trên là các đoạn nằm "
                 "quanh thời điểm đó; hãy trả lời dựa trên chúng.")
     else:

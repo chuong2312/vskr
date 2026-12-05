@@ -141,7 +141,8 @@ class Service:
             if end is not None:
                 ranges = code_screen_ranges(self.cfg, time_video_id, start, end,
                                             int(self.cfg["retrieval"]["time_max_code_ranges"]))
-            note = build_time_note(start, end, ranges)
+            nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
+            note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
         t1 = time.time()
         if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
             raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")

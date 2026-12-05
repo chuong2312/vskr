@@ -112,7 +112,8 @@ class Retriever:
         """Lấy đoạn của một video theo mốc thời gian, không dùng tìm kiếm toàn chỉ mục.
 
         Chỉ xét đoạn của ``video_id`` mà người hỏi được xem (``allowed_sources``; ``video_id`` không nằm trong
-        đó thì trả rỗng). Trả ``[{"idx", "score", "chunk"}, ...]`` theo thứ tự thời gian.
+        đó thì trả rỗng). Trả ``[{"idx", "score", "chunk"}, ...]`` theo thứ tự thời gian; khi phải lấy đoạn gần nhất
+        (xem dưới), mỗi phần tử có thêm ``"time_nearby": True``.
 
         - Một mốc (``end`` là ``None``): xét các đoạn giao ``[start - W, start + W]`` với
           ``W = retrieval.time_window_s``. Đoạn chứa mốc (hoặc gần mốc nhất) luôn được lấy, vì câu như "câu lệnh
@@ -146,7 +147,7 @@ class Retriever:
         cands = [i for i in own if idx.chunks[i]["end"] > lo and idx.chunks[i]["start"] < hi]
         if not cands:
             nearest = sorted(own, key=lambda i: (dist[i], idx.chunks[i]["start"], i))[:top_k]
-            return [{"idx": i, "score": 0.0, "chunk": idx.chunks[i]} for i in by_time(nearest)]
+            return [{"idx": i, "score": 0.0, "chunk": idx.chunks[i], "time_nearby": True} for i in by_time(nearest)]
         if not point:
             cands = by_time(cands)
             if len(cands) > top_k:

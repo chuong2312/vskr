@@ -82,8 +82,30 @@ class TestTimeQueries(unittest.TestCase):
             self.assertEqual(starts, sorted(starts))
             # Gần nhất là các đoạn ngay trước khe (kết thúc ở 300) hoặc ngay sau khe (bắt đầu ở 1500).
             self.assertTrue(all(h["chunk"]["end"] <= 300 or h["chunk"]["start"] >= 1500 for h in hits))
-        result, _ = self._ask("Tại 15:00: câu lệnh này làm gì", owner_id="alice", time_video_id="gap")
+            self.assertTrue(all(h.get("time_nearby") for h in hits))
+        result, prompt = self._ask("từ 10:00 đến 20:00 làm gì", owner_id="alice", time_video_id="gap")
         self.assertFalse(result["no_sources"])
+        self.assertIn("không nằm trong lúc được hỏi", prompt)  # ghi chú nói rõ nguồn ở ngoài khoảng
+        _, prompt = self._ask("từ 01:00 đến 02:00 làm gì", owner_id="alice", time_video_id="gap")
+        self.assertNotIn("không nằm trong lúc được hỏi", prompt)
+
+    def test_single_mark_picks_distinct_chunks_and_top_k_one_is_the_chunk_at_the_mark(self):
+        retriever = self.service.retriever
+        for mark in range(130, DURATION - 130, 53):
+            hits = retriever.search_time("chủ đề số3 là gì", "pub", mark, allowed_sources={"pub"})
+            ids = [h["idx"] for h in hits]
+            self.assertEqual(len(ids), len(set(ids)), f"mốc {mark}: đoạn bị lấy hai lần")
+            (only,) = retriever.search_time("chủ đề số3 là gì", "pub", mark, top_k=1, allowed_sources={"pub"})
+            self.assertLessEqual(only["chunk"]["start"], mark)
+            self.assertGreaterEqual(only["chunk"]["end"], mark)
+
+    def test_single_mark_bm25_uses_the_viewer_mask(self):
+        retriever = self.service.retriever
+        with mock.patch.object(retriever.index.bm25, "scores", wraps=retriever.index.bm25.scores) as scores:
+            retriever.search_time("chủ đề", "pub", 500, allowed_sources={"pub"})
+        mask = scores.call_args.kwargs["allowed_docs"]
+        self.assertIsNotNone(mask)
+        self.assertEqual({c["video_id"] for c, ok in zip(retriever.index.chunks, mask) if ok}, {"pub"})
 
     def test_short_range_takes_every_chunk_in_time_order(self):
         hits = self.service.retriever.search_time("x", "pub", 100, 140, allowed_sources={"pub"})

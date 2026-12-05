@@ -46,8 +46,10 @@ class TestParseTimeQuery(unittest.TestCase):
             with self.subTest(question=question):
                 got = parse_time_query(question)
                 self.assertEqual((got.start, got.end, got.rest), (start, end, rest))
-        # Số sau từ nối là giây thì không thành khoảng phút.
-        self.assertIsNone(parse_time_query("phút 5 đến 30 giây").end)
+        # Số sau từ nối là giây, phần trăm hoặc dính chữ thì không thành khoảng phút.
+        for question in ("phút 5 đến 30 giây", "phút 5 đến 10%", "phút 5 đến 10s"):
+            with self.subTest(question=question):
+                self.assertIsNone(parse_time_query(question).end)
 
     def test_fraction_of_a_second_is_dropped(self):
         got = parse_time_query("Tại 1:23:45.5: đây là gì")

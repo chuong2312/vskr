@@ -19,7 +19,7 @@ const state = {
   installPrompt: null, asking: false, conversationLoadToken: 0, renameConversationId: null,
   preferredConversationVideoId: null, conversationSource: { source_id: null, source_type: "library", title: "Cả thư viện" },
   drafts: new Map(), draftId: "draft-new", sourcePickerMode: "new",
-  segmentContext: null, videoPanelWidth: null,
+  segmentContext: null, segmentVideoId: null, videoPanelWidth: null,
 };
 
 function sourceKey(source) {
@@ -46,8 +46,6 @@ function currentPlaybackTime() {
 }
 
 function setConversationSource(source = { source_id: null, source_type: "library", title: "Cả thư viện" }) {
-  // Mốc "Hỏi về đoạn đang xem" thuộc video cũ; đổi nguồn thì bỏ để không gửi nhầm time_from cho nguồn mới.
-  if (state.conversationSource?.source_id !== source.source_id) state.segmentContext = null;
   state.conversationSource = source;
   const chip = $("#conversation-source-chip");
   chip.textContent = source.source_type === "library" ? "Cả thư viện ▾" : `📹 ${source.title} ▾`;
@@ -1125,12 +1123,16 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
   const previousDraftKey = currentDraftKey();
   const retryTurn = options.retryTurn || null;
   // Mốc của "Hỏi về đoạn đang xem" gửi kèm dạng số giây (time_from) để server lấy đúng đoạn quanh mốc; chữ
-  // "Tại mm:ss: " vẫn nằm trong câu hỏi cho lịch sử dễ đọc.
+  // "Tại mm:ss: " vẫn nằm trong câu hỏi cho lịch sử dễ đọc. Chỉ gửi khi nguồn đang hỏi đúng là video đã bấm nút,
+  // để mốc của video đang phát không bị áp lên một nguồn khác.
   const segmentTime = state.segmentContext;
   if (segmentTime !== null && question && !question.startsWith("Tại ")) {
     question = `Tại ${formatTime(segmentTime)}: ${question}`;
   }
+  const sendSegmentTime = segmentTime !== null && state.conversationSource.source_type === "video"
+    && state.conversationSource.source_id === state.segmentVideoId;
   state.segmentContext = null;
+  state.segmentVideoId = null;
   clearRetry();
   let turn;
   if (retryTurn?.isConnected) {
@@ -1159,7 +1161,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
         source_id: state.conversationSource.source_id,
         source_type: state.conversationSource.source_type,
         project_id: state.currentProjectId,
-        ...(segmentTime !== null ? { time_from: Math.floor(segmentTime) } : {}),
+        ...(sendSegmentTime ? { time_from: Math.floor(segmentTime) } : {}),
       }),
     });
     if (result.conversation_id) {
@@ -1973,6 +1975,7 @@ window.addEventListener("resize", () => {
 $("#ask-current-segment").addEventListener("click", () => {
   const time = currentPlaybackTime();
   state.segmentContext = time;
+  state.segmentVideoId = state.currentVideo?.video_id || null;
   questionInput.value = `Tại ${formatTime(time)}: `;
   updateQuestionInput();
   questionInput.focus();

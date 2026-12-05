@@ -73,13 +73,12 @@ class TestUserBundle(unittest.TestCase):
     def test_ask_current_segment_sends_the_mark_as_seconds(self):
         app = (Path(__file__).parents[2] / "web" / "user" / "app.js").read_text(encoding="utf-8")
         self.assertIn("const segmentTime = state.segmentContext;", app)
-        self.assertIn("time_from: Math.floor(segmentTime)", app)
+        self.assertIn("...(sendSegmentTime ? { time_from: Math.floor(segmentTime) } : {})", app)
         self.assertIn("`Tại ${formatTime(segmentTime)}: ${question}`", app)  # chữ vẫn giữ để lịch sử dễ đọc
-        # Đổi sang nguồn khác thì mốc của video cũ bị bỏ, không gửi nhầm time_from.
-        start = app.index("function setConversationSource(")
-        body = app[start:app.index("\n}\n", start)]
-        self.assertIn("state.conversationSource?.source_id !== source.source_id) state.segmentContext = null;", body)
-        self.assertLess(body.index("state.segmentContext = null"), body.index("state.conversationSource = source;"))
+        # time_from chỉ gửi khi nguồn đang hỏi là đúng video đã bấm nút (không áp mốc của video khác).
+        self.assertIn('state.conversationSource.source_type === "video"\n'
+                      "    && state.conversationSource.source_id === state.segmentVideoId;", app)
+        self.assertIn("state.segmentVideoId = state.currentVideo?.video_id || null;", app)
 
     def test_user_pwa_shell_is_public_and_does_not_cache_api_or_video(self):
         data_dir = tempfile.TemporaryDirectory()

@@ -13,6 +13,8 @@ Rủi ro nhận nhầm (đã tính):
   độc vượt độ dài video bị bỏ qua (xem ``Service.ask``), nên chỉ sai khi con số tình cờ nằm trong video.
 - Hai mốc không nối bằng từ khoảng (``so sánh 10:00 và 20:00``): bỏ qua cả hai, giữ hành vi cũ.
 - ``37 phút`` đứng một mình (``mất 5 phút``) không được nhận; phải có ``phút N`` hoặc ``N phút M giây``.
+- Khoảng rút gọn: số sau từ nối luôn hiểu là phút, nên ``phút 1 - 2 người`` thành khoảng phút 1–2 và ``phút 5 đến 100
+  người`` thành 5–100 phút (kẹp về cuối video). Không nhận khi số dính ``%``, dính chữ (``10s``) hoặc theo sau là ``giây``.
 """
 import re
 from dataclasses import dataclass
@@ -27,8 +29,9 @@ _MENTION = re.compile(f"{_CLOCK}|{_MINUTE_SECOND}|{_MINUTE_FIRST}", re.IGNORECAS
 _CONNECTOR = re.compile(
     r"\s*[:,;]?\s*(?:đến|tới|[-–—→])\s*(?:đoạn|phút|mốc|lúc|giây)?\s*", re.IGNORECASE
 )
-# Số phút trần đứng sau ``phút N`` + từ nối (``phút 5 đến 10``); không nhận khi là giây hoặc là mốc ``mm:ss``.
-_BARE_MINUTES = re.compile(r"(\d{1,3})(?!\d|[.,:]\d|\s*giây)(?:\s*phút\b)?", re.IGNORECASE)
+# Số phút trần đứng sau ``phút N`` + từ nối (``phút 5 đến 10``); không nhận khi là giây, mốc ``mm:ss``, phần trăm
+# hoặc dính chữ (``10%``, ``10s``).
+_BARE_MINUTES = re.compile(r"(\d{1,3})(?!\d|[.,:]\d|\s*giây|%|[^\W\d_])(?:\s*phút\b)?", re.IGNORECASE)
 _LEAD_WORDS = re.compile(r"(?:\b(?:tại|từ|lúc|ở|vào|khoảng|đoạn|mốc|trong)\s+)+$", re.IGNORECASE)
 
 

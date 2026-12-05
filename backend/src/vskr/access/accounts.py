@@ -112,6 +112,11 @@ def _connect():
             sources_json TEXT NOT NULL,
             created_at INTEGER NOT NULL
         )""")
+        # Cờ "lời nhắc của hệ thống" (vd. khoảng quá dài) để mở lại hội thoại không thêm ghi chú "không tìm thấy".
+        # Cột nullable nên cơ sở dữ liệu cũ vẫn mở được; dòng cũ có NULL, đọc ra là False.
+        turn_columns = {row["name"] for row in connection.execute("PRAGMA table_info(conversation_turns)")}
+        if "notice" not in turn_columns:
+            connection.execute("ALTER TABLE conversation_turns ADD COLUMN notice INTEGER")
         # Đánh giá 👍/👎 của người học cho từng lượt trả lời. Không lưu IP hay ghi chú; xoá theo lượt (và theo
         # hội thoại) nhờ ON DELETE CASCADE. Mỗi lượt chỉ giữ lựa chọn cuối cùng.
         connection.execute("""CREATE TABLE IF NOT EXISTS answer_feedback (
@@ -608,11 +613,12 @@ def save_exchange(user_id: str, conversation_id: str | None, question: str, resu
                        (conversation_id, user_id, title, now, now, source_id, source_type, scope_type, project_id))
         turn_id = uuid.uuid4().hex
         db.execute("""INSERT INTO conversation_turns
-                   (turn_id, conversation_id, question, answer, found, cited, sources_json, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (turn_id, conversation_id, question, answer, found, cited, sources_json, created_at, notice)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                    (turn_id, conversation_id, question, result["answer"],
                     int(bool(result.get("found"))), int(bool(result.get("cited"))),
-                    json.dumps(result.get("sources", []), ensure_ascii=False), now))
+                    json.dumps(result.get("sources", []), ensure_ascii=False), now,
+                    1 if result.get("notice") else None))
         db.execute("UPDATE conversations SET updated_at = ? WHERE conversation_id = ?", (now, conversation_id))
     return {"conversation_id": conversation_id, "turn_id": turn_id}
 
@@ -641,7 +647,7 @@ def get_conversation(user_id: str, conversation_id: str):
                                   (conversation_id, user_id)).fetchone()
         if not conversation:
             raise HTTPException(404, "Không tìm thấy cuộc trò chuyện.")
-        turns = db.execute("""SELECT t.turn_id, t.question, t.answer, t.found, t.cited, t.sources_json, t.created_at,
+        turns = db.execute("""SELECT t.turn_id, t.question, t.answer, t.found, t.cited, t.sources_json, t.created_at, t.notice,
                                     f.rating
                             FROM conversation_turns t LEFT JOIN answer_feedback f USING(turn_id)
                             WHERE t.conversation_id = ? ORDER BY t.created_at, t.rowid""",
@@ -649,7 +655,8 @@ def get_conversation(user_id: str, conversation_id: str):
         return {**dict(conversation), "source_deleted": False, "turns": [
             {"turn_id": row["turn_id"], "rating": row["rating"] or 0,
              "question": row["question"], "answer": row["answer"], "found": bool(row["found"]),
-             "cited": bool(row["cited"]), "sources": json.loads(row["sources_json"]), "created_at": row["created_at"]}
+             "cited": bool(row["cited"]), "sources": json.loads(row["sources_json"]), "created_at": row["created_at"],
+             **({"notice": True} if row["notice"] else {})}
             for row in turns
         ]}
 

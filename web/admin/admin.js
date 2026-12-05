@@ -80,6 +80,7 @@ document.querySelectorAll("[data-page]").forEach((button) => button.addEventList
   if (button.dataset.page === "overview") loadDashboard();
   if (button.dataset.page === "library") loadLibrary();
   if (button.dataset.page === "users") loadUsers();
+  if (button.dataset.page === "feedback") { feedbackOffset = 0; loadFeedback(); }
   if (button.dataset.page === "tasks") loadTasks();
   if (button.dataset.page === "qa" && !qaInitialized) init();
   if (button.dataset.page === "evaluation") loadEvaluation();
@@ -216,6 +217,35 @@ $("#users-list")?.addEventListener("click", async (event) => {
     await loadUsers();
   } catch (error) { $("#users-status").textContent = error.message; button.disabled = false; }
 });
+
+/** Phản hồi 👍/👎 của người học: chỉ đọc, có phân trang, không hiện người bấm. */
+const FEEDBACK_PAGE_SIZE = 25;
+let feedbackOffset = 0;
+async function loadFeedback() {
+  const status = $("#feedback-status"), tbody = $("#feedback-list");
+  status.textContent = "Đang tải phản hồi…";
+  try {
+    const rating = $("#feedback-rating").value;
+    const data = await adminFetch(`/api/admin/feedback?rating=${encodeURIComponent(rating)}&limit=${FEEDBACK_PAGE_SIZE}&offset=${feedbackOffset}`)
+      .then(async (r) => { if (!r.ok) throw new Error("Không tải được phản hồi."); return r.json(); });
+    tbody.replaceChildren();
+    for (const item of data.items) {
+      const row = document.createElement("tr");
+      const sources = (item.sources || []).map((source) => `${source.title || "Nguồn"}${source.label ? ` (${source.label})` : ""}`).join("; ");
+      row.innerHTML = `<td>${esc(item.rated_on || "—")}</td><td>${esc(item.question)}</td><td>${esc(item.answer)}</td><td>${esc(sources || "—")}</td>`;
+      tbody.append(row);
+    }
+    if (!data.items.length) tbody.innerHTML = '<tr><td colspan="4">Chưa có phản hồi nào.</td></tr>';
+    const from = data.total ? feedbackOffset + 1 : 0;
+    status.textContent = `${from}–${feedbackOffset + data.items.length} trên ${data.total} lượt`;
+    $("#feedback-prev").disabled = feedbackOffset === 0;
+    $("#feedback-next").disabled = feedbackOffset + data.items.length >= data.total;
+  } catch (error) { status.textContent = error.message; }
+}
+$("#refresh-feedback")?.addEventListener("click", loadFeedback);
+$("#feedback-rating")?.addEventListener("change", () => { feedbackOffset = 0; loadFeedback(); });
+$("#feedback-prev")?.addEventListener("click", () => { feedbackOffset = Math.max(0, feedbackOffset - FEEDBACK_PAGE_SIZE); loadFeedback(); });
+$("#feedback-next")?.addEventListener("click", () => { feedbackOffset += FEEDBACK_PAGE_SIZE; loadFeedback(); });
 
 $("#logout-button").addEventListener("click", async (event) => {
   const button = event.currentTarget;

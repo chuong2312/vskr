@@ -1,7 +1,7 @@
 """Giới hạn tần suất câu hỏi công khai, lưu trong RAM theo cửa sổ trượt.
 
 Mỗi IP tối đa ``limits.ask_per_minute`` câu mỗi phút và ``limits.ask_per_hour`` câu mỗi giờ; cả server
-xử lý tối đa ``limits.ask_concurrent`` câu cùng lúc (các giá trị nằm trong configs/models.yaml).
+xử lý tối đa ``limits.ask_concurrent`` câu cùng lúc; mỗi người học tối đa ``limits.user.feedback_per_hour`` lần đánh giá mỗi giờ (các giá trị nằm trong configs/models.yaml).
 """
 
 from __future__ import annotations
@@ -46,6 +46,32 @@ def check_ask_rate(ip: str, now: float | None = None) -> int:
             while len(_ask_attempts) > 10_000:
                 _ask_attempts.popitem(last=False)
         return attempt_id
+
+
+_feedback_attempts: OrderedDict[str, deque[float]] = OrderedDict()
+
+
+def check_feedback_rate(user_id: str, now: float | None = None) -> None:
+    """Đếm một lần đánh giá của người học; vượt ``limits.user.feedback_per_hour`` mỗi giờ thì 429 kèm Retry-After.
+
+    Bộ đếm nằm trong RAM theo user_id, không lưu IP.
+    """
+    now = time.time() if now is None else now
+    maximum = int(load_config()["limits"]["user"]["feedback_per_hour"])
+    with _lock:
+        stamps = _feedback_attempts.setdefault(user_id, deque())
+        _feedback_attempts.move_to_end(user_id)
+        while stamps and now - stamps[0] >= 3600:
+            stamps.popleft()
+        if len(stamps) >= maximum:
+            retry_after = max(1, int(stamps[0] + 3600 - now + 0.999))
+            raise HTTPException(
+                429, "Bạn đã đánh giá quá nhiều lần. Vui lòng thử lại sau.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        stamps.append(now)
+        while len(_feedback_attempts) > 10_000:
+            _feedback_attempts.popitem(last=False)
 
 
 def rollback_ask_rate(ip: str, attempt_id: int | None) -> None:

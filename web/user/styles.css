@@ -229,6 +229,9 @@ body { background:var(--canvas); }
 .question-actions,.answer-actions { display:flex; align-items:center; gap:5px; }
 .answer-action { min-height:32px; padding:5px 8px; border:0; border-radius:8px; background:transparent; color:var(--muted); font-size:.78rem; cursor:pointer; }
 .answer-action:hover { background:var(--soft); color:var(--ink); }
+.feedback-button { filter:grayscale(1); opacity:.7; }
+.feedback-button[aria-pressed="true"] { filter:none; opacity:1; background:var(--soft); }
+.feedback-note { margin:2px 0 0; color:var(--muted); font-size:.72rem; }
 .edit-question-panel { width:min(100%,680px); text-align:left; }
 .edit-question-input { display:block; width:100%; min-height:76px; padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--surface); color:var(--ink); font:inherit; resize:vertical; }
 .edit-question-panel .small-button { margin-top:7px; }

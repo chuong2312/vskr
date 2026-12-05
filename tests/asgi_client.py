@@ -67,6 +67,9 @@ class ASGITestClient:
     def post(self, *args, **kwargs):
         return self.loop.run_until_complete(self.client.post(*args, **kwargs))
 
+    def put(self, *args, **kwargs):
+        return self.loop.run_until_complete(self.client.put(*args, **kwargs))
+
     def patch(self, *args, **kwargs):
         return self.loop.run_until_complete(self.client.patch(*args, **kwargs))
 

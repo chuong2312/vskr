@@ -885,6 +885,51 @@ async function copyText(text) {
   }
 }
 
+/**
+ * Hai nút 👍/👎 cho một lượt đã lưu. Bấm nút đang chọn thì bỏ chọn (gửi rating 0). Giao diện đổi ngay,
+ * lỗi thì hoàn về trạng thái cũ; 429 báo số giây nên chờ.
+ */
+function feedbackButtons(serverTurnId, initialRating) {
+  let current = initialRating;
+  let busy = false;
+  const defs = [[1, "👍", "Đánh dấu câu trả lời hữu ích"], [-1, "👎", "Đánh dấu câu trả lời chưa tốt"]];
+  const buttons = defs.map(([value, icon, label]) => {
+    const button = make("button", "answer-action feedback-button", icon);
+    button.type = "button";
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", async () => {
+      if (busy) return;
+      const previous = current;
+      const next = previous === value ? 0 : value;
+      busy = true;
+      paint(next);
+      try {
+        await request("/api/feedback", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ turn_id: serverTurnId, rating: next }),
+        });
+      } catch (error) {
+        paint(previous);
+        if (error instanceof ApiError && error.status === 429) {
+          setStatus(`Bạn đã đánh giá quá nhiều lần, thử lại sau ${error.retryAfter || 60} giây.`, "error");
+        } else {
+          setStatus(error.message || "Không lưu được đánh giá.", "error");
+        }
+      } finally {
+        busy = false;
+      }
+    });
+    return button;
+  });
+  function paint(rating) {
+    current = rating;
+    buttons.forEach((button, index) => button.setAttribute("aria-pressed", String(defs[index][0] === rating)));
+  }
+  paint(initialRating);
+  return buttons;
+}
+
 /** Hiển thị kết quả hỏi đáp của một lượt: câu trả lời, danh sách nguồn và mốc thời gian trên video. */
 function renderResult(result, root, turnId, { scroll = true } = {}) {
   const followThread = isThreadNearEnd();
@@ -916,7 +961,11 @@ function renderResult(result, root, turnId, { scroll = true } = {}) {
     if (question) submitQuestion(question, { retryTurn: root.closest(".assistant-turn") });
   });
   actions.append(copy, regenerate);
+  if (state.signedIn && result.turn_id) actions.append(...feedbackButtons(result.turn_id, result.rating || 0));
   root.append(actions);
+  if (state.signedIn && result.turn_id) {
+    root.append(make("p", "feedback-note", "Đánh giá kèm câu hỏi có thể được quản trị viên xem (không kèm tên) để cải thiện hệ thống."));
+  }
   if (state.sources.length) {
     const cards = make("div", "source-list");
     for (const source of state.sources) {

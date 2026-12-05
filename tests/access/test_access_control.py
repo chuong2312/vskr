@@ -87,6 +87,9 @@ def _send_route(client, method, path, *, origin=None, csrf=None):
     if method == "PATCH":
         options["json"] = {"title": "Đã đổi tên"}
         return client.patch(concrete, **options)
+    if method == "PUT":
+        options["json"] = {"turn_id": "test-id", "rating": 1}
+        return client.put(concrete, **options)
     if method == "DELETE":
         return client.delete(concrete, **options)
     if path == "/api/documents":

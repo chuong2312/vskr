@@ -72,6 +72,17 @@ class TestPlanWindows(unittest.TestCase):
         self.assertIn("tối đa khoảng 20 phút", message)
 
 
+class TestCallOllamaWindow(unittest.TestCase):
+    def test_request_num_ctx_only_changes_the_window_sent_to_ollama(self):
+        response = mock.Mock(status_code=200, text="")
+        response.json.return_value = {"message": {"content": "ok"}}
+        lcfg = {"model": "m", "num_ctx": 4096, "base_url": "http://localhost:11434"}
+        with mock.patch("httpx.post", return_value=response) as post:
+            qa.call_ollama({**lcfg, "request_num_ctx": 8192}, [])
+            qa.call_ollama(lcfg, [])
+        self.assertEqual([c.kwargs["json"]["options"]["num_ctx"] for c in post.call_args_list], [8192, 4096])
+
+
 class TestPlanEscaping(unittest.TestCase):
     def test_chunk_text_is_html_escaped_in_the_map_prompt(self):
         hostile = chunk(0)
@@ -178,7 +189,7 @@ class TestMapReduceService(unittest.TestCase):
         self.cfg["llm"]["num_ctx"] = SMALL_CTX
         self.cfg["retrieval"]["time_max_windows"] = 40
         self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
-        self.map_calls, self.reduce_calls = [], []
+        self.map_calls, self.reduce_calls, self.llm_cfgs = [], [], []
         self.summary_text = "Giảng viên giải thích truy vấn."
 
     def tearDown(self):
@@ -186,6 +197,7 @@ class TestMapReduceService(unittest.TestCase):
         self.cfg["llm"]["num_ctx"] = 4096
 
     def _fake_llm(self, lcfg, messages):
+        self.llm_cfgs.append(lcfg)
         if messages[0]["content"].startswith("Bạn tóm tắt"):
             self.map_calls.append(messages)
             return self.summary_text
@@ -278,6 +290,19 @@ class TestMapReduceService(unittest.TestCase):
         self.assertFalse(any(s["text"].startswith("Tóm tắt tự động") for s in result["sources"]))
         self.assertNotIn("bản tóm tắt tự động", self.reduce_calls[0][1]["content"])
 
+    def test_range_calls_send_the_larger_window_but_budgets_follow_llm_num_ctx(self):
+        windows = self._expected_windows(end=1200)  # chia theo SMALL_CTX, không theo time_map_num_ctx
+        self._ask("Tại 05:00: đến đoạn 20:00 là đang làm gì")
+        self.assertEqual(len(self.map_calls), len(windows))
+        wanted = int(self.cfg["retrieval"]["time_map_num_ctx"])
+        self.assertEqual({c.get("request_num_ctx") for c in self.llm_cfgs}, {wanted})
+        self.assertEqual({c["num_ctx"] for c in self.llm_cfgs}, {SMALL_CTX})
+        # Câu hỏi một mốc vẫn đi đường thường, không đổi cửa sổ.
+        self.llm_cfgs.clear()
+        self._ask("Tại 05:00: câu lệnh này làm gì")
+        self.assertTrue(self.llm_cfgs)
+        self.assertEqual({c.get("request_num_ctx") for c in self.llm_cfgs}, {None})
+
     def test_range_fitting_one_window_sends_every_original_chunk_without_summarizing(self):
         self.cfg["llm"]["num_ctx"] = 8192
         expected = self.service.retriever.range_chunks("pub", 300, 600, allowed_sources={"pub"})
@@ -291,6 +316,7 @@ class TestMapReduceService(unittest.TestCase):
         self.assertIn("toàn bộ các đoạn của khoảng", prompt)
         self.assertNotIn("…", prompt)
         self.assertLessEqual(sum(len(m["content"]) for m in self.reduce_calls[0]), qa.context_char_budget(8192))
+        self.assertEqual(self.llm_cfgs[-1].get("request_num_ctx"), int(self.cfg["retrieval"]["time_map_num_ctx"]))
 
     def test_one_window_that_does_not_fit_the_answer_budget_still_uses_map_reduce(self):
         self.cfg["llm"]["num_ctx"] = 4096

@@ -124,13 +124,22 @@ class Service:
             "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "windows": n_windows, "calls": 0},
         }
 
+    def _range_llm_cfg(self):
+        """Cấu hình LLM cho các lần gọi đọc cả khoảng (map, gộp tầng, reduce, đưa nguyên văn một phần).
+
+        Ngân sách ký tự vẫn tính theo ``llm.num_ctx`` với ước lượng 2 ký tự/token, nhưng đo thật (2026-12-05,
+        ``prompt_eval_count``) có phần chỉ 1,74 ký tự/token (4024 token cho 6997 ký tự, chữ màn hình nhiều ký hiệu),
+        nên Ollama nhận ``retrieval.time_map_num_ctx`` (lớn hơn) để không cắt mất đầu văn bản.
+        """
+        return {**self.cfg["llm"], "request_num_ctx": int(self.cfg["retrieval"]["time_map_num_ctx"])}
+
     def _answer_by_summaries(self, question, video_id, windows, start, end, code_ranges):
         """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU.
 
         Trả ``(hits, res, timing)``; ``res`` là ``None`` khi mọi phần đều trả về rỗng (người gọi quay về cách ``sample``).
         Phần nào rỗng thì ghi chú gửi LLM nói rõ khoảng đó không có bản tóm tắt.
         """
-        lcfg, rcfg = self.cfg["llm"], self.cfg["retrieval"]
+        lcfg, rcfg = self._range_llm_cfg(), self.cfg["retrieval"]
         stats = time_range.Stats()
         summaries = time_range.summarize_windows(windows, lcfg, rcfg, self.summary_cache, stats)
         timing = {"windows": stats.windows, "calls": stats.calls, "cached": stats.cached, "merge_levels": 0,
@@ -195,6 +204,7 @@ class Service:
             allowed_sources = set(allowed_sources) & visible_sources
         window = self._time_window(question, time_video_id, time_from, time_to)
         note = None
+        answer_lcfg = self.cfg["llm"]
         plan = None
         if window is None:
             hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
@@ -213,6 +223,7 @@ class Service:
                 if time_range.chunks_fit(question, plan[0].chunks, int(self.cfg["llm"]["num_ctx"]), complete_note):
                     hits = time_range.chunks_to_hits(plan[0].chunks)
                     note = complete_note
+                    answer_lcfg = self._range_llm_cfg()
                     plan = None
             if plan is not None:
                 hits = []
@@ -238,7 +249,7 @@ class Service:
                     extra_timing["fallback"] = "sample"
             if res is None:
                 # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
-                res = answer_question(question, hits, self.cfg["llm"], term_weights=retriever.index.bm25.idf,
+                res = answer_question(question, hits, answer_lcfg, term_weights=retriever.index.bm25.idf,
                                       note=note)
         finally:
             if llm_lock is not None:

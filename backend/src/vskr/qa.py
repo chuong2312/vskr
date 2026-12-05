@@ -361,7 +361,8 @@ def call_ollama(lcfg, messages):
         "keep_alive": lcfg.get("keep_alive", "5m"),
         "options": {
             "temperature": lcfg.get("temperature", 0.1),
-            "num_ctx": lcfg.get("num_ctx", 4096),
+            # request_num_ctx (nếu có) chỉ đổi cửa sổ gửi Ollama; ngân sách ký tự vẫn tính theo num_ctx.
+            "num_ctx": lcfg.get("request_num_ctx") or lcfg.get("num_ctx", 4096),
         },
     }
     if lcfg.get("num_predict"):

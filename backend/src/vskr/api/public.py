@@ -35,6 +35,8 @@ class PublicAskRequest(BaseModel):
     source_type: str = Field(default="library", max_length=16)
     scope_type: str | None = Field(default=None, max_length=16)
     project_id: str | None = Field(default=None, max_length=64)
+    time_from: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    time_to: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class CreateConversationRequest(BaseModel):
@@ -567,6 +569,13 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
     question = payload.question
     if not question.strip():
         raise HTTPException(422, "Câu hỏi không được để trống.")
+    time_max_s = float(load_config()["retrieval"]["time_max_s"])
+    if payload.time_to is not None and payload.time_from is None:
+        raise HTTPException(422, "time_to cần đi kèm time_from.")
+    if payload.time_from is not None and (
+            payload.time_from > time_max_s or (payload.time_to is not None and (
+                payload.time_to > time_max_s or payload.time_to < payload.time_from))):
+        raise HTTPException(422, f"Mốc thời gian không hợp lệ (0 đến {int(time_max_s)} giây, time_to không nhỏ hơn time_from).")
     if len(question) > handlers.ask.MAX_QUESTION_CHARS:
         raise HTTPException(422, f"Câu hỏi tối đa {handlers.ask.MAX_QUESTION_CHARS} ký tự.")
     enter_ask_slot()
@@ -611,6 +620,8 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
             handlers.ask.AskRequest(question=question), use_request_mode=False, mode_override="hybrid",
             owner_id=owner_id, shared_only=shared_only, allowed_sources=allowed_sources,
             project_id=None,
+            time_video_id=source_id if scope_type == "source" and source_type == "video" else None,
+            time_from=payload.time_from, time_to=payload.time_to,
         )
         sources = []
         for source in result.get("sources", []):

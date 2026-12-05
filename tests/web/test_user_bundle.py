@@ -70,6 +70,16 @@ class TestUserBundle(unittest.TestCase):
         self.assertNotIn('id="prev-video"', page)
         self.assertNotIn('id="next-video"', page)
 
+    def test_ask_current_segment_sends_the_mark_as_seconds(self):
+        app = (Path(__file__).parents[2] / "web" / "user" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("const segmentTime = state.segmentContext;", app)
+        self.assertIn("...(sendSegmentTime ? { time_from: Math.floor(segmentTime) } : {})", app)
+        self.assertIn("`Tại ${formatTime(segmentTime)}: ${question}`", app)  # chữ vẫn giữ để lịch sử dễ đọc
+        # time_from chỉ gửi khi nguồn đang hỏi là đúng video đã bấm nút (không áp mốc của video khác).
+        self.assertIn('state.conversationSource.source_type === "video"\n'
+                      "    && state.conversationSource.source_id === state.segmentVideoId;", app)
+        self.assertIn("state.segmentVideoId = state.currentVideo?.video_id || null;", app)
+
     def test_user_pwa_shell_is_public_and_does_not_cache_api_or_video(self):
         data_dir = tempfile.TemporaryDirectory()
         try:
@@ -85,16 +95,16 @@ class TestUserBundle(unittest.TestCase):
                     shared = client.get("/shared/tokens.css")
                     icon = client.get("/user/assets/icons/icon.svg")
                     api_client = client.get("/shared/api.js")
-                    app_js = client.get("/user/assets/app.js?v=chat-shell-r6")
-                    app_css = client.get("/user/assets/styles.css?v=chat-shell-r6")
+                    app_js = client.get("/user/assets/app.js?v=chat-shell-r7")
+                    app_css = client.get("/user/assets/styles.css?v=chat-shell-r7")
             self.assertEqual(page.status_code, 200)
             self.assertEqual(page.headers.get("cache-control"), "no-cache")
             self.assertIn("Hỏi điều bạn muốn hiểu", page.text)
             self.assertIn('id="user-login" class="quiet-button" href="/login"', page.text)
             self.assertIn('id="user-register" class="primary-button account-register" href="/register"', page.text)
             self.assertIn("Bạn có thể hỏi bài ngay mà không cần tài khoản", page.text)
-            self.assertIn("styles.css?v=chat-shell-r6", page.text)
-            self.assertIn("app.js?v=chat-shell-r6", page.text)
+            self.assertIn("styles.css?v=chat-shell-r7", page.text)
+            self.assertIn("app.js?v=chat-shell-r7", page.text)
             self.assertEqual(login.status_code, 200)
             self.assertEqual(login.headers.get("cache-control"), "no-store")
             self.assertIn('id="login-tab"', login.text)
@@ -123,9 +133,9 @@ class TestUserBundle(unittest.TestCase):
             self.assertEqual(app_css.status_code, 200)
             self.assertEqual(app_css.headers.get("cache-control"), "no-cache")
             shell = worker.text.split("self.addEventListener(\"install\"", 1)[0]
-            self.assertIn('const CACHE_NAME = "vskr-user-shell-v23"', shell)
-            self.assertIn('"/user/assets/app.js?v=chat-shell-r6"', shell)
-            self.assertIn('"/user/assets/styles.css?v=chat-shell-r6"', shell)
+            self.assertIn('const CACHE_NAME = "vskr-user-shell-v24"', shell)
+            self.assertIn('"/user/assets/app.js?v=chat-shell-r7"', shell)
+            self.assertIn('"/user/assets/styles.css?v=chat-shell-r7"', shell)
             self.assertIn('"/register"', shell)
             self.assertIn('"/login"', shell)
             self.assertIn('const AUTH_PAGES = new Set(["/login", "/register"])', shell)

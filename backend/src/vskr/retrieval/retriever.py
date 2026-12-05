@@ -108,6 +108,63 @@ class Retriever:
                 hits = [{**hits[i], "fused_score": hits[i]["score"], "score": scores[i]} for i in order]
         return hits[:top_k]
 
+    def search_time(self, query, video_id, start, end=None, top_k=None, allowed_sources=None):
+        """Lấy đoạn của một video theo mốc thời gian, không dùng tìm kiếm toàn chỉ mục.
+
+        Chỉ xét đoạn của ``video_id`` mà người hỏi được xem (``allowed_sources``; ``video_id`` không nằm trong
+        đó thì trả rỗng). Trả ``[{"idx", "score", "chunk"}, ...]`` theo thứ tự thời gian; khi phải lấy đoạn gần nhất
+        (xem dưới), mỗi phần tử có thêm ``"time_nearby": True``.
+
+        - Một mốc (``end`` là ``None``): xét các đoạn giao ``[start - W, start + W]`` với
+          ``W = retrieval.time_window_s``. Đoạn chứa mốc (hoặc gần mốc nhất) luôn được lấy, vì câu như "câu lệnh
+          này làm gì?" hỏi về đúng lúc đó mà điểm theo nghĩa không phân biệt được; các chỗ còn lại theo điểm
+          hybrid (RRF của vector và BM25) của ``query``, tối đa ``top_k`` đoạn.
+        - Khoảng ``[start, end]``: các đoạn giao với khoảng. Nhiều hơn ``top_k`` thì lấy ``top_k`` đoạn rải đều
+          theo thời gian (luôn có đoạn đầu và đoạn cuối).
+        - Mốc hoặc khoảng rơi vào khe không có đoạn nào (ví dụ lúc im lặng dài): lấy ``top_k`` đoạn gần nhất theo
+          thời gian, để không trả "không có trong nguồn" khi video vẫn có nội dung ngay cạnh đó.
+        """
+        top_k = top_k or self.cfg.get("top_k", 5)
+        idx = self.index
+        allowed_mask = self._allowed_mask(allowed_sources)
+        own = [i for i, chunk in enumerate(idx.chunks)
+               if chunk.get("video_id") == video_id and (allowed_mask is None or allowed_mask[i])]
+        if not own:
+            return []
+        point = end is None
+        a, b = (start, start) if point else (start, end)
+        # Khoảng cách thời gian từ đoạn tới mốc/khoảng; 0 khi đoạn chứa mốc hoặc giao với khoảng.
+        dist = {i: max(0.0, idx.chunks[i]["start"] - b, a - idx.chunks[i]["end"]) for i in own}
+
+        def by_time(ids):
+            return sorted(ids, key=lambda i: (idx.chunks[i]["start"], i))
+
+        if point:
+            window = float(self.cfg["time_window_s"])
+            lo, hi = start - window, start + window
+        else:
+            lo, hi = start, end
+        cands = [i for i in own if idx.chunks[i]["end"] > lo and idx.chunks[i]["start"] < hi]
+        if not cands:
+            nearest = sorted(own, key=lambda i: (dist[i], idx.chunks[i]["start"], i))[:top_k]
+            return [{"idx": i, "score": 0.0, "chunk": idx.chunks[i], "time_nearby": True} for i in by_time(nearest)]
+        if not point:
+            cands = by_time(cands)
+            if len(cands) > top_k:
+                last = len(cands) - 1
+                cands = [cands[round(n * last / (top_k - 1))] if top_k > 1 else cands[last // 2] for n in range(top_k)]
+            return [{"idx": i, "score": 0.0, "chunk": idx.chunks[i]} for i in cands]
+        anchor = min(cands, key=lambda i: (dist[i], idx.chunks[i]["start"], i))
+        q = self.embedder.encode_query(query)
+        vec = idx.vectors @ q
+        vr = sorted(cands, key=lambda i: -float(vec[i]))
+        bm = np.array(idx.bm25.scores(tokenize(query), allowed_docs=allowed_mask))
+        br = [i for i in sorted(cands, key=lambda i: -float(bm[i])) if bm[i] > 0]
+        scores = dict(rrf_fuse([vr, br], k=self.cfg.get("rrf_k", 60)))
+        ranked = sorted((i for i in cands if i != anchor), key=lambda i: -scores.get(i, 0.0))
+        picked = [anchor] + ranked[:top_k - 1]
+        return [{"idx": i, "score": float(scores.get(i, 0.0)), "chunk": idx.chunks[i]} for i in by_time(picked)]
+
     def _search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None):
         """Trả về tối đa ``top_k`` đoạn tốt nhất: ``[{"idx", "score", "chunk"}, ...]``, tốt nhất trước.
 

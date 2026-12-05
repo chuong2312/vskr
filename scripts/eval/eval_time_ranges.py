@@ -12,7 +12,8 @@ Cần Ollama đang chạy và chỉ mục đã dựng; script chỉ đọc chỉ
 
 ``--out`` đã tồn tại thì báo lỗi, không ghi đè. Mỗi dòng kết quả là một cặp (câu hỏi, chế độ): câu trả lời, nguồn
 (``n``, ``start``, ``end``, ``text``, ``cited``), ``timing`` của Service, ``seconds`` đo ngoài, cùng ``model`` và ``num_ctx``.
-Script không tự chấm: người chấm mù đọc file này.
+Mỗi dòng được ghi và flush ngay khi xong. Script không tự chấm; file này lộ chế độ nên KHÔNG đưa cho người chấm: dùng
+``blind_time_ranges.py`` để xuất file chấm mù.
 """
 import argparse
 import json
@@ -61,7 +62,10 @@ def ask_once(service, question, mode):
 
 
 def run(service, questions, out_path, seed=0, log=print):
-    """Chạy mọi câu ở cả hai chế độ rồi ghi ``out_path``; ``FileExistsError`` nếu file đã có."""
+    """Chạy mọi câu ở cả hai chế độ, ghi từng dòng vào ``out_path`` ngay khi xong; ``FileExistsError`` nếu file đã có.
+
+    Ghi và flush từng dòng nên lỗi giữa chừng (vd. Ollama sập) không làm mất các kết quả đã chạy.
+    """
     out = Path(out_path)
     if out.exists():
         raise FileExistsError(f"{out} đã tồn tại, không ghi đè; chọn --out khác.")
@@ -69,19 +73,19 @@ def run(service, questions, out_path, seed=0, log=print):
     original = service.cfg["retrieval"]["time_range_mode"]
     rows = []
     try:
-        for number, question in enumerate(questions, start=1):
-            order = list(MODES)
-            rng.shuffle(order)
-            for mode in order:
-                log(f"[{number}/{len(questions)}] {question['id']} ({mode})")
-                row = ask_once(service, question, mode)
-                rows.append(row)
-                log(f"    {row['seconds']} s, {len(row['sources'])} nguồn, timing {row['timing']}")
+        with out.open("x", encoding="utf-8") as f:
+            for number, question in enumerate(questions, start=1):
+                order = list(MODES)
+                rng.shuffle(order)
+                for mode in order:
+                    log(f"[{number}/{len(questions)}] {question['id']} ({mode})")
+                    row = ask_once(service, question, mode)
+                    rows.append(row)
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    f.flush()
+                    log(f"    {row['seconds']} s, {len(row['sources'])} nguồn, timing {row['timing']}")
     finally:
         service.cfg["retrieval"]["time_range_mode"] = original
-    with out.open("x", encoding="utf-8") as f:
-        for row in rows:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
     return rows
 
 

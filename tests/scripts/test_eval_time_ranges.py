@@ -81,6 +81,19 @@ class TestEvalTimeRanges(unittest.TestCase):
         with self.assertRaises(SystemExit):
             script.main(["--questions", str(self._questions_file()), "--out", str(self.out)])
 
+    def test_rows_are_written_as_soon_as_they_finish_so_a_crash_keeps_them(self):
+        class Crashing(FakeService):
+            def ask(self, question, **kwargs):
+                if len(self.calls) == 3:
+                    raise RuntimeError("Ollama lỗi")
+                return super().ask(question, **kwargs)
+
+        with self.assertRaises(RuntimeError):
+            script.run(Crashing(), QUESTIONS, self.out, log=lambda *_: None)
+        lines = self.out.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(json.loads(lines[0])["id"], "q1")
+
     def test_questions_are_validated(self):
         path = self.dir / "bad.jsonl"
         path.write_text(json.dumps({"id": "x", "question": "hỏi"}), encoding="utf-8")

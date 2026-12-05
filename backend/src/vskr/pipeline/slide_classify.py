@@ -11,7 +11,7 @@ với yêu cầu tiếng Việt (xem ``vlm.build_prompt``).
 
 Model và cách nạp (``model``, ``load_in_4bit``, ``max_pixels``) lấy từ mục ``vlm`` trong models.yaml. Bước
 chạy trong venv của mục ``slide_classify`` (mặc định ``.venv-vlm``) qua ``pipeline.steps.run_step``. Thử
-nghiệm, chạy tay bằng ``vskr slide_classify --video <id> [--method diff --method knn]``.
+nghiệm: ingest tự chạy khi ``code_text.ingest: true``, hoặc chạy tay bằng ``vskr slide_classify --video <id> [--method diff --method knn]``.
 """
 import re
 import time

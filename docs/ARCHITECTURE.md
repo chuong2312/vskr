@@ -64,18 +64,22 @@ flowchart LR
         s4["4 · Trích frame<br/>frames.py"]
         s5["5 · OCR · GPU<br/>ocr.py"]
         s6["6 · VLM · GPU<br/>vlm.py"]
+        s7["7 · Dò slide<br/>slide_change.py"]
+        s8["8 · OCR slide · GPU<br/>slide_ocr.py"]
+        s9["9 · Phân loại màn hình · GPU<br/>slide_classify.py"]
+        s10["10 · Chép chữ code · GPU<br/>code_text.py"]
     end
     s1["1 · Tải video<br/>ingest.py"]
     s2["2 · Dò phân cảnh<br/>frames.py"]
     s3["3 · ASR · GPU<br/>asr.py"]
-    s7["7 · Lập chỉ mục<br/>retrieval/index.py"]
-    s8["8 · Nạp lại service<br/>api/handlers/runtime.py"]
+    s11["11 · Lập chỉ mục<br/>retrieval/index.py"]
+    s12["12 · Nạp lại service<br/>api/handlers/runtime.py"]
     d1["Tài liệu TXT, MD, RST, PDF, DOCX<br/>pipeline/documents.py"]
-    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8
-    d1 --> s7
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7 --> s8 --> s9 --> s10 --> s11 --> s12
+    d1 --> s11
 ```
 
-`POST /api/ingest` đưa video vào hàng đợi; mỗi lúc chỉ chạy một job. Mỗi bước ghi kết quả ra file, bước sau đọc file của bước trước, nên chạy lại riêng một bước được (`vskr ingest` → `asr` → `frames` → `ocr` → `vlm` → `index`).
+`POST /api/ingest` đưa video vào hàng đợi; mỗi lúc chỉ chạy một job. Mỗi bước ghi kết quả ra file, bước sau đọc file của bước trước, nên chạy lại riêng một bước được (`vskr ingest` → `asr` → `frames` → `ocr` → `vlm` → `slides` → `slide_ocr` → `slide_classify` → `code_text` → `index`).
 
 | Bước | Công cụ | Ghi ra |
 |---|---|---|
@@ -85,11 +89,16 @@ flowchart LR
 | 4 · Trích frame | ffmpeg, chạy song song | `frames/`, `frames.json` |
 | 5 · OCR | EasyOCR `vi` + `en`, gộp dòng lặp lại giữa các frame | `screen_text.json`, `ocr_info.json` |
 | 6 · VLM | Qwen2.5-VL-3B 4-bit, chỉ mô tả frame ít chữ | `captions.json`, `vlm_info.json` |
-| 7 · Lập chỉ mục | chia đoạn (theo cảnh + cửa sổ 50 giây; thử nghiệm: theo slide khi `chunk.mode: slide`), lọc chữ rác OCR, E5, BM25, đồ thị (Ollama trích quan hệ) | `data/index/chunks.json`, `vectors.npy`, `knowledge_graph.json`, `index_info.json` |
-| 8 · Nạp lại | service mới thay service cũ | (trong RAM) |
+| 7 · Dò slide | OpenCV (`diff` hoặc `knn`, theo `slide_change.method`), chỉ CPU | `slide_states.<cách dò>.json` |
+| 8 · OCR slide | EasyOCR trên ảnh đại diện từng trạng thái, gộp bước dựng dần | `slide_text.<cách dò>.json`, `slide_groups.<cách dò>.json` |
+| 9 · Phân loại màn hình | Qwen2.5-VL: slide, code, terminal hay khác | `slide_kinds.<cách dò>.json` |
+| 10 · Chép chữ code | Qwen2.5-VL chép nguyên văn nhóm code/terminal | `code_text.<cách dò>.json` |
+| 11 · Lập chỉ mục | chia đoạn (theo cảnh + cửa sổ 50 giây; thử nghiệm: theo slide khi `chunk.mode: slide`), lọc chữ rác OCR, E5, BM25, đồ thị (Ollama trích quan hệ) | `data/index/chunks.json`, `vectors.npy`, `knowledge_graph.json`, `index_info.json` |
+| 12 · Nạp lại | service mới thay service cũ | (trong RAM) |
 
-- OCR và VLM chạy trong tiến trình con bằng Python của `.venv-vlm`. Bước 4–6 nếu lỗi thì job chỉ ghi cảnh báo và vẫn lập chỉ mục từ lời giảng.
-- Bước 7 bỏ chữ rác OCR (menu, watermark, dãy số dài như mã sinh viên) trước khi chia đoạn; file `screen_text.json` gốc không bị sửa.
+- OCR và VLM chạy trong tiến trình con bằng Python của `.venv-vlm`. Bước 4–10 nếu lỗi thì job chỉ ghi cảnh báo và vẫn lập chỉ mục từ lời giảng.
+- Bước 7–10 chạy khi `code_text.ingest: true` (mặc định) và video có file video, không phụ thuộc `ocr.enabled`/`vlm.enabled`; bước nào lỗi thì các bước sau nó bị bỏ qua (mỗi bước đọc kết quả của bước trước). Bước 7 chạy trong tiến trình chính, ba bước còn lại trong tiến trình con `.venv-vlm`. Bước 11 chỉ dùng chữ code khi `chunk.use_code_text: true`.
+- Bước 11 bỏ chữ rác OCR (menu, watermark, dãy số dài như mã sinh viên) trước khi chia đoạn; file `screen_text.json` gốc không bị sửa.
 - Chỉ mục mới được dựng trong thư mục tạm, xong mới thay thư mục cũ. Câu hỏi đang chạy dùng nốt service cũ; service cũ chỉ đóng khi câu cuối cùng trả lời xong.
 - Tài liệu (`POST /api/documents`) được chia mục vào `data/documents/ID/` (`meta.json`, `sections.json`) rồi vào cùng chỉ mục.
 
@@ -134,10 +143,10 @@ Recall@5: câu một ý được 1 điểm nếu có đoạn đúng trong 5 kế
 
 ```mermaid
 flowchart LR
-    job["Job nạp video<br/>1 job mỗi lúc"] -->|ASR, OCR, VLM| lock["Khoá GPU<br/>_gpu_model_lock"]
+    job["Job nạp video<br/>1 job mỗi lúc"] -->|ASR, OCR, VLM, slide, code| lock["Khoá GPU<br/>_gpu_model_lock"]
     ask["Câu hỏi<br/>chờ tối đa 10 giây"] -->|LLM| lock
     lock --> asr["ASR · faster-whisper<br/>trong tiến trình vskr serve"]
-    lock --> ocrvlm["OCR, VLM<br/>tiến trình con .venv-vlm"]
+    lock --> ocrvlm["OCR, VLM, slide_ocr, slide_classify, code_text<br/>tiến trình con .venv-vlm"]
     lock --> llm["Ollama · qwen3.5:4b<br/>tiến trình riêng"]
     asr --> gpu[("GPU 8 GB VRAM")]
     ocrvlm --> gpu
@@ -145,6 +154,7 @@ flowchart LR
 ```
 
 - GPU 8 GB không chứa nổi cùng lúc model ASR, OCR, VLM và LLM, nên ASR, OCR, VLM và bước LLM của câu hỏi đều phải xin một khoá chung.
+- Mỗi bước giữ khoá suốt thời gian tiến trình con chạy (tối đa `timeout_s` của bước, 7200 giây với `code_text`), và giữa hai bước khoá chỉ nhả trong chốc lát. Vì vậy câu hỏi gửi lúc job đang ở các bước dùng GPU thường nhận 503 (kèm Retry-After) sau 10 giây chờ. Chuỗi slide (bước 8–10) làm khoảng bận này dài thêm.
 - OCR và VLM dùng venv riêng vì cần torch bản CUDA; `.venv` giữ torch bản CPU cho model nhúng E5. E5 chạy CPU nên không cần khoá.
 - Trước khi OCR và VLM nạp model, bước đó bảo Ollama nhả model khỏi VRAM (`keep_alive: 0`).
 - Ollama chạy riêng bằng `ollama serve`. WSL không có systemd, nên tắt terminal đang chạy Ollama là hỏi đáp sẽ lỗi.
@@ -178,7 +188,7 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 | `backend/src/vskr/config.py`, `util.py` | đọc cấu hình (`models.yaml`, `.env`, biến `VSKR__*`); hàm dùng chung |
 | `backend/src/vskr/service.py`, `qa.py` | giữ chỉ mục và bộ tìm kiếm; dựng prompt, gọi Ollama, tách trích dẫn |
 | `backend/src/vskr/evaluation.py`, `doctor.py` | chấm Recall@5, MRR; kiểm tra môi trường |
-| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm, chạy tay), asr, ocr, vlm, steps, documents |
+| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm; ingest tự chạy khi `code_text.ingest: true`, hoặc chạy tay), asr, ocr, vlm, steps, documents |
 | `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever, reranker (xếp hạng lại, mặc định tắt) |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |
 | `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py`, `admin.py`; `limits.py`; logic trong `handlers/` |

@@ -54,7 +54,7 @@ frames:                      # dò phân cảnh và lấy frame cho OCR/VLM; c�
   max_width: 1280
   workers: 6                 # số ffmpeg trích frame song song (máy 20 luồng; để dư CPU cho server/Ollama)
 
-slide_change:                # dò trạng thái slide (thử nghiệm): chưa dùng khi ingest, chạy tay `vskr slides`; vskr index chỉ đọc khi chunk.mode: slide
+slide_change:                # dò trạng thái slide (thử nghiệm): ingest tự chạy khi code_text.ingest: true (slides, slide_ocr, slide_classify, code_text), hoặc chạy tay `vskr slides`; vskr index chỉ đọc khi chunk.mode: slide
   method: diff               # diff = so với trạng thái đã giữ (bản 1); knn = khử nền KNN kiểu LearnOpenCV/video2pdfslides
   sample_fps: 1.0            # số ảnh lấy mỗi giây video để so
   work_width: 256            # thu ảnh xám về chiều rộng này trước khi so (1 giờ video ≈ 133 MB RAM)
@@ -91,7 +91,8 @@ slide_classify:              # phân loại ảnh đại diện nhóm slide: sli
   max_new_tokens: 8          # chỉ cần một từ
   ocr_chars: 300             # số ký tự chữ OCR kèm vào yêu cầu để tham khảo (như mục vlm)
 
-code_text:                   # chép nguyên văn màn hình code/terminal bằng Qwen2.5-VL (thử nghiệm, chạy tay `vskr code_text` sau slide_classify)
+code_text:                   # chép nguyên văn màn hình code/terminal bằng Qwen2.5-VL (thử nghiệm; chạy tay `vskr code_text` sau slide_classify)
+  ingest: true               # video mới nạp qua giao diện tự chạy slides -> slide_ocr -> slide_classify -> code_text sau OCR/VLM (cần file video; bước lỗi chỉ thêm cảnh báo); false: chỉ chạy tay
   python: .venv-vlm/bin/python   # cùng venv với VLM; model, load_in_4bit lấy từ mục vlm
   timeout_s: 7200
   labels: [code, terminal]   # chỉ chép nhóm có nhãn này (EasyOCR đọc kém chữ code nhỏ: CER 54% so với 4,5% của Qwen, đo 2026-12-05)

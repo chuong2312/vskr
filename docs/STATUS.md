@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-05): hướng (a) và ba việc nền đã gộp (#38 CI, #39 xoay vòng audit + sửa lỗi 500 khi admin duyệt mức hiển thị, #40 cookie khách hết hạn phía server, #41 `vskr code_text`); PR #42 (phiên admin và job không mất khi khởi động lại) chờ gộp.** Chữ code của Qwen vẫn tắt (`chunk.use_code_text: false`): chủ dự án quyết có bật không (cùng `code_text_replaces_ocr: true`, rồi `vskr index`). Chờ chủ dự án: duyệt 15 câu hỏi nháp về code (`data/eval/drafts/code-review.md`), kiểm mẫu các bản nháp do agent làm, cho phép tải SenOCR-Vi (~4 GB) và reranker (~2,3 GB). Việc kế tiếp theo ROADMAP mục 9: SenOCR-Vi cho slide và sơ đồ → reranker → chia chương.
+**Việc hiện tại (2026-12-05): chủ dự án đồng ý các đề xuất; đang làm song song.** Đã gộp #38–#43 (CI, xoay vòng audit, cookie khách hết hạn, `vskr code_text`, lưu phiên admin và job). PR này bật chữ code (DECISIONS 2026-12-05): sau khi gộp phải chạy `vskr index`. Đang làm: sửa `scenes.json` hỏng (lấy đầu cảnh từ `frames.json`), tự chạy các bước slide và `code_text` khi nạp video, đo SenOCR-Vi (đã tải, ghim phiên bản `9c52e6f53e`), nối reranker `bge-reranker-v2-m3` (đã tải, ghim `953dc6f6f8`, mặc định tắt). Vẫn chờ chủ dự án tự xem: kiểm mẫu các bản nháp do agent làm và duyệt 33 câu hỏi nháp (`data/eval/drafts/code-review.md`, `extra-review.md`); những việc này không thay bằng một câu đồng ý chung được.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -120,7 +120,7 @@
   - Quyết định giữ `chunk.mode: scene` làm mặc định (đề xuất ở trên).
   - Kiểm 3 ảnh của bản chép tay (đáp án OCR): `data/eval/ocr/images/img_09.jpg` (slide), `img_16.jpg` (code SSMS có chú thích tiếng Việt), `img_10.jpg` (sơ đồ tư duy), so với `data/eval/ocr/transcripts.agent.json`.
   - Kiểm vài nhãn video SQL Server bằng `python scripts/eval/label_slide_changes.py --video user-83e07cfd67-9fec63d6b377 --labels data/eval/slides/user-83e07cfd67-9fec63d6b377.agent.json`, nhất là cách ghi nhãn lúc gõ code.
-- **Lỗi cũ chờ quyết:** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL đang bị chia đoạn 50 giây đều; đề xuất lấy đầu cảnh từ `frames.json` khi `scenes.json` hỏng (đổi điểm mốc của video này).
+- **Lỗi cũ, đã quyết sửa (2026-12-05):** `data/videos/OUlLQK_gN8k/scenes.json` là định dạng cũ và ghi 0 cảnh, nên video PostgreSQL bị chia đoạn 50 giây đều; sửa bằng cách lấy đầu cảnh từ `frames.json` (PR riêng, đang làm).
 - File chính: `backend/src/vskr/pipeline/slide_change.py`, `slide_ocr.py`, `slide_merge.py`, `slide_classify.py`, `scripts/eval/label_screen_kinds.py`, `scripts/eval/eval_slide_states.py`, `scripts/eval/label_slide_changes.py`, `backend/src/vskr/retrieval/chunker.py` (`make_scene_chunks`, `make_slide_chunks`), `backend/src/vskr/retrieval/index.py`.
 
 ## Đã xong
@@ -165,7 +165,6 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 - Kiểm 5 câu mẫu của bản chấm 36 câu do agent làm (2026-12-05, mục "Đang làm dở"); bản chấm tay `answers-review.md` không cần làm nữa nếu đồng ý
 - Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
 - Bộ dò bản 2: kiểm nhãn do agent gán cho video Hệ điều hành; quyết định giữ `chunk.mode: scene`
-- Tài khoản `copilot-test-20261116-0751` trong DB thật: xoá hay giữ
 
 ## Việc tiếp theo (theo thứ tự)
 1. Đưa kết quả chấm 36 câu (bản nháp do agent, đúng 25/36) vào báo cáo sau khi chủ dự án kiểm mẫu; tổng hợp bằng `scripts/eval/summarize_answer_eval.py`

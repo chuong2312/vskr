@@ -42,9 +42,13 @@ class TestCodeTextIndex(unittest.TestCase):
             info = index_mod.build(self.cfg, FakeEmbedder())
         return info, index_mod.load(self.cfg), out.getvalue()
 
-    def test_code_text_is_off_by_default(self):
-        self.assertFalse(self.cfg["chunk"]["use_code_text"])  # models.yaml giữ tắt cho tới khi đo
-        info, idx, _log = self._build()
+    def test_models_yaml_enables_code_text(self):
+        # Chủ dự án bật chữ code ngày 2026-12-05 (DECISIONS): thay EasyOCR bằng chữ Qwen trên màn hình code.
+        self.assertTrue(self.cfg["chunk"]["use_code_text"])
+        self.assertTrue(self.cfg["chunk"]["code_text_replaces_ocr"])
+
+    def test_code_text_can_be_turned_off(self):
+        info, idx, _log = self._build(use_code_text=False)
         self.assertEqual(info["code_text"], {})
         self.assertFalse(any("SQLDBQuery1" in c["text"] for c in idx.chunks))
 

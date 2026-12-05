@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-05): chủ dự án đồng ý các đề xuất; đang làm song song.** Đã gộp #38–#43 (CI, xoay vòng audit, cookie khách hết hạn, `vskr code_text`, lưu phiên admin và job). PR này bật chữ code (DECISIONS 2026-12-05): sau khi gộp phải chạy `vskr index`. Đang làm: sửa `scenes.json` hỏng (lấy đầu cảnh từ `frames.json`), tự chạy các bước slide và `code_text` khi nạp video, đo SenOCR-Vi (đã tải, ghim phiên bản `9c52e6f53e`), nối reranker `bge-reranker-v2-m3` (đã tải, ghim `953dc6f6f8`, mặc định tắt). Vẫn chờ chủ dự án tự xem: kiểm mẫu các bản nháp do agent làm và duyệt 33 câu hỏi nháp (`data/eval/drafts/code-review.md`, `extra-review.md`); những việc này không thay bằng một câu đồng ý chung được.
+**Việc hiện tại (2026-12-05, cuối ngày): đã gộp #44–#48; chỉ mục đã dựng lại (220 đoạn, có chữ code của Qwen).** Việc kế tiếp đề xuất: câu hỏi theo mốc thời gian (mục "Việc tiếp theo" số 11, chờ duyệt kế hoạch). SenOCR-Vi đã tải nhưng chưa đo: `.venv-vlm` thiếu `einops`, chờ chủ dự án duyệt cài (script nháp ở worktree `.claude/worktrees/agent-a2935d42d64c1d26e`, nhánh `feat/senocr-eval`, chưa commit). Vẫn chờ chủ dự án tự xem: kiểm mẫu các bản nháp do agent làm và duyệt 33 câu hỏi nháp (`data/eval/drafts/code-review.md`, `extra-review.md`); những việc này không thay bằng một câu đồng ý chung được. Phần dưới là ghi chép các bước dò slide (A, B, C) để tra lại.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -139,6 +139,12 @@
   - Bộ test không gọi tới Ollama thật đang chạy (#22); khung chat người học xoá chữ ngay khi gửi (#23)
 - Đã ghi lộ trình nâng cấp vào [ROADMAP.md](ROADMAP.md): local và Gemini kết hợp, dò trạng thái slide, đồ thị trạng thái bài giảng, tầng đóng gói (#25)
 - Bộ dò trạng thái slide bản 1: lệnh `vskr slides`, trang gán nhãn, phép đo (#26). Đo trên 10 phút đầu "[Hệ điều hành] Bài 01" (15 nhãn của chủ dự án): **Precision 1,00 · Recall 0,86 · F1 0,92**. Không dò thừa lần nào; bỏ sót 2 lần đổi lúc giảng viên mở trình soạn code rồi gõ liền (gõ chữ làm màn hình chưa đứng yên). Nới ngưỡng `stable_area` bắt được thêm 1 lần nhưng Precision tụt còn 0,81, nên giữ ngưỡng cũ
+- PR #38–#48 đã gộp (2026-12-04 → 12-05):
+  - CI trên GitHub Actions (#38); xoay vòng `audit.jsonl` và sửa lỗi 500 khi admin duyệt mức hiển thị (#39); cookie khách hết hạn phía server, hạn trượt 30 ngày (#40); phiên admin và job không mất khi khởi động lại (#42)
+  - Chép màn hình code bằng Qwen2.5-VL (`vskr code_text`, #41) và bật trong chỉ mục (#44): `hybrid` 0,92 / 0,79 → 0,94 / 0,81 trên 36 câu; ingest tự chạy `slides` → `slide_ocr` → `slide_classify` → `code_text` khi `code_text.ingest: true` (#46); `scenes.json` hỏng thì lấy đầu cảnh từ `frames.json` (#45)
+  - Xếp hạng lại bằng `bge-reranker-v2-m3` (#47), **mặc định tắt**: `hybrid` Recall@5 giữ 0,92, MRR 0,79 → 0,84, nhưng khoảng 28 giây mỗi câu trên CPU (16 ms khi tắt); trang Đồ thị và trang Đánh giá luôn tắt
+  - Nút 👍/👎 cho người học đã đăng nhập (#48): `PUT /api/feedback`, bảng `answer_feedback` (xoá theo hội thoại, không lưu IP), mục "Phản hồi" chỉ đọc trên trang admin (chỉ thấy ngày, không thấy người bấm), `scripts/eval/export_feedback_drafts.py` xuất lượt 👎 thành câu hỏi nháp. Chủ dự án đã thấy nút và dòng thông báo hiện đúng trên trình duyệt (2026-12-05)
+- Kiểm chi tiết kỹ thuật bịa trong câu trả lời bằng so khớp từ (phía sinh câu trả lời, bước 2; theo Nan et al., EACL 2021, thay NER bằng quy tắc trích lệnh/tên/cờ): **không gộp** (DECISIONS 2026-12-05). Trên 36 câu (nhãn chấm mù của agent, bản nháp): bỏ sót cả 9 câu không dựa vào nguồn, cảnh báo 1 câu (pg-05, chi tiết bị bắt lại đúng); chỉ đối chiếu nguồn được trích thì bắt thêm pg-09. Lỗi thật chủ yếu là thiếu ý hoặc đặt sai ngữ cảnh, chữ vẫn có ở nguồn khác. Kết quả: `data/eval/drafts/detail-check-2026-12-05.json`; code giữ ở nhánh cục bộ `worktree-agent-a58f73e1b9188b379` để tham khảo
 - Dọn ổ C (2026-11-28 → 12-04): từ khoảng 27 GB lên 183 GB trống (Docker rỗng, cache, Temp, ISO, bản sao lưu gộp ổ cũ, Google Drive for desktop). Docker giờ trống: dự án khác cần build lại image
 
 ## PR #24 (đã gộp 2026-12-04, cần khởi động lại `vskr serve` để có hiệu lực)
@@ -164,19 +170,24 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 ## Đang chờ chủ dự án
 - Kiểm 5 câu mẫu của bản chấm 36 câu do agent làm (2026-12-05, mục "Đang làm dở"); bản chấm tay `answers-review.md` không cần làm nữa nếu đồng ý
 - Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
-- Bộ dò bản 2: kiểm nhãn do agent gán cho video Hệ điều hành; quyết định giữ `chunk.mode: scene`
+- Bộ dò bản 2: kiểm nhãn do agent gán cho video Hệ điều hành (đã quyết giữ `chunk.mode: scene`, DECISIONS 2026-12-05)
+- Duyệt 15 câu hỏi nháp về code (`data/eval/drafts/code-review.md`); trên đó Recall@5 `hybrid` 0,40 → 0,73 khi bật chữ code
+- Duyệt cài `einops` vào `.venv-vlm` để đo SenOCR-Vi
+- Duyệt kế hoạch câu hỏi theo mốc thời gian ("Việc tiếp theo" số 11)
+- Duyệt sửa 6 chỗ cũ trong `CLAUDE.md` (phiên admin không còn chỉ trong RAM, cookie khách đã có hạn phía server, file dữ liệu mới, CI, quy tắc repo công khai và base `main`, worktree của agent)
 
 ## Việc tiếp theo (theo thứ tự)
 1. Đưa kết quả chấm 36 câu (bản nháp do agent, đúng 25/36) vào báo cáo sau khi chủ dự án kiểm mẫu; tổng hợp bằng `scripts/eval/summarize_answer_eval.py`
-2. Phía sinh câu trả lời, bước 2: kiểm chi tiết kỹ thuật không có trong nguồn và gắn dòng cảnh báo (sau khi chốt PR #24)
+2. Phía sinh câu trả lời: bước 2 (so khớp từ) đã thử, không bắt được, không gộp (mục "Đã xong"). Còn bước 3 (thêm luật vào prompt), phải sinh lại 36 câu trả lời bằng Ollama và chấm mù lại; chưa duyệt
 3. Các bước nâng cấp trong [ROADMAP.md](ROADMAP.md) mục 9, theo bản lọc ngày 2026-12-04: chia đoạn theo slide (PR C) → so bộ đọc chữ slide → reranker → chia chương + bộ chọn đường local/Gemini → đồ thị trạng thái v2 + khái niệm kiểu LinearRAG → tầng đóng gói → đánh giá 4 cách. Kế hoạch tìm kiếm đã duyệt ngày 2026-11-22 (chia tập chỉnh/tập đo, convex combination, Contextual Retrieval, reranker) vẫn giữ
 4. Thêm video và câu hỏi: câu không có đáp án (để hiệu chỉnh `min_vector_score`), câu về đoạn code OCR đọc sai
 5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2): đã xong (#40)
 6. Tách `web/user/app.js` và `web/admin/admin.js` (cần thử tay trên trình duyệt); trang người học còn ghi cứng 500 ký tự
 7. CI chạy test tự động trên GitHub: đã xong (#38, GitHub Actions, khoảng 1 phút mỗi lần)
-8. Job và phiên admin không mất khi khởi động lại server: PR #42 chờ gộp (SQLite riêng, phiên gắn với mật khẩu admin, job dở thành lỗi để thử lại)
-9. Nút 👍/👎 cho câu trả lời của người học (route mới `/api/feedback`, ghi vào `docs/ACCESS_MATRIX.md`), không lưu IP
+8. Job và phiên admin không mất khi khởi động lại server: đã xong (#42)
+9. Nút 👍/👎 cho câu trả lời của người học: đã xong (#48)
 10. Giới hạn dung lượng `data/audit.jsonl`: đã xong (#39)
+11. Câu hỏi theo mốc thời gian: nút "Hỏi về đoạn đang xem" chỉ chèn chữ "Tại 36:59: " vào câu hỏi (`web/user/app.js:1125`, `:1967`), server không đọc mốc, nên câu như "Tại 36:59: đến đoạn 1:04:48 là đang làm gì" trả "không có trong nguồn" (chủ dự án gặp 2026-12-05). Cần đọc mốc (một mốc hoặc khoảng) và lấy đoạn theo thời gian của video đang chọn; chờ duyệt kế hoạch
 
 Mục 7–10 lấy từ nhánh cũ `feat/vskr-hardening` (2026-11-14). Phần còn lại của nhánh đó đã được làm lại trong `main`; code của nhánh viết cho cấu trúc thư mục cũ nên không dùng lại được, phải viết lại. Nhánh đã xoá ngày 2026-12-04 (commit `010519f`).
 

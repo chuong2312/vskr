@@ -1122,8 +1122,11 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
   }
   const previousDraftKey = currentDraftKey();
   const retryTurn = options.retryTurn || null;
-  if (state.segmentContext && question && !question.startsWith("Tại ")) {
-    question = `Tại ${formatTime(state.segmentContext)}: ${question}`;
+  // Mốc của "Hỏi về đoạn đang xem" gửi kèm dạng số giây (time_from) để server lấy đúng đoạn quanh mốc; chữ
+  // "Tại mm:ss: " vẫn nằm trong câu hỏi cho lịch sử dễ đọc.
+  const segmentTime = state.segmentContext;
+  if (segmentTime !== null && question && !question.startsWith("Tại ")) {
+    question = `Tại ${formatTime(segmentTime)}: ${question}`;
   }
   state.segmentContext = null;
   clearRetry();
@@ -1154,6 +1157,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
         source_id: state.conversationSource.source_id,
         source_type: state.conversationSource.source_type,
         project_id: state.currentProjectId,
+        ...(segmentTime !== null ? { time_from: Math.floor(segmentTime) } : {}),
       }),
     });
     if (result.conversation_id) {

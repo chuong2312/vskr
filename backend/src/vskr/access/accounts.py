@@ -681,8 +681,9 @@ def set_feedback(user_id: str, turn_id: str, rating: int) -> int:
 def list_feedback(rating: int, limit: int | None = 50, offset: int = 0) -> dict:
     """Các lượt bị đánh giá ``rating`` (1 hoặc -1) cho trang admin và script xuất nháp, mới nhất trước.
 
-    Chỉ trả câu hỏi, câu trả lời, nguồn rút gọn và thời điểm; cố ý KHÔNG trả user_id, conversation_id hay
-    turn_id để admin không biết ai đã bấm. ``limit=None`` là lấy hết.
+    Chỉ trả câu hỏi, câu trả lời, nguồn rút gọn và ngày đánh giá; cố ý KHÔNG trả user_id, conversation_id hay
+    turn_id để admin không biết ai đã bấm. Thời điểm chỉ lấy tới ngày (``rated_on``, giờ máy chủ), vì giờ phút
+    giây có thể đối chiếu với lúc một người học đang dùng mà đoán ra người bấm. ``limit=None`` là lấy hết.
     """
     if rating not in (-1, 1):
         raise HTTPException(422, "Đánh giá không hợp lệ.")
@@ -701,7 +702,8 @@ def list_feedback(rating: int, limit: int | None = 50, offset: int = 0) -> dict:
         sources = [{key: source[key] for key in ("n", "source_type", "title", "label") if key in source}
                    for source in json.loads(row["sources_json"])]
         items.append({"question": row["question"], "answer": row["answer"], "found": bool(row["found"]),
-                      "sources": sources, "rating": row["rating"], "updated_at": row["updated_at"]})
+                      "sources": sources, "rating": row["rating"],
+                      "rated_on": time.strftime("%Y-%m-%d", time.localtime(row["updated_at"]))})
     return {"total": total, "items": items}
 
 

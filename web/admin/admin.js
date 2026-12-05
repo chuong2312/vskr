@@ -232,8 +232,7 @@ async function loadFeedback() {
     for (const item of data.items) {
       const row = document.createElement("tr");
       const sources = (item.sources || []).map((source) => `${source.title || "Nguồn"}${source.label ? ` (${source.label})` : ""}`).join("; ");
-      const time = Number(item.updated_at);
-      row.innerHTML = `<td>${Number.isFinite(time) ? esc(new Date(time * 1000).toLocaleString("vi-VN")) : "—"}</td><td>${esc(item.question)}</td><td>${esc(item.answer)}</td><td>${esc(sources || "—")}</td>`;
+      row.innerHTML = `<td>${esc(item.rated_on || "—")}</td><td>${esc(item.question)}</td><td>${esc(item.answer)}</td><td>${esc(sources || "—")}</td>`;
       tbody.append(row);
     }
     if (!data.items.length) tbody.innerHTML = '<tr><td colspan="4">Chưa có phản hồi nào.</td></tr>';

@@ -79,7 +79,7 @@ def feedback(rating: int = Query(default=-1), limit: int = Query(default=50, ge=
              offset: int = Query(default=0, ge=0)):
     """Các lượt người học đánh giá 👎 (``rating=-1``, mặc định) hoặc 👍 (``rating=1``), chỉ đọc, có phân trang.
 
-    Kèm câu hỏi, câu trả lời rút gọn (600 ký tự), nguồn và thời gian; không có thông tin nhận dạng người bấm.
+    Kèm câu hỏi, câu trả lời rút gọn (600 ký tự), nguồn và ngày đánh giá; không có thông tin nhận dạng người bấm.
     """
     if rating not in (-1, 1):
         raise HTTPException(422, "rating phải là 1 hoặc -1.")

@@ -47,6 +47,15 @@ class TestExportFeedbackDrafts(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*.jsonl")),
                          ["eval/drafts/feedback-2026-12-05.jsonl"])
 
+    def test_second_export_on_the_same_day_does_not_overwrite(self):
+        self.rate("exp-e", "Câu thứ nhất?", -1)
+        first = export.write_drafts("2026-12-05")
+        first.write_text('{"note": "chủ dự án đã sửa tay"}\n', encoding="utf-8")
+        second = export.write_drafts("2026-12-05")
+        self.assertEqual(second.name, "feedback-2026-12-05-2.jsonl")
+        self.assertIn("đã sửa tay", first.read_text(encoding="utf-8"))
+        self.assertEqual(export.write_drafts("2026-12-05").name, "feedback-2026-12-05-3.jsonl")
+
     def test_no_down_votes_writes_nothing(self):
         self.rate("exp-d", "Câu được khen", 1)
         self.assertIsNone(export.write_drafts("2026-12-05"))

@@ -102,6 +102,18 @@ class TestFeedbackStore(FeedbackTestBase):
         self.assertEqual((turn["turn_id"], turn["rating"]), (turn_id, 1))
 
 
+class TestFeedbackMigration(FeedbackTestBase):
+    def test_existing_database_without_feedback_table_gets_it(self):
+        """DB tạo trước khi có tính năng (chưa có bảng answer_feedback) vẫn dùng được, lượt cũ vẫn được bấm."""
+        user_id, turn_id, _ = self.make_turn("fb-old-db")
+        db = sqlite3.connect(Path(self.data_dir.name) / "accounts.sqlite3")
+        db.execute("DROP TABLE answer_feedback")
+        db.commit()
+        db.close()
+        accounts.set_feedback(user_id, turn_id, -1)
+        self.assertEqual(self.rows(), [(turn_id, -1)])
+
+
 class TestFeedbackRoute(FeedbackTestBase):
     def learner_headers(self, registered):
         return {**ORIGIN, "X-CSRF-Token": registered["csrf_token"]}
@@ -122,6 +134,19 @@ class TestFeedbackRoute(FeedbackTestBase):
             self.assertEqual(self.rows(), [(turn_id, -1)])
             client.put("/api/feedback", json={"turn_id": turn_id, "rating": 0}, headers=headers)
             self.assertEqual(self.rows(), [])
+
+    def test_ask_returns_turn_id_that_can_be_rated(self):
+        fake = {"answer": "Dựa trên bài giảng [1].", "found": True, "cited": True, "sources": []}
+        with mock.patch("vskr.api.public.handlers.ask.ask", return_value=fake), \
+                ASGITestClient(app, authenticated_learner=False) as client:
+            registered = self.register(client, "fb-ask")
+            headers = self.learner_headers(registered)
+            answer = client.post("/api/ask", json={"question": "Hỏi bài"}, headers=headers)
+            self.assertEqual(answer.status_code, 200, answer.text)
+            turn_id = answer.json()["turn_id"]
+            rated = client.put("/api/feedback", json={"turn_id": turn_id, "rating": -1}, headers=headers)
+        self.assertEqual(rated.status_code, 200, rated.text)
+        self.assertEqual(self.rows(), [(turn_id, -1)])
 
     def test_other_learners_turn_is_404_over_http(self):
         _, turn_id, _ = self.make_turn("fb-victim")
@@ -203,6 +228,33 @@ class TestAdminFeedback(FeedbackTestBase):
         raw = down.text
         for forbidden in (user_id, turn_id, conversation_id, "user_id", "conversation_id", "turn_id"):
             self.assertNotIn(forbidden, raw)
+
+    def admin_client(self):
+        client = ASGITestClient(app, authenticated_learner=False)
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        login = client.post("/api/auth/login", json={"username": "test-admin", "password": ADMIN_PASSWORD},
+                            headers=ORIGIN)
+        self.assertEqual(login.status_code, 200, login.text)
+        return client
+
+    def test_admin_sees_only_the_rating_day(self):
+        user_id, turn_id, _ = self.make_turn("fb-admin-day")
+        accounts.set_feedback(user_id, turn_id, -1)
+        item = self.admin_client().get("/api/admin/feedback").json()["items"][0]
+        self.assertRegex(item["rated_on"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertNotIn("updated_at", item)
+        self.assertNotIn("created_at", item)
+
+    def test_admin_pagination_is_bounded(self):
+        for n in range(3):
+            user_id, turn_id, _ = self.make_turn(f"fb-page-{n}")
+            accounts.set_feedback(user_id, turn_id, -1)
+        client = self.admin_client()
+        for query in ("limit=0", "limit=201", "offset=-1"):
+            self.assertEqual(client.get(f"/api/admin/feedback?{query}").status_code, 422, query)
+        page = client.get("/api/admin/feedback?limit=2&offset=2").json()
+        self.assertEqual((page["total"], len(page["items"])), (3, 1))
 
     def test_learner_and_anonymous_cannot_read_admin_feedback(self):
         with ASGITestClient(app, authenticated_learner=False) as client:

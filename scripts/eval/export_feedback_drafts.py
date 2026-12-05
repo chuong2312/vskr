@@ -2,7 +2,8 @@
 
     python scripts/eval/export_feedback_drafts.py [--date YYYY-MM-DD]
 
-Ghi ``data/eval/drafts/feedback-YYYY-MM-DD.jsonl``, mỗi dòng ``{id, question, status: "draft", source:
+Ghi ``data/eval/drafts/feedback-YYYY-MM-DD.jsonl`` (đã có tệp đó thì ghi ``feedback-YYYY-MM-DD-2.jsonl``, ``-3``…,
+không ghi đè bản nháp chủ dự án có thể đã sửa tay), mỗi dòng ``{id, question, status: "draft", source:
 "feedback", retrieved}``. Không có trường nhận dạng (user_id, conversation_id, turn_id), vì admin cũng
 không được biết ai đã bấm. Câu hỏi trùng nhau chỉ giữ một dòng. Script KHÔNG BAO GIỜ ghi
 ``data/eval/questions.jsonl``: nháp chưa có mục ``relevant`` và phải được duyệt tay trước khi đưa vào bộ
@@ -50,7 +51,10 @@ def write_drafts(day: str | None = None) -> Path | None:
         return None
     folder = data_dir(load_config()) / "eval" / "drafts"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"feedback-{day or date.today().isoformat()}.jsonl"
+    day = day or date.today().isoformat()
+    path, n = folder / f"feedback-{day}.jsonl", 2
+    while path.exists():  # không ghi đè bản nháp đã có
+        path, n = folder / f"feedback-{day}-{n}.jsonl", n + 1
     path.write_text("".join(json.dumps(draft, ensure_ascii=False) + "\n" for draft in drafts), encoding="utf-8")
     return path
 

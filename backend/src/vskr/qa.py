@@ -6,6 +6,7 @@ import math
 import re
 
 from .retrieval.bm25 import tokenize
+from .util import fmt_time
 
 NOT_FOUND = "Không tìm thấy thông tin này trong video."
 
@@ -190,7 +191,28 @@ def _pack_extract(question, texts, remaining, term_weights=None):
     return bodies, truncated
 
 
-def build_messages(question, hits, *, num_ctx=4096, packing="extract", term_weights=None):
+def build_time_note(start, end=None, code_ranges=()):
+    """Ghi chú hệ thống gửi kèm khi câu hỏi nhắc tới mốc hoặc khoảng thời gian của video đang chọn.
+
+    ``end`` là ``None`` thì hỏi về một mốc, ngược lại là khoảng ``[start, end]``. ``code_ranges`` là các khoảng
+    ``(a, b)`` giây của màn hình code trong khoảng đó (có thể rỗng). Ghi chú chỉ giúp mô hình hiểu bối cảnh; nó
+    không phải nguồn đánh số nên không được trích dẫn.
+    """
+    if end is None:
+        note = (f"Người hỏi đang hỏi về thời điểm {fmt_time(start)} của video. Các nguồn bên dưới là các đoạn nằm "
+                "quanh thời điểm đó; hãy trả lời dựa trên chúng.")
+    else:
+        note = (f"Người hỏi muốn biết giảng viên đang làm gì trong khoảng {fmt_time(start)}-{fmt_time(end)} của video. "
+                "Các nguồn bên dưới là các mẩu theo thứ tự thời gian của khoảng đó (khoảng dài thì chỉ là các mẩu "
+                "rải đều, không liệt kê hết). Hãy tóm tắt diễn biến theo thứ tự thời gian, dựa trên các nguồn.")
+        if code_ranges:
+            spans = ", ".join(f"{fmt_time(a)}-{fmt_time(b)}" for a, b in code_ranges)
+            note += f" Các lúc giảng viên đang ở màn hình code trong khoảng này: {spans}."
+    return ("GHI CHÚ CỦA HỆ THỐNG (không phải nguồn, không trích dẫn, không chép mốc thời gian vào câu trả lời; "
+            "vẫn kèm số nguồn [n]): " + note)
+
+
+def build_messages(question, hits, *, num_ctx=4096, packing="extract", term_weights=None, note=None):
     """Dựng tin nhắn system + user cho LLM từ câu hỏi và các đoạn nguồn.
 
     Câu hỏi và nguồn được escape và bọc trong khối "UNTRUSTED" để chống chèn lệnh vào prompt.
@@ -198,7 +220,8 @@ def build_messages(question, hits, *, num_ctx=4096, packing="extract", term_weig
     ném ``ValueError`` nếu phần cố định đã vượt ngân sách. ``packing`` chọn cách thu gọn:
     ``extract`` (mỗi nguồn một phần ngang nhau, giữ mẩu chứa từ của câu hỏi, chỗ lược ghi "…")
     hoặc ``prefix`` (cách cũ: cắt đuôi, các nguồn phía sau có thể bị bỏ hẳn). ``term_weights`` là IDF
-    dùng để chấm điểm mẩu khi rút gọn (xem ``_pack_extract``).
+    dùng để chấm điểm mẩu khi rút gọn (xem ``_pack_extract``). ``note`` (nếu có) là ghi chú của hệ thống, đặt
+    giữa khối nguồn và câu hỏi, ngoài khối "UNTRUSTED" và được trừ vào ngân sách của các nguồn.
     """
     if packing not in CONTEXT_PACKING_MODES:
         raise ValueError(f"llm.context_packing không hợp lệ: {packing!r} (chọn extract hoặc prefix)")
@@ -209,7 +232,8 @@ def build_messages(question, hits, *, num_ctx=4096, packing="extract", term_weig
     context_tokens = max(1, int(num_ctx))
     output_reserve = min(512, max(32, context_tokens // 4))
     char_budget = (context_tokens - output_reserve) * 2
-    fixed_chars = len(SYSTEM_PROMPT) + len(source_start) + len(source_end) + len(question_block)
+    note_block = f"\n\n{note}" if note else ""
+    fixed_chars = len(SYSTEM_PROMPT) + len(source_start) + len(source_end) + len(question_block) + len(note_block)
     source_overhead = sum(len(f"<source id=\"{i}\">\n[Nguồn {i}]\n\n</source>")
                           for i in range(1, len(hits) + 1)) + max(0, len(hits) - 1) * 2
     remaining = char_budget - fixed_chars - source_overhead
@@ -226,7 +250,7 @@ def build_messages(question, hits, *, num_ctx=4096, packing="extract", term_weig
               for i, body in enumerate(bodies, start=1) if body]
     if truncated:
         logging.warning("Truncated RAG context (%s) to fit configured num_ctx=%s", packing, context_tokens)
-    user = source_start + "\n\n".join(blocks) + source_end + question_block
+    user = source_start + "\n\n".join(blocks) + source_end + note_block + question_block
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": user},
@@ -314,13 +338,13 @@ def call_ollama(lcfg, messages):
     return r.json()["message"]["content"]
 
 
-def answer_question(question, hits, lcfg, *, term_weights=None):
+def answer_question(question, hits, lcfg, *, term_weights=None, note=None):
     """Trả về {answer, found, cited, no_sources, source_ns}.
     source_ns: danh sách số nguồn (1-based) cần hiển thị; cited=False nghĩa là mô hình không dẫn nguồn."""
     if not hits:
         return {"answer": NOT_FOUND, "found": False, "cited": False, "no_sources": True, "source_ns": []}
     messages = build_messages(question, hits, num_ctx=lcfg.get("num_ctx", 4096),
-                              packing=lcfg.get("context_packing", "extract"), term_weights=term_weights)
+                              packing=lcfg.get("context_packing", "extract"), term_weights=term_weights, note=note)
     raw = call_ollama(lcfg, messages)
     text = strip_think(raw)
     if is_not_found(text):

@@ -108,6 +108,49 @@ class Retriever:
                 hits = [{**hits[i], "fused_score": hits[i]["score"], "score": scores[i]} for i in order]
         return hits[:top_k]
 
+    def search_time(self, query, video_id, start, end=None, top_k=None, allowed_sources=None):
+        """Lấy đoạn của một video theo mốc thời gian, không dùng tìm kiếm toàn chỉ mục.
+
+        Chỉ xét đoạn của ``video_id`` mà người hỏi được xem (``allowed_sources``; ``video_id`` không nằm trong
+        đó thì trả rỗng) và giao với vùng thời gian. Trả ``[{"idx", "score", "chunk"}, ...]``.
+
+        - Một mốc (``end`` là ``None``): vùng là ``[start - W, start + W]`` với ``W = retrieval.time_window_s``;
+          xếp các đoạn trong vùng theo điểm hybrid (RRF của vector và BM25) của ``query`` rồi lấy ``top_k``.
+          Vector chấm mọi đoạn trong vùng nên luôn có thứ hạng; không cần xếp theo khoảng cách tới mốc.
+        - Khoảng ``[start, end]``: các đoạn giao với khoảng, theo thứ tự thời gian. Nhiều hơn ``top_k`` thì
+          lấy ``top_k`` đoạn rải đều theo thời gian (luôn có đoạn đầu và đoạn cuối).
+        """
+        top_k = top_k or self.cfg.get("top_k", 5)
+        idx = self.index
+        allowed_mask = self._allowed_mask(allowed_sources)
+        point = end is None
+        if point:
+            window = float(self.cfg["time_window_s"])
+            lo, hi = start - window, start + window
+        else:
+            lo, hi = start, end
+        cands = [
+            i for i, chunk in enumerate(idx.chunks)
+            if chunk.get("video_id") == video_id
+            and (allowed_mask is None or allowed_mask[i])
+            and chunk["end"] > lo and chunk["start"] < hi
+        ]
+        if not cands:
+            return []
+        if not point:
+            cands.sort(key=lambda i: (idx.chunks[i]["start"], i))
+            if len(cands) > top_k:
+                last = len(cands) - 1
+                cands = [cands[round(n * last / (top_k - 1))] if top_k > 1 else cands[last // 2] for n in range(top_k)]
+            return [{"idx": i, "score": 0.0, "chunk": idx.chunks[i]} for i in cands]
+        q = self.embedder.encode_query(query)
+        vec = idx.vectors @ q
+        vr = sorted(cands, key=lambda i: -float(vec[i]))
+        bm = np.array(idx.bm25.scores(tokenize(query), allowed_docs=None))
+        br = [i for i in sorted(cands, key=lambda i: -float(bm[i])) if bm[i] > 0]
+        fused = rrf_fuse([vr, br], k=self.cfg.get("rrf_k", 60))
+        return [{"idx": i, "score": float(sc), "chunk": idx.chunks[i]} for i, sc in fused[:top_k]]
+
     def _search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None):
         """Trả về tối đa ``top_k`` đoạn tốt nhất: ``[{"idx", "score", "chunk"}, ...]``, tốt nhất trước.
 

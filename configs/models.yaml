@@ -161,6 +161,9 @@ retrieval:
   top_k: 5
   candidate_k: 20
   rrf_k: 60
+  time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
+  time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
+  time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng
   min_vector_score: null     # ví dụ 0.80; để null cho đến khi bạn tự đo phân bố điểm
   # Xếp hạng lại bằng cross-encoder (mặc định tắt). Bật thì lấy `candidates` đoạn sau khi hợp nhất
   # (đã lọc theo quyền xem), chấm lại theo (câu hỏi, đoạn) rồi trả về top_k. Model nạp lười, chạy

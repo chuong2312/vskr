@@ -7,8 +7,9 @@ import time
 
 from .retrieval import index as index_mod
 from .retrieval.embedder import Embedder
-from .qa import answer_question
+from .qa import answer_question, build_time_note
 from .retrieval.retriever import Retriever
+from .retrieval.time_query import code_screen_ranges, parse_time_query
 from .util import fmt_time, source_link
 from .access.visibility import is_visible
 
@@ -68,14 +69,44 @@ class Service:
             for m in self.meta.values()
         ]
 
+    def _time_window(self, question, video_id, time_from, time_to):
+        """``(start, end, câu để xếp hạng)`` nếu câu hỏi có mốc áp dụng được cho ``video_id``, ngược lại ``None``."""
+        if not video_id or video_id not in self.meta:
+            return None
+        parsed = parse_time_query(question)
+        if parsed is not None and parsed.end is not None:
+            start, end = parsed.start, parsed.end
+        elif time_from is not None:
+            start, end = float(time_from), None if time_to is None else float(time_to)
+        elif parsed is not None:
+            start, end = parsed.start, None
+        else:
+            return None
+        video_end = max((c["end"] for c in self.index.chunks if c.get("video_id") == video_id), default=0)
+        if start >= video_end:
+            return None
+        if end is not None:
+            end = min(end, float(video_end))
+            if end <= start:
+                end = None
+        return start, end, parsed.rest if parsed is not None else question
+
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
-            shared_only=False, allowed_sources=None, project_id=None, admin=False):
+            shared_only=False, allowed_sources=None, project_id=None, admin=False,
+            time_video_id=None, time_from=None, time_to=None):
         """Tìm nguồn rồi gọi LLM trả lời, chỉ trên những nguồn người hỏi được phép xem.
 
         Nguồn được lọc theo quyền xem (``owner_id``, ``shared_only``, ``admin``) và theo ``project_id``
         nếu có. ``llm_lock`` là khoá GPU dùng chung: chờ quá ``lock_timeout`` giây thì ném
         ``ModelBusyError``. Trả về câu trả lời, danh sách nguồn kèm link tới đúng mốc thời gian/mục,
         và thời gian của từng bước.
+
+        ``time_video_id`` là video người hỏi đang chọn (chỉ truyền khi phạm vi là đúng một video). Khi có, câu hỏi
+        được đọc mốc thời gian (``time_query.parse_time_query``) cùng ``time_from``/``time_to`` do giao diện gửi:
+        khoảng gõ trong câu thắng, rồi tới trường ``time_*``, rồi mốc đơn gõ trong câu. Có mốc thì đoạn được lấy
+        theo thời gian (``Retriever.search_time``, vẫn qua ``allowed_sources``) thay vì tìm toàn chỉ mục, và yêu
+        cầu gửi LLM có thêm ghi chú về khoảng đó. Mốc bắt đầu vượt độ dài video thì bỏ qua (hành vi cũ); mốc kết
+        thúc vượt thì kẹp về cuối video.
         """
         t0 = time.time()
         retriever = self.retriever
@@ -99,13 +130,24 @@ class Service:
             allowed_sources = visible_sources
         else:
             allowed_sources = set(allowed_sources) & visible_sources
-        hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
+        window = self._time_window(question, time_video_id, time_from, time_to)
+        note = None
+        if window is None:
+            hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
+        else:
+            start, end, rank_query = window
+            hits = retriever.search_time(rank_query, time_video_id, start, end, allowed_sources=allowed_sources)
+            ranges = []
+            if end is not None:
+                ranges = code_screen_ranges(self.cfg, time_video_id, start, end,
+                                            int(self.cfg["retrieval"]["time_max_code_ranges"]))
+            note = build_time_note(start, end, ranges)
         t1 = time.time()
         if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
             raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")
         try:
             # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
-            res = answer_question(question, hits, self.cfg["llm"], term_weights=retriever.index.bm25.idf)
+            res = answer_question(question, hits, self.cfg["llm"], term_weights=retriever.index.bm25.idf, note=note)
         finally:
             if llm_lock is not None:
                 llm_lock.release()
@@ -149,5 +191,6 @@ class Service:
             "sources": sources,
             "matched_concepts": sorted({term for hit in hits for term in hit.get("matched_concepts", [])}),
             "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
+            "time_window": None if window is None else {"start": window[0], "end": window[1]},
             "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2)},
         }

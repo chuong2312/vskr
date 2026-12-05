@@ -640,6 +640,9 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
         }
         if no_sources is not None:
             response["no_sources"] = bool(no_sources)
+        if result.get("notice"):
+            # Lời nhắc của hệ thống (vd. khoảng quá dài), không phải "không tìm thấy": giao diện không thêm ghi chú thiếu nguồn.
+            response["notice"] = True
         if user.get("user_id"):
             try:
                 saved = accounts.save_exchange(

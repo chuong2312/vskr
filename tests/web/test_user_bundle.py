@@ -75,6 +75,11 @@ class TestUserBundle(unittest.TestCase):
         self.assertIn("const segmentTime = state.segmentContext;", app)
         self.assertIn("time_from: Math.floor(segmentTime)", app)
         self.assertIn("`Tại ${formatTime(segmentTime)}: ${question}`", app)  # chữ vẫn giữ để lịch sử dễ đọc
+        # Đổi sang nguồn khác thì mốc của video cũ bị bỏ, không gửi nhầm time_from.
+        start = app.index("function setConversationSource(")
+        body = app[start:app.index("\n}\n", start)]
+        self.assertIn("state.conversationSource?.source_id !== source.source_id) state.segmentContext = null;", body)
+        self.assertLess(body.index("state.segmentContext = null"), body.index("state.conversationSource = source;"))
 
     def test_user_pwa_shell_is_public_and_does_not_cache_api_or_video(self):
         data_dir = tempfile.TemporaryDirectory()

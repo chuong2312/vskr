@@ -46,6 +46,8 @@ function currentPlaybackTime() {
 }
 
 function setConversationSource(source = { source_id: null, source_type: "library", title: "Cả thư viện" }) {
+  // Mốc "Hỏi về đoạn đang xem" thuộc video cũ; đổi nguồn thì bỏ để không gửi nhầm time_from cho nguồn mới.
+  if (state.conversationSource?.source_id !== source.source_id) state.segmentContext = null;
   state.conversationSource = source;
   const chip = $("#conversation-source-chip");
   chip.textContent = source.source_type === "library" ? "Cả thư viện ▾" : `📹 ${source.title} ▾`;

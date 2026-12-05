@@ -178,7 +178,8 @@ def summarize_windows(windows, lcfg, rcfg, cache, stats):
     out = []
     stats.windows = len(windows)
     for n, w in enumerate(windows, start=1):
-        key = ("leaf", lcfg["model"], PROMPT_VERSION, int(lcfg["num_ctx"]), tuple(c["chunk_id"] for c in w.chunks))
+        key = ("leaf", lcfg["model"], PROMPT_VERSION, int(lcfg["num_ctx"]), lcfg.get("request_num_ctx"),
+               tuple(c["chunk_id"] for c in w.chunks))
         t = time.time()
         text = _summarize(build_map_messages(w.start, w.end, w.bodies), lcfg, rcfg, key, cache, stats)
         spent = time.time() - t
@@ -199,30 +200,28 @@ def summaries_fit(question, summaries, num_ctx, note):
 
 
 def merge_until_fit(question, summaries, lcfg, rcfg, cache, stats, note):
-    """Gộp tầng: khi các bản tóm tắt chưa vừa ngân sách, tóm tắt từng nhóm bản liền nhau thành một bản mới.
+    """Gộp tầng: khi các bản tóm tắt chưa vừa ngân sách, tóm tắt từng **cặp** bản liền nhau thành một bản mới.
 
-    Dừng khi vừa, khi chỉ còn một bản, hoặc khi một tầng không làm số bản giảm (khi đó ``qa.build_messages`` sẽ
-    rút gọn nốt).
+    Gộp từng cặp (không gom tới đầy ngân sách) để giữ nhiều nguồn và link mốc chi tiết hơn: đo 2026-12-05, gom tới
+    đầy ngân sách làm khoảng 28 phút còn 2 nguồn (mỗi nguồn ~14 phút); BooookScore cũng ghi nhận gộp to thì mất chi
+    tiết. Bản lẻ cuối tầng được giữ nguyên, không tốn lần gọi. Dừng khi vừa, khi chỉ còn một bản, hoặc khi một tầng
+    không làm số bản giảm (khi đó ``qa.build_messages`` sẽ rút gọn nốt).
     """
     num_ctx = int(lcfg["num_ctx"])
-    budget = body_budget(num_ctx)
     while len(summaries) > 1 and not summaries_fit(question, summaries, num_ctx, note):
-        groups, cur = [], []
-        for s in summaries:
-            body = _label(s.start, s.end) + html.escape(s.text, quote=True)
-            if len(cur) >= 2 and _join_len([b for _, b in cur] + [body]) > budget:
-                groups.append(cur)
-                cur = []
-            cur.append((s, body))
-        groups.append(cur)
+        bodies = [(s, _label(s.start, s.end) + html.escape(s.text, quote=True)) for s in summaries]
+        groups = [bodies[i:i + 2] for i in range(0, len(bodies), 2)]
         if len(groups) >= len(summaries):
             break
         stats.levels += 1
         merged, group_empty = [], []
         for n, group in enumerate(groups, start=1):
             first, last = group[0][0], group[-1][0]
+            if len(group) == 1:  # bản lẻ cuối tầng: giữ nguyên
+                merged.append(first)
+                continue
             digest = hashlib.sha1("\n".join(s.text for s, _ in group).encode()).hexdigest()
-            key = ("merge", lcfg["model"], PROMPT_VERSION, num_ctx, digest)
+            key = ("merge", lcfg["model"], PROMPT_VERSION, num_ctx, lcfg.get("request_num_ctx"), digest)
             t = time.time()
             text = _summarize(build_map_messages(first.start, last.end, [b for _, b in group]), lcfg, rcfg, key,
                               cache, stats)

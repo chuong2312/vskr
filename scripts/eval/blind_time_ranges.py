@@ -13,12 +13,16 @@ quả do bản cũ của ``eval_time_ranges.py`` ghi (một lần ở cuối, m�
 """
 import argparse
 import json
+import re
 import random
 import sys
 from pathlib import Path
 
 MODES = ("sample", "map_reduce")
 SUMMARY_PREFIX = "Tóm tắt tự động"
+# Số trích dẫn lộ chế độ (sample chỉ có [1]..[top_k], map-reduce có thể có [7], [12]) nên bị bỏ; người chấm không có
+# danh sách nguồn nên cũng không chấm trích dẫn.
+_CITATION = re.compile(r"\s*\[\s*(?:Nguồn\s*)?\d+(?:\s*[,;]\s*(?:Nguồn\s*)?\d+)*\s*\]", re.IGNORECASE)
 
 
 def read_jsonl(path):
@@ -27,11 +31,11 @@ def read_jsonl(path):
 
 
 def clean_answer(text):
-    """Chỉ giữ chữ câu trả lời: bỏ tiền tố "Tóm tắt tự động" (kèm dấu hai chấm) nếu nằm đầu."""
+    """Chỉ giữ chữ câu trả lời: bỏ tiền tố "Tóm tắt tự động" (kèm dấu hai chấm) nếu nằm đầu và bỏ số trích dẫn [n]."""
     text = str(text).strip()
     if text.startswith(SUMMARY_PREFIX):
         text = text[len(SUMMARY_PREFIX):].lstrip(" :：").lstrip()
-    return text
+    return _CITATION.sub("", text).strip()
 
 
 def range_chunks(chunks, video_id, window):

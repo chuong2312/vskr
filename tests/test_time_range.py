@@ -72,6 +72,16 @@ class TestPlanWindows(unittest.TestCase):
         self.assertIn("tối đa khoảng 20 phút", message)
 
 
+class TestChunksFit(unittest.TestCase):
+    def test_fit_counts_escaped_text_like_build_messages(self):
+        note = "Ghi chú."
+        left = qa.source_chars_left(QUESTION, 1, 4096, note)
+        plain = [{"text": "a" * (left // 2)}]
+        markup = [{"text": "<" * (left // 2)}]   # escape thành "&lt;" dài gấp 4
+        self.assertTrue(time_range.chunks_fit(QUESTION, plain, 4096, note))
+        self.assertFalse(time_range.chunks_fit(QUESTION, markup, 4096, note))
+
+
 class TestCallOllamaWindow(unittest.TestCase):
     def test_request_num_ctx_only_changes_the_window_sent_to_ollama(self):
         response = mock.Mock(status_code=200, text="")
@@ -290,6 +300,15 @@ class TestMapReduceService(unittest.TestCase):
         self.assertFalse(any(s["text"].startswith("Tóm tắt tự động") for s in result["sources"]))
         self.assertNotIn("bản tóm tắt tự động", self.reduce_calls[0][1]["content"])
 
+    def test_sample_fallback_keeps_the_viewer_mask_and_the_range_window(self):
+        self.summary_text = ""
+        real = self.service.retriever.search_time
+        with mock.patch.object(self.service.retriever, "search_time", side_effect=real) as search:
+            self._ask()
+        self.assertEqual(search.call_args.kwargs["allowed_sources"], {"pub"})
+        wanted = int(self.cfg["retrieval"]["time_map_num_ctx"])
+        self.assertEqual(self.llm_cfgs[-1].get("request_num_ctx"), wanted)  # không đổi cửa sổ giữa map và trả lời
+
     def test_range_calls_send_the_larger_window_but_budgets_follow_llm_num_ctx(self):
         windows = self._expected_windows(end=1200)  # chia theo SMALL_CTX, không theo time_map_num_ctx
         self._ask("Tại 05:00: đến đoạn 20:00 là đang làm gì")
@@ -356,6 +375,13 @@ class TestMapReduceService(unittest.TestCase):
         self.assertGreater(result["timing"]["merge_levels"], 0)
         self.assertGreater(len(self.map_calls), len(windows))
         self.assertLess(len(result["sources"]), len(windows))
+        # Gộp từng cặp: mỗi tầng gọi n // 2 lần, bản lẻ giữ nguyên, còn ceil(n / 2) bản.
+        n, merge_calls = len(windows), 0
+        for _ in range(result["timing"]["merge_levels"]):
+            merge_calls, n = merge_calls + n // 2, (n + 1) // 2
+        # Bản tóm tắt giả giống nhau nên các cặp trùng khoá bộ đệm: tính cả lần gọi thật lẫn lần lấy từ bộ đệm.
+        self.assertEqual(len(self.map_calls) - len(windows) + result["timing"]["cached"], merge_calls)
+        self.assertEqual(len(result["sources"]), n)
         prompt = self.reduce_calls[0]
         self.assertLessEqual(sum(len(m["content"]) for m in prompt), qa.context_char_budget(SMALL_CTX))
         self.assertNotIn("…", prompt[1]["content"])   # vừa ngân sách nên không bị rút gọn nữa

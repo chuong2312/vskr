@@ -246,6 +246,7 @@ class Service:
                                                  allowed_sources=allowed_sources)
                     nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
                     note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
+                    answer_lcfg = self._range_llm_cfg()  # cùng cửa sổ với map để Ollama không nạp lại model
                     extra_timing["fallback"] = "sample"
             if res is None:
                 # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.

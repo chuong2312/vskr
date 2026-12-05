@@ -51,6 +51,11 @@ class TestBlindTimeRanges(unittest.TestCase):
             for label, mode in key[row["id"]].items():
                 self.assertEqual(row["answers"][label], f"trả lời {TAGS[mode]} {row['id']}")
 
+    def test_citation_numbers_are_removed_because_they_reveal_the_mode(self):
+        self.assertEqual(script.clean_answer("Mở đầu [1]. Sau đó viết truy vấn [7], [Nguồn 2, 12]."),
+                         "Mở đầu. Sau đó viết truy vấn,.")
+        self.assertEqual(script.clean_answer("Tóm tắt tự động: Giảng về chỉ mục [3]"), "Giảng về chỉ mục")
+
     def test_source_chunks_are_the_original_text_of_the_range_in_time_order(self):
         rows, _ = script.build(result_rows(), QUESTIONS, CHUNKS)
         self.assertEqual([c["text"] for c in rows[0]["source_chunks"]], ["đoạn một", "đoạn hai"])

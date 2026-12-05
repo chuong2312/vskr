@@ -192,10 +192,12 @@ def _pack_extract(question, texts, remaining, term_weights=None):
     return bodies, truncated
 
 
-def build_time_note(start, end=None, code_ranges=(), nearby=False, summarized=False):
+def build_time_note(start, end=None, code_ranges=(), nearby=False, summarized=False, missing=(), complete=False):
     """Ghi chú hệ thống gửi kèm khi câu hỏi nhắc tới mốc hoặc khoảng thời gian của video đang chọn.
 
-    ``summarized`` là ``True`` khi các nguồn là bản tóm tắt tự động phủ cả khoảng (xem ``time_range``).
+    ``summarized`` là ``True`` khi các nguồn là bản tóm tắt tự động phủ cả khoảng (xem ``time_range``); ``missing``
+    là các khoảng ``(a, b)`` giây không có bản tóm tắt (tóm tắt thất bại), được nói rõ trong ghi chú.
+    ``complete`` là ``True`` khi các nguồn là TOÀN BỘ các đoạn của khoảng (khoảng đủ ngắn để đưa nguyên văn).
     ``end`` là ``None`` thì hỏi về một mốc, ngược lại là khoảng ``[start, end]``. ``code_ranges`` là các khoảng
     ``(a, b)`` giây của màn hình code trong khoảng đó (có thể rỗng). Ghi chú chỉ giúp mô hình hiểu bối cảnh; nó
     không phải nguồn đánh số nên không được trích dẫn. ``nearby`` là ``True`` khi mốc/khoảng không có đoạn nào và
@@ -210,10 +212,22 @@ def build_time_note(start, end=None, code_ranges=(), nearby=False, summarized=Fa
     elif end is None:
         note = (f"Người hỏi đang hỏi về thời điểm {fmt_time(start)} của video. Các nguồn ở trên là các đoạn nằm "
                 "quanh thời điểm đó; hãy trả lời dựa trên chúng.")
-    elif summarized:
+    elif complete:
         note = (f"Người hỏi muốn biết giảng viên đang làm gì trong khoảng {format_ranges([(start, end)])} của video. "
-                "Các nguồn ở trên là bản tóm tắt tự động (do mô hình tạo từ lời giảng), theo thứ tự thời gian, phủ "
-                "toàn bộ khoảng đó từ đầu đến cuối. Hãy kể diễn biến theo thứ tự thời gian, dựa trên các nguồn.")
+                "Các nguồn ở trên là toàn bộ các đoạn của khoảng đó, theo thứ tự thời gian. "
+                "Hãy kể diễn biến theo thứ tự thời gian, dựa trên các nguồn.")
+        if code_ranges:
+            note += f" Các lúc giảng viên đang ở màn hình code trong khoảng này: {format_ranges(code_ranges)}."
+    elif summarized:
+        if missing:
+            coverage = ("phủ khoảng đó, TRỪ các khoảng sau không có bản tóm tắt (tóm tắt thất bại): "
+                        f"{format_ranges(missing)}. Hãy nói rõ với người hỏi rằng các khoảng này thiếu, "
+                        "không được nói rằng đã kể hết")
+        else:
+            coverage = "phủ toàn bộ khoảng đó từ đầu đến cuối"
+        note = (f"Người hỏi muốn biết giảng viên đang làm gì trong khoảng {format_ranges([(start, end)])} của video. "
+                "Các nguồn ở trên là bản tóm tắt tự động (do mô hình tạo từ lời giảng), theo thứ tự thời gian, "
+                f"{coverage}. Hãy kể diễn biến theo thứ tự thời gian, dựa trên các nguồn.")
         if code_ranges:
             note += f" Các lúc giảng viên đang ở màn hình code trong khoảng này: {format_ranges(code_ranges)}."
     else:

@@ -152,6 +152,8 @@ class Stats:
         self.map_s = 0.0
         self.merge_s = 0.0
         self.levels = 0
+        # Các khoảng (start, end) không có bản tóm tắt vì LLM trả về rỗng; ghi chú gửi LLM phải nói rõ.
+        self.empty = []
 
 
 def _summarize(messages, lcfg, rcfg, key, cache, stats):
@@ -169,7 +171,10 @@ def _summarize(messages, lcfg, rcfg, key, cache, stats):
 
 
 def summarize_windows(windows, lcfg, rcfg, cache, stats):
-    """Pha map: một bản tóm tắt cho mỗi phần; phần trả về rỗng thì bỏ qua. Ghi log tiến độ ở mức INFO."""
+    """Pha map: một bản tóm tắt cho mỗi phần. Phần trả về rỗng bị bỏ qua nhưng khoảng của nó được ghi vào ``stats.empty``.
+
+    Ghi log tiến độ ở mức INFO.
+    """
     out = []
     stats.windows = len(windows)
     for n, w in enumerate(windows, start=1):
@@ -182,6 +187,7 @@ def summarize_windows(windows, lcfg, rcfg, cache, stats):
         if text:
             out.append(Summary(w.start, w.end, text, w.chunks[0]["chunk_id"]))
         else:
+            stats.empty.append((w.start, w.end))
             log.warning("phần %d/%d (%s–%s) trả về rỗng, bỏ qua", n, len(windows), fmt_time(w.start), fmt_time(w.end))
     return out
 
@@ -212,7 +218,7 @@ def merge_until_fit(question, summaries, lcfg, rcfg, cache, stats, note):
         if len(groups) >= len(summaries):
             break
         stats.levels += 1
-        merged = []
+        merged, group_empty = [], []
         for n, group in enumerate(groups, start=1):
             first, last = group[0][0], group[-1][0]
             digest = hashlib.sha1("\n".join(s.text for s, _ in group).encode()).hexdigest()
@@ -226,10 +232,25 @@ def merge_until_fit(question, summaries, lcfg, rcfg, cache, stats, note):
                      fmt_time(first.start), fmt_time(last.end), spent)
             if text:
                 merged.append(Summary(first.start, last.end, text, first.chunk_id))
+            else:
+                group_empty.append((first.start, last.end))
+                log.warning("gộp tầng %d, nhóm %d/%d trả về rỗng, bỏ qua", stats.levels, n, len(groups))
         if not merged:
             break
+        stats.empty.extend(group_empty)
         summaries = merged
     return summaries
+
+
+def chunks_fit(question, chunks, num_ctx, note):
+    """``True`` nếu NGUYÊN VĂN các đoạn vừa ngân sách của ``qa.build_messages`` (tính cả phần phụ trội mỗi nguồn và ghi chú)."""
+    left = qa.source_chars_left(question, len(chunks), num_ctx, note)
+    return left > 0 and sum(len(html.escape(str(c["text"]), quote=True)) for c in chunks) <= left
+
+
+def chunks_to_hits(chunks):
+    """Các đoạn gốc thành ``hits`` cho ``answer_question`` (không điểm, như nguồn do ``Retriever.range_chunks`` trả)."""
+    return [{"idx": None, "score": 0.0, "chunk": c} for c in chunks]
 
 
 def summaries_to_hits(video_id, summaries):

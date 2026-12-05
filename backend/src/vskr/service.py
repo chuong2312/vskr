@@ -3,6 +3,7 @@
 Server dùng chung một ``Service`` đã nạp sẵn trong RAM (xem ``api.handlers.runtime``); CLI
 ``vskr ask`` tạo một bản riêng và không áp phân quyền.
 """
+import logging
 import time
 
 from .retrieval import index as index_mod
@@ -123,19 +124,30 @@ class Service:
             "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "windows": n_windows, "calls": 0},
         }
 
-    def _answer_by_summaries(self, question, video_id, windows, note):
-        """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU."""
+    def _answer_by_summaries(self, question, video_id, windows, start, end, code_ranges):
+        """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU.
+
+        Trả ``(hits, res, timing)``; ``res`` là ``None`` khi mọi phần đều trả về rỗng (người gọi quay về cách ``sample``).
+        Phần nào rỗng thì ghi chú gửi LLM nói rõ khoảng đó không có bản tóm tắt.
+        """
         lcfg, rcfg = self.cfg["llm"], self.cfg["retrieval"]
         stats = time_range.Stats()
         summaries = time_range.summarize_windows(windows, lcfg, rcfg, self.summary_cache, stats)
+        timing = {"windows": stats.windows, "calls": stats.calls, "cached": stats.cached, "merge_levels": 0,
+                  "map_s": round(stats.map_s, 2), "reduce_s": 0.0}
+        if not summaries:
+            logging.warning("Mọi phần của khoảng %s–%s trả về bản tóm tắt rỗng, quay về cách sample", start, end)
+            return [], None, timing
+        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         summaries = time_range.merge_until_fit(question, summaries, lcfg, rcfg, self.summary_cache, stats, note)
+        # Gộp tầng có thể làm thêm nhóm rỗng, nên dựng lại ghi chú trước lần trả lời cuối.
+        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         hits = time_range.summaries_to_hits(video_id, summaries)
         t = time.time()
         res = answer_question(question, hits, lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
         final_s = time.time() - t
-        calls = stats.calls + (1 if hits else 0)
-        timing = {"windows": stats.windows, "calls": calls, "cached": stats.cached, "merge_levels": stats.levels,
-                  "map_s": round(stats.map_s, 2), "reduce_s": round(stats.merge_s + final_s, 2)}
+        timing.update(calls=stats.calls + 1, cached=stats.cached, merge_levels=stats.levels,
+                      reduce_s=round(stats.merge_s + final_s, 2))
         return hits, res, timing
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
@@ -193,12 +205,18 @@ class Service:
                 ranges = code_screen_ranges(self.cfg, time_video_id, start, end,
                                             int(self.cfg["retrieval"]["time_max_code_ranges"]))
             plan = self._plan_range(time_video_id, start, end, allowed_sources)
+            if plan is not None and len(plan) > int(self.cfg["retrieval"]["time_max_windows"]):
+                return self._range_too_long(window, len(plan), mode, t0)
+            if plan is not None and len(plan) == 1:
+                # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
+                complete_note = build_time_note(start, end, ranges, complete=True)
+                if time_range.chunks_fit(question, plan[0].chunks, int(self.cfg["llm"]["num_ctx"]), complete_note):
+                    hits = time_range.chunks_to_hits(plan[0].chunks)
+                    note = complete_note
+                    plan = None
             if plan is not None:
-                if len(plan) > int(self.cfg["retrieval"]["time_max_windows"]):
-                    return self._range_too_long(window, len(plan), mode, t0)
-                note = build_time_note(start, end, ranges, summarized=True)
                 hits = []
-            else:
+            elif note is None:
                 hits = retriever.search_time(rank_query, time_video_id, start, end, allowed_sources=allowed_sources)
                 nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
                 note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
@@ -208,9 +226,17 @@ class Service:
             raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")
         extra_timing = {}
         try:
+            res = None
             if plan is not None:
-                hits, res, extra_timing = self._answer_by_summaries(question, time_video_id, plan, note)
-            else:
+                hits, res, extra_timing = self._answer_by_summaries(question, time_video_id, plan, start, end, ranges)
+                if res is None:
+                    # Mọi phần tóm tắt rỗng: dùng cách sample thay vì báo "không có trong nguồn".
+                    hits = retriever.search_time(rank_query, time_video_id, start, end,
+                                                 allowed_sources=allowed_sources)
+                    nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
+                    note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
+                    extra_timing["fallback"] = "sample"
+            if res is None:
                 # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
                 res = answer_question(question, hits, self.cfg["llm"], term_weights=retriever.index.bm25.idf,
                                       note=note)

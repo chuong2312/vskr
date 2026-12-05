@@ -114,6 +114,7 @@ flowchart LR
 
 - Ba kiểm tra đầu nằm ở `api/public.py` và `api/limits.py`, các con số lấy từ mục `limits` trong `configs/models.yaml`; lọc nguồn, tìm kiếm và gọi LLM nằm ở `service.py`, `retrieval/retriever.py`, `qa.py`.
 - Người học và khách luôn dùng chế độ `hybrid`. Admin hỏi qua `/api/admin/ask` và chọn được cả 5 chế độ.
+- Xếp hạng lại (`retrieval.rerank`, **mặc định tắt**): khi bật, `Retriever.search` lấy `candidates` đoạn sau bước hợp nhất (đã lọc theo quyền xem), chấm lại từng cặp (câu hỏi, đoạn) bằng cross-encoder `BAAI/bge-reranker-v2-m3` (`retrieval/reranker.py`, chạy CPU, nạp lười lần đầu từ revision đã ghim, `local_files_only`) rồi trả về `top_k`. Model lỗi thì giữ thứ tự cũ và ghi log. Đo 2026-12-05: MRR `hybrid` 0,79 → 0,84 nhưng khoảng 28 giây mỗi câu trên CPU, nên để tắt (README).
 - LLM chỉ nhận 5 đoạn đã lọc, và prompt không chứa mốc thời gian.
 - Khi 5 đoạn vượt `llm.num_ctx`, `qa.build_messages` chia đều chỗ cho từng đoạn và giữ các mẩu chứa từ hiếm của câu hỏi (theo IDF của BM25), chỗ bị lược ghi "…" (`llm.context_packing: extract`). Cách cũ `prefix` cắt đuôi và có thể bỏ hẳn các đoạn cuối.
 
@@ -178,7 +179,7 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 | `backend/src/vskr/service.py`, `qa.py` | giữ chỉ mục và bộ tìm kiếm; dựng prompt, gọi Ollama, tách trích dẫn |
 | `backend/src/vskr/evaluation.py`, `doctor.py` | chấm Recall@5, MRR; kiểm tra môi trường |
 | `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm, chạy tay), asr, ocr, vlm, steps, documents |
-| `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever |
+| `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever, reranker (xếp hạng lại, mặc định tắt) |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |
 | `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py`, `admin.py`; `limits.py`; logic trong `handlers/` |
 | `backend/requirements/` | thư viện chia nhóm; `core.lock.txt` là phiên bản đã chốt cho `.venv` |

@@ -74,7 +74,16 @@ class TestCodeScreenRanges(unittest.TestCase):
         got = code_screen_ranges(self.cfg, "v", 2219, 3888, 10)
         self.assertEqual(got, [(2322, 2400), (3800, 3888)])
         self.assertEqual(format_ranges(got), "38:42–40:00, 1:03:20–1:04:48")
-        self.assertEqual(code_screen_ranges(self.cfg, "v", 2219, 3888, 1), [(2322, 2400)])
+        self.assertEqual(code_screen_ranges(self.cfg, "v", 2219, 3888, 2), [(2322, 2400), (3800, 3888)])
+        self.assertEqual(len(code_screen_ranges(self.cfg, "v", 2219, 3888, 1)), 1)
+
+    def test_many_ranges_are_spread_not_just_the_first_ones(self):
+        write_json(self.vdir / "code_text.diff.json", {"rows": [
+            {"start": 100 * i, "end": 100 * i + 50, "text": "x"} for i in range(20)]})
+        got = code_screen_ranges(self.cfg, "v", 0, 2000, 4)
+        self.assertEqual([a for a, _ in got][0], 0)
+        self.assertEqual([a for a, _ in got][-1], 1900)
+        self.assertEqual(len(got), 4)
 
     def test_falls_back_to_slide_kinds_and_groups(self):
         write_json(self.vdir / "slide_kinds.diff.json", {"groups": [

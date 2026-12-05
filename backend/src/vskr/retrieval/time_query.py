@@ -99,7 +99,8 @@ def _code_rows(cfg, video_id):
 def code_screen_ranges(cfg, video_id, start, end, max_ranges):
     """Các khoảng màn hình code giao với ``[start, end]``, đã cắt vào khoảng, gộp khoảng sát nhau (cách ≤ 2 giây).
 
-    Trả về tối đa ``max_ranges`` khoảng đầu theo thời gian, dạng ``[(a, b), ...]``; rỗng khi không có dữ liệu.
+    Nhiều hơn ``max_ranges`` khoảng thì chọn ``max_ranges`` khoảng rải đều theo thời gian (không chỉ lấy phần đầu).
+    Trả về ``[(a, b), ...]`` theo thời gian; rỗng khi không có dữ liệu.
     """
     merged = []
     for a, b in sorted(_code_rows(cfg, video_id)):
@@ -110,7 +111,11 @@ def code_screen_ranges(cfg, video_id, start, end, max_ranges):
             merged[-1][1] = max(merged[-1][1], b)
         else:
             merged.append([a, b])
-    return [(a, b) for a, b in merged[:max_ranges]]
+    if len(merged) > max_ranges:
+        last = len(merged) - 1
+        merged = [merged[round(n * last / (max_ranges - 1))] if max_ranges > 1 else merged[last // 2]
+                  for n in range(max_ranges)]
+    return [(a, b) for a, b in merged]
 
 
 def format_ranges(ranges):

@@ -199,11 +199,11 @@ def build_time_note(start, end=None, code_ranges=()):
     không phải nguồn đánh số nên không được trích dẫn.
     """
     if end is None:
-        note = (f"Người hỏi đang hỏi về thời điểm {fmt_time(start)} của video. Các nguồn bên dưới là các đoạn nằm "
+        note = (f"Người hỏi đang hỏi về thời điểm {fmt_time(start)} của video. Các nguồn ở trên là các đoạn nằm "
                 "quanh thời điểm đó; hãy trả lời dựa trên chúng.")
     else:
         note = (f"Người hỏi muốn biết giảng viên đang làm gì trong khoảng {fmt_time(start)}-{fmt_time(end)} của video. "
-                "Các nguồn bên dưới là các mẩu theo thứ tự thời gian của khoảng đó (khoảng dài thì chỉ là các mẩu "
+                "Các nguồn ở trên là các mẩu theo thứ tự thời gian của khoảng đó (khoảng dài thì chỉ là các mẩu "
                 "rải đều, không liệt kê hết). Hãy tóm tắt diễn biến theo thứ tự thời gian, dựa trên các nguồn.")
         if code_ranges:
             spans = ", ".join(f"{fmt_time(a)}-{fmt_time(b)}" for a, b in code_ranges)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,7 +21,7 @@ from ..access import accounts, audit, auth
 from ..config import ROOT, data_dir, load_config, role_limit
 from ..util import is_youtube_host, read_json, write_json
 from . import handlers
-from .limits import check_ask_rate, enter_ask_slot, leave_ask_slot, rollback_ask_rate
+from .limits import check_ask_rate, check_feedback_rate, enter_ask_slot, leave_ask_slot, rollback_ask_rate
 from ..pipeline.url_safety import UnsafeUrlError, validate_learner_ingest_url
 
 router = APIRouter()
@@ -43,6 +44,12 @@ class CreateConversationRequest(BaseModel):
     source_type: str = Field(default="library", max_length=16)
     scope_type: str | None = Field(default=None, max_length=16)
     project_id: str | None = Field(default=None, max_length=64)
+
+
+class FeedbackRequest(BaseModel):
+    """Đánh giá một câu trả lời: 1 là 👍, -1 là 👎, 0 là bỏ chọn."""
+    turn_id: str = Field(min_length=1, max_length=64)
+    rating: Literal[-1, 0, 1]
 
 
 class RenameConversationRequest(BaseModel):
@@ -475,6 +482,17 @@ def get_conversation(conversation_id: str, user=Depends(accounts.require_user)):
     return conversation
 
 
+@router.put("/api/feedback")
+def put_feedback(payload: FeedbackRequest, user=Depends(accounts.require_user)):
+    """Người học đã đăng nhập đánh giá 👍/👎 một câu trả lời của mình (0 là bỏ chọn).
+
+    Hạn mức ``limits.user.feedback_per_hour`` theo tài khoản (429 kèm Retry-After); lượt của người khác trả 404.
+    """
+    check_feedback_rate(user["user_id"])
+    rating = accounts.set_feedback(user["user_id"], payload.turn_id, payload.rating)
+    return {"turn_id": payload.turn_id, "rating": rating}
+
+
 @router.patch("/api/conversations/{conversation_id}")
 def rename_conversation(conversation_id: str, payload: RenameConversationRequest,
                         user=Depends(accounts.require_user)):
@@ -613,10 +631,12 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
             response["no_sources"] = bool(no_sources)
         if user.get("user_id"):
             try:
-                response["conversation_id"] = accounts.save_exchange(
+                saved = accounts.save_exchange(
                     user["user_id"], payload.conversation_id, question, response,
                     source_id=source_id, source_type=source_type, scope_type=scope_type, project_id=project_id,
                 )
+                response["conversation_id"] = saved["conversation_id"]
+                response["turn_id"] = saved["turn_id"]
                 response["history_saved"] = True
             except sqlite3.Error:
                 logging.exception("Could not save learner conversation history")

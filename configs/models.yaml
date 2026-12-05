@@ -22,6 +22,7 @@ limits:
     max_duration_s: 7200
     max_active_jobs: 2
     max_jobs_per_day: 20
+    feedback_per_hour: 120        # số lần bấm 👍/👎 mỗi giờ của một người học (đếm trong RAM)
   eval_import_bytes: 5242880      # 5 MB: tệp JSONL câu hỏi đánh giá mà admin nhập
   ask_per_minute: 10              # mỗi IP tối đa 10 câu hỏi mỗi phút
   ask_per_hour: 100               # và 100 câu hỏi mỗi giờ

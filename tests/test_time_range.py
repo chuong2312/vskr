@@ -196,8 +196,10 @@ class TestMapReduceService(unittest.TestCase):
 
     def setUp(self):
         self._saved_mode = self.cfg["retrieval"]["time_range_mode"]
+        self._saved_answer_ctx = self.cfg["retrieval"]["time_answer_budget_ctx"]
         self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
         self.cfg["llm"]["num_ctx"] = SMALL_CTX
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = SMALL_CTX  # mặc định của lớp: trả lời cùng ngân sách với map
         self.cfg["retrieval"]["time_max_windows"] = 40
         self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
         self.map_calls, self.reduce_calls, self.llm_cfgs = [], [], []
@@ -205,6 +207,7 @@ class TestMapReduceService(unittest.TestCase):
 
     def tearDown(self):
         self.cfg["retrieval"]["time_range_mode"] = self._saved_mode
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = self._saved_answer_ctx
         self.cfg["llm"]["num_ctx"] = 4096
 
     def _fake_llm(self, lcfg, messages):
@@ -387,6 +390,20 @@ class TestMapReduceService(unittest.TestCase):
         self.assertLessEqual(sum(len(m["content"]) for m in prompt), qa.context_char_budget(SMALL_CTX))
         self.assertNotIn("…", prompt[1]["content"])   # vừa ngân sách nên không bị rút gọn nữa
         self.assertEqual(result["timing"]["calls"], len(self.map_calls) + 1)
+
+    def test_larger_answer_budget_keeps_every_summary_without_merging(self):
+        self.summary_text = "Ý quan trọng số một. " * 40   # ~840 ký tự: vượt ngân sách SMALL_CTX nên lớp mặc định phải gộp
+        windows = self._expected_windows(end=1800)
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = 16000
+        result = self._ask("Tại 05:00: đến đoạn 30:00 là đang làm gì")
+        self.assertEqual(result["timing"]["merge_levels"], 0)
+        self.assertEqual(len(self.map_calls), len(windows))
+        self.assertEqual(len(result["sources"]), len(windows))
+        reduce_cfg = self.llm_cfgs[-1]
+        self.assertEqual(reduce_cfg["num_ctx"], 16000)  # ngân sách trả lời
+        self.assertEqual(reduce_cfg["request_num_ctx"], int(self.cfg["retrieval"]["time_map_num_ctx"]))
+        self.assertEqual({c["num_ctx"] for c in self.llm_cfgs[:-1]}, {SMALL_CTX})  # map vẫn chia theo llm.num_ctx
+        self.assertNotIn("…", self.reduce_calls[0][1]["content"])
 
     def test_range_needing_too_many_windows_does_not_call_the_llm(self):
         self.cfg["retrieval"]["time_max_windows"] = 2

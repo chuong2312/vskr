@@ -148,12 +148,16 @@ class Service:
             logging.warning("Mọi phần của khoảng %s–%s trả về bản tóm tắt rỗng, quay về cách sample", start, end)
             return [], None, timing
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
-        summaries = time_range.merge_until_fit(question, summaries, lcfg, rcfg, self.summary_cache, stats, note)
+        # Gộp tầng và trả lời chỉ đọc bản tóm tắt (văn xuôi, đo 3,3–3,8 ký tự/token) nên tính ngân sách theo
+        # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx): đủ chỗ cho khoảng 16 bản mà không phải gộp.
+        answer_lcfg = {**lcfg, "num_ctx": int(rcfg["time_answer_budget_ctx"])}
+        summaries = time_range.merge_until_fit(question, summaries, answer_lcfg, rcfg, self.summary_cache, stats,
+                                               note)
         # Gộp tầng có thể làm thêm nhóm rỗng, nên dựng lại ghi chú trước lần trả lời cuối.
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         hits = time_range.summaries_to_hits(video_id, summaries)
         t = time.time()
-        res = answer_question(question, hits, lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
+        res = answer_question(question, hits, answer_lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
         final_s = time.time() - t
         timing.update(calls=stats.calls + 1, cached=stats.cached, merge_levels=stats.levels,
                       reduce_s=round(stats.merge_s + final_s, 2))

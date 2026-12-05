@@ -27,3 +27,5 @@ htmlcov/
 Thumbs.db
 .git
 *:Zone.Identifier
+# Cài đặt Claude Code trên máy (có thể chứa thông tin riêng) và worktree tạm của agent
+.claude/

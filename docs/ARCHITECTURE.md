@@ -15,7 +15,7 @@ flowchart TB
     subgraph g_api["Lớp API · api/"]
         a_mw["Middleware<br/>chặn upload quá lớn, header bảo mật"]
         a_public["public.py<br/>trang và API cho người học, khách"]
-        a_admin["admin.py<br/>trang quản trị, /api/admin, /api/eval"]
+        a_admin["admin.py<br/>trang quản trị, /api/admin (có /api/admin/feedback), /api/eval"]
         a_limits["limits.py<br/>giới hạn câu hỏi"]
     end
 
@@ -164,7 +164,7 @@ stateDiagram-v2
 | Người dùng | Đăng nhập | Lưu ở đâu | Quyền, hạn mức |
 |---|---|---|---|
 | Admin | tài khoản trong `.env`, mật khẩu băm Argon2id; có CSRF, chặn khi đăng nhập sai nhiều lần | phiên trong `data/admin_sessions.sqlite3` (băm token) | xem và đổi trạng thái mọi học liệu |
-| Người học | tự đăng ký (giới hạn số lần theo IP), giữ phiên bằng cookie | `data/accounts.sqlite3`: tài khoản, phiên, hội thoại | video 1 GiB, dài 2 giờ; tài liệu 100 MB; 2 job cùng lúc, 20 job mỗi ngày |
+| Người học | tự đăng ký (giới hạn số lần theo IP), giữ phiên bằng cookie | `data/accounts.sqlite3`: tài khoản, phiên, hội thoại, đánh giá 👍/👎 (bảng `answer_feedback`, xoá theo hội thoại, không lưu IP); tối đa 120 lần đánh giá mỗi giờ | video 1 GiB, dài 2 giờ; tài liệu 100 MB; 2 job cùng lúc, 20 job mỗi ngày |
 | Khách | không cần tài khoản, nhận diện bằng cookie khách | cookie trên trình duyệt; không lưu lịch sử hội thoại | chỉ tải file lên, chưa được nạp bằng URL; video 100 MB, dài 15 phút; tài liệu 20 MB; 1 job cùng lúc, 3 job mỗi ngày |
 
 Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ nạp được URL khi bật `ingest.guest_url_ingest_enabled` và đã xác nhận có firewall chặn kết nối ra mạng nội bộ.
@@ -180,7 +180,7 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 | `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm, chạy tay), asr, ocr, vlm, steps, documents |
 | `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |
-| `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py`, `admin.py`; `limits.py`; logic trong `handlers/` |
+| `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py` (có `PUT /api/feedback`), `admin.py`; `limits.py`; logic trong `handlers/` |
 | `backend/requirements/` | thư viện chia nhóm; `core.lock.txt` là phiên bản đã chốt cho `.venv` |
 | `web/user/`, `web/admin/`, `web/shared/` | trang người học (PWA), trang quản trị, file dùng chung |
 | `configs/models.yaml` | file cấu hình duy nhất |

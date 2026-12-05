@@ -167,6 +167,8 @@ vskr admin hash-password
 
 Đăng ký người học mở trực tiếp trên `/register` hoặc từ nút **Đăng ký**; không cần quản trị viên tạo tài khoản, duyệt hoặc cấp mã mời. Mỗi IP bị giới hạn số lần tạo tài khoản trong một giờ. Tài khoản, phiên và lịch sử hội thoại được lưu trong `data/accounts.sqlite3`; chỉ tài khoản đã đăng nhập mới lưu, xem hoặc xóa được lịch sử của chính mình. Admin có thể thu hồi quyền vào bằng cách tắt tài khoản tại `/admin` → **Tài khoản**. Học liệu cũ chưa có `owner_id` được xem là thư viện dùng chung, còn nội dung mới của người học được giới hạn theo tài khoản.
 
+Người học đã đăng nhập có nút 👍/👎 dưới mỗi câu trả lời (bấm lại để bỏ chọn; khách và admin không có nút). Đánh giá nằm trong bảng `answer_feedback` của `data/accounts.sqlite3`, bị xoá theo khi xoá hội thoại, không lưu IP, không có ghi chú; mỗi tài khoản tối đa `limits.user.feedback_per_hour` lần mỗi giờ. Admin xem câu hỏi, câu trả lời và nguồn của các lượt được đánh giá ở mục **Phản hồi** (chỉ đọc, không hiện người bấm). Muốn biến các lượt 👎 thành câu hỏi nháp, chạy `python scripts/eval/export_feedback_drafts.py`: script ghi `data/eval/drafts/feedback-YYYY-MM-DD.jsonl` và không bao giờ ghi `questions.jsonl`; nháp phải được duyệt tay.
+
 ## Triển khai
 
 Chạy app chỉ trên loopback rồi để reverse proxy kết thúc HTTPS. Ví dụ với Caddy, cấu hình domain trỏ tới server:

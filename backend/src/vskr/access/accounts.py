@@ -678,6 +678,33 @@ def set_feedback(user_id: str, turn_id: str, rating: int) -> int:
     return rating
 
 
+def list_feedback(rating: int, limit: int | None = 50, offset: int = 0) -> dict:
+    """Các lượt bị đánh giá ``rating`` (1 hoặc -1) cho trang admin và script xuất nháp, mới nhất trước.
+
+    Chỉ trả câu hỏi, câu trả lời, nguồn rút gọn và thời điểm; cố ý KHÔNG trả user_id, conversation_id hay
+    turn_id để admin không biết ai đã bấm. ``limit=None`` là lấy hết.
+    """
+    if rating not in (-1, 1):
+        raise HTTPException(422, "Đánh giá không hợp lệ.")
+    with _connect() as db:
+        total = db.execute("SELECT COUNT(*) FROM answer_feedback WHERE rating = ?", (rating,)).fetchone()[0]
+        query = """SELECT t.question, t.answer, t.found, t.sources_json, f.rating, f.updated_at
+                   FROM answer_feedback f JOIN conversation_turns t USING(turn_id)
+                   WHERE f.rating = ? ORDER BY f.updated_at DESC, f.rowid DESC"""
+        params: list[int] = [rating]
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            params += [limit, offset]
+        rows = db.execute(query, params).fetchall()
+    items = []
+    for row in rows:
+        sources = [{key: source[key] for key in ("n", "source_type", "title", "label") if key in source}
+                   for source in json.loads(row["sources_json"])]
+        items.append({"question": row["question"], "answer": row["answer"], "found": bool(row["found"]),
+                      "sources": sources, "rating": row["rating"], "updated_at": row["updated_at"]})
+    return {"total": total, "items": items}
+
+
 def rename_conversation(user_id: str, conversation_id: str, title: str):
     """Đổi tên cuộc trò chuyện (tối đa 72 ký tự)."""
     title = " ".join(title.split())

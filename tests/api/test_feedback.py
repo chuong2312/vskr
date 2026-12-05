@@ -181,5 +181,35 @@ class TestFeedbackRoute(FeedbackTestBase):
         self.assertEqual(load_config()["limits"]["user"]["feedback_per_hour"], 120)
 
 
+class TestAdminFeedback(FeedbackTestBase):
+    def test_admin_lists_rated_turns_without_identifying_fields(self):
+        user_id, turn_id, conversation_id = self.make_turn("fb-admin-view")
+        accounts.set_feedback(user_id, turn_id, -1)
+        other_id, other_turn, _ = self.make_turn("fb-admin-up")
+        accounts.set_feedback(other_id, other_turn, 1)
+        with ASGITestClient(app, authenticated_learner=False) as client:
+            login = client.post("/api/auth/login", json={"username": "test-admin", "password": ADMIN_PASSWORD},
+                                headers=ORIGIN)
+            self.assertEqual(login.status_code, 200, login.text)
+            down = client.get("/api/admin/feedback")
+            up = client.get("/api/admin/feedback?rating=1")
+            bad = client.get("/api/admin/feedback?rating=5")
+        self.assertEqual(down.status_code, 200, down.text)
+        body = down.json()
+        self.assertEqual(body["total"], 1)
+        self.assertEqual(body["items"][0]["question"], "Câu hỏi?")
+        self.assertEqual(up.json()["total"], 1)
+        self.assertEqual(bad.status_code, 422)
+        raw = down.text
+        for forbidden in (user_id, turn_id, conversation_id, "user_id", "conversation_id", "turn_id"):
+            self.assertNotIn(forbidden, raw)
+
+    def test_learner_and_anonymous_cannot_read_admin_feedback(self):
+        with ASGITestClient(app, authenticated_learner=False) as client:
+            self.assertEqual(client.get("/api/admin/feedback").status_code, 401)
+            self.register(client, "fb-not-admin")
+            self.assertEqual(client.get("/api/admin/feedback").status_code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

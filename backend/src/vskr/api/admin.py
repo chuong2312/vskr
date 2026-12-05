@@ -5,7 +5,7 @@ chỉ chứa trang ``/admin``, tự chuyển về trang đăng nhập khi chưa 
 liệu đều được ghi audit.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from ..config import data_dir, load_config
 from ..util import read_json, write_json
@@ -72,6 +72,21 @@ def set_content_visibility(kind: str, item_id: str, payload: VisibilityPayload):
 def users():
     """Danh sách tài khoản người học."""
     return accounts.list_users()
+
+
+@router.get("/api/admin/feedback")
+def feedback(rating: int = Query(default=-1), limit: int = Query(default=50, ge=1, le=200),
+             offset: int = Query(default=0, ge=0)):
+    """Các lượt người học đánh giá 👎 (``rating=-1``, mặc định) hoặc 👍 (``rating=1``), chỉ đọc, có phân trang.
+
+    Kèm câu hỏi, câu trả lời rút gọn (600 ký tự), nguồn và thời gian; không có thông tin nhận dạng người bấm.
+    """
+    if rating not in (-1, 1):
+        raise HTTPException(422, "rating phải là 1 hoặc -1.")
+    result = accounts.list_feedback(rating, limit, offset)
+    for item in result["items"]:
+        item["answer"] = item["answer"][:600]
+    return {**result, "limit": limit, "offset": offset}
 
 
 @router.post("/api/admin/users/{user_id}/disable")

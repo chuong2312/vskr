@@ -4,7 +4,8 @@ Hàm thuần, không dùng chỉ mục hay mô hình. Chỉ ``Service.ask`` gọ
 
 Các dạng được nhận: ``mm:ss`` (``36:59``), ``h:mm:ss`` (``1:04:48``), ``phút 37``, ``phút 37 giây 20``,
 ``37 phút 20 giây``. Hai mốc nối bằng ``đến``/``tới``/``-``/``–``/``—``/``→`` (có thể kèm ``đoạn``,
-``phút``, ``mốc``, ``lúc``) tạo thành khoảng; khoảng ghi ngược thì được đổi chỗ.
+``phút``, ``mốc``, ``lúc``) tạo thành khoảng; khoảng ghi ngược thì được đổi chỗ. Dạng rút gọn ``phút 5 đến 10``,
+``phút 37 - 40`` (số sau từ nối hiểu là phút) cũng là khoảng. Phần thập phân của giây (``1:23:45.5``) bị bỏ.
 
 Rủi ro nhận nhầm (đã tính):
 - ``1:1 mapping``, ``tỉ lệ 3:4``: không nhận, vì phần sau dấu ``:`` phải đủ hai chữ số.
@@ -19,13 +20,15 @@ from dataclasses import dataclass
 from ..config import video_dir
 from ..util import fmt_time, read_json
 
-_CLOCK = r"(?<![\d:.])(\d{1,3}):(\d{2})(?::(\d{2}))?(?!\d|:\d)"
+_CLOCK = r"(?<![\d:.])(\d{1,3}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?!\d|:\d)"
 _MINUTE_FIRST = r"\bphút\s+(?:thứ\s+)?(\d{1,3})(?:\s*(?:giây|s)\s*(\d{1,2})|\b)(?!\d|:\d)"
 _MINUTE_SECOND = r"(?<![\d:.])(\d{1,3})\s*phút\s*(\d{1,2})\s*giây\b"
 _MENTION = re.compile(f"{_CLOCK}|{_MINUTE_SECOND}|{_MINUTE_FIRST}", re.IGNORECASE)
 _CONNECTOR = re.compile(
     r"\s*[:,;]?\s*(?:đến|tới|[-–—→])\s*(?:đoạn|phút|mốc|lúc|giây)?\s*", re.IGNORECASE
 )
+# Số phút trần đứng sau ``phút N`` + từ nối (``phút 5 đến 10``); không nhận khi là giây hoặc là mốc ``mm:ss``.
+_BARE_MINUTES = re.compile(r"(\d{1,3})(?!\d|[.,:]\d|\s*giây)(?:\s*phút\b)?", re.IGNORECASE)
 _LEAD_WORDS = re.compile(r"(?:\b(?:tại|từ|lúc|ở|vào|khoảng|đoạn|mốc|trong)\s+)+$", re.IGNORECASE)
 
 
@@ -61,17 +64,25 @@ def parse_time_query(question):
     if not mentions or len(mentions) > 2:
         return None
     first, first_s = mentions[0]
-    last, last_s = mentions[-1]
+    end_s, last_end = None, first.end()
     if len(mentions) == 2:
+        last, last_s = mentions[1]
         if not _CONNECTOR.fullmatch(question[first.end():last.start()]):
             return None
-        start, end = sorted((first_s, last_s))
-    else:
+        end_s, last_end = last_s, last.end()
+    elif first.group(6) is not None and first.group(7) is None:  # "phút N" + từ nối + số phút trần
+        connector = _CONNECTOR.match(question, first.end())
+        bare = _BARE_MINUTES.match(question, connector.end()) if connector else None
+        if bare:
+            end_s, last_end = int(bare.group(1)) * 60, bare.end()
+    if end_s is None:
         start, end = first_s, None
+    else:
+        start, end = sorted((first_s, end_s))
     head = question[:first.start()]
     lead = _LEAD_WORDS.search(head)
     head = head[:lead.start()] if lead else head
-    rest = (head + " " + question[last.end():]).strip()
+    rest = (head + " " + question[last_end:]).strip()
     rest = re.sub(r"^[\s:,;.\-–—]+", "", rest)
     rest = re.sub(r"\s+", " ", rest).strip()
     return TimeQuery(float(start), None if end is None else float(end), rest or question.strip())

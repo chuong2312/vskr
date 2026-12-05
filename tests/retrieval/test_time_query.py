@@ -36,6 +36,23 @@ class TestParseTimeQuery(unittest.TestCase):
                 self.assertIsNotNone(got.end)
                 self.assertEqual(got.rest, "làm gì")
 
+    def test_short_minute_range_after_phut(self):
+        cases = {
+            "từ phút 5 đến 10 nói gì": (300.0, 600.0, "nói gì"),
+            "phút 37 - 40 làm gì?": (2220.0, 2400.0, "làm gì?"),
+            "phút 40 tới 37 phút làm gì": (2220.0, 2400.0, "làm gì"),
+        }
+        for question, (start, end, rest) in cases.items():
+            with self.subTest(question=question):
+                got = parse_time_query(question)
+                self.assertEqual((got.start, got.end, got.rest), (start, end, rest))
+        # Số sau từ nối là giây thì không thành khoảng phút.
+        self.assertIsNone(parse_time_query("phút 5 đến 30 giây").end)
+
+    def test_fraction_of_a_second_is_dropped(self):
+        got = parse_time_query("Tại 1:23:45.5: đây là gì")
+        self.assertEqual((got.start, got.end, got.rest), (5025.0, None, "đây là gì"))
+
     def test_reversed_range_is_swapped(self):
         got = parse_time_query("từ 1:04:48 đến 36:59 làm gì")
         self.assertEqual((got.start, got.end), (2219.0, 3888.0))

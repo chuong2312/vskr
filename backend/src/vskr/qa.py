@@ -6,6 +6,7 @@ import math
 import re
 
 from .retrieval.bm25 import tokenize
+from .retrieval.time_query import format_ranges
 from .util import fmt_time
 
 NOT_FOUND = "Không tìm thấy thông tin này trong video."
@@ -202,12 +203,11 @@ def build_time_note(start, end=None, code_ranges=()):
         note = (f"Người hỏi đang hỏi về thời điểm {fmt_time(start)} của video. Các nguồn ở trên là các đoạn nằm "
                 "quanh thời điểm đó; hãy trả lời dựa trên chúng.")
     else:
-        note = (f"Người hỏi muốn biết giảng viên đang làm gì trong khoảng {fmt_time(start)}-{fmt_time(end)} của video. "
+        note = (f"Người hỏi muốn biết giảng viên đang làm gì trong khoảng {format_ranges([(start, end)])} của video. "
                 "Các nguồn ở trên là các mẩu theo thứ tự thời gian của khoảng đó (khoảng dài thì chỉ là các mẩu "
                 "rải đều, không liệt kê hết). Hãy tóm tắt diễn biến theo thứ tự thời gian, dựa trên các nguồn.")
         if code_ranges:
-            spans = ", ".join(f"{fmt_time(a)}-{fmt_time(b)}" for a, b in code_ranges)
-            note += f" Các lúc giảng viên đang ở màn hình code trong khoảng này: {spans}."
+            note += f" Các lúc giảng viên đang ở màn hình code trong khoảng này: {format_ranges(code_ranges)}."
     return ("GHI CHÚ CỦA HỆ THỐNG (không phải nguồn, không trích dẫn, không chép mốc thời gian vào câu trả lời; "
             "vẫn kèm số nguồn [n]): " + note)
 

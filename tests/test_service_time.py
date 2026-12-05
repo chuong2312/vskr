@@ -128,9 +128,9 @@ class TestTimeQueries(unittest.TestCase):
         result, prompt = self._ask("Tại 05:00: đến đoạn 11:00 là đang làm gì", owner_id="alice",
                                    time_video_id="pub")
         self.assertIn("GHI CHÚ CỦA HỆ THỐNG", prompt)
-        self.assertIn("05:00-11:00", prompt)
-        self.assertIn("05:22-05:50", prompt)
-        self.assertIn("10:00-10:40", prompt)
+        self.assertIn("05:00–11:00", prompt)
+        self.assertIn("05:22–05:50", prompt)
+        self.assertIn("10:00–10:40", prompt)
         self.assertEqual(prompt.count("<source id="), self.cfg["retrieval"]["top_k"])
         self.assertEqual(result["time_window"], {"start": 300.0, "end": 660.0})
         self.assertLess(prompt.index("GHI CHÚ"), prompt.index("UNTRUSTED QUESTION"))

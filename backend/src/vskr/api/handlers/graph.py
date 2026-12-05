@@ -24,7 +24,7 @@ def inspect_graph(query: str, adjacent: bool = False, idf_weighting: bool = Fals
         graph = service.index.graph
         if not graph.get("nodes"):
             raise HTTPException(409, "Chỉ mục chưa có Đồ thị tri thức. Hãy chạy lại: vskr index")
-        hits = service.retriever.search(query, mode="graph", top_k=8, experiment={
+        hits = service.retriever.search(query, mode="graph", top_k=8, rerank=False, experiment={
             "idf_weighting": idf_weighting, "semantic_expansion": semantic_expansion,
             "ppr": ppr, "damping": damping, "seed_weight": seed_weight,
         })

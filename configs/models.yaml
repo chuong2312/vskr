@@ -162,6 +162,10 @@ retrieval:
   candidate_k: 20
   rrf_k: 60
   min_vector_score: null     # ví dụ 0.80; để null cho đến khi bạn tự đo phân bố điểm
+  # Xếp hạng lại bằng cross-encoder (mặc định tắt). Bật thì lấy `candidates` đoạn sau khi hợp nhất
+  # (đã lọc theo quyền xem), chấm lại theo (câu hỏi, đoạn) rồi trả về top_k. Model nạp lười, chạy
+  # CPU, chỉ từ đĩa đúng revision đã ghim (Apache-2.0); lỗi thì giữ thứ tự cũ.
+  rerank: {enabled: false, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 20, max_length: 512, device: cpu}
 
 knowledge_graph:
   link_threshold: 0.72       # ngưỡng khởi đầu; cần điều chỉnh bằng dữ liệu và bộ câu hỏi thật

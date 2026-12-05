@@ -942,7 +942,9 @@ function renderResult(result, root, turnId, { scroll = true } = {}) {
   const answer = make("div", `answer${result.found ? "" : " not-found"}`);
   const citationCount = appendMarkdownAnswer(answer, state.answersByTurn.get(String(turnId)), state.sources, turnId);
   root.append(answer);
-  if (result.no_sources === true || citationCount === 0) {
+  if (result.notice === true) {
+    // Lời nhắc của hệ thống (vd. khoảng thời gian quá dài), không phải kết quả tìm không thấy.
+  } else if (result.no_sources === true || citationCount === 0) {
     root.append(make("p", "coverage-note", "Không tìm thấy nội dung này trong nguồn đang chọn"));
   } else if (result.found && state.sources.length) {
     root.append(make("p", "coverage-note", "Câu trả lời dựa trên các đoạn gần nhất tìm được trong thư viện. Hãy mở nguồn để đối chiếu."));

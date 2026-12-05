@@ -108,6 +108,23 @@ class Retriever:
                 hits = [{**hits[i], "fused_score": hits[i]["score"], "score": scores[i]} for i in order]
         return hits[:top_k]
 
+    def _video_chunk_ids(self, video_id, allowed_mask):
+        """Vị trí các đoạn của ``video_id`` mà mặt nạ quyền xem cho phép (``allowed_mask`` ``None`` là cho hết)."""
+        return [i for i, chunk in enumerate(self.index.chunks)
+                if chunk.get("video_id") == video_id and (allowed_mask is None or allowed_mask[i])]
+
+    def range_chunks(self, video_id, start, end, allowed_sources=None):
+        """Mọi đoạn của ``video_id`` giao khoảng ``[start, end]`` mà người hỏi được xem, theo thứ tự thời gian.
+
+        Dùng chung mặt nạ ``allowed_sources`` với ``search_time``; ``video_id`` không nằm trong ``allowed_sources``
+        thì rỗng. Trả ``[{"idx", "score", "chunk"}, ...]``.
+        """
+        chunks = self.index.chunks
+        ids = [i for i in self._video_chunk_ids(video_id, self._allowed_mask(allowed_sources))
+               if chunks[i]["end"] > start and chunks[i]["start"] < end]
+        ids.sort(key=lambda i: (chunks[i]["start"], i))
+        return [{"idx": i, "score": 0.0, "chunk": chunks[i]} for i in ids]
+
     def search_time(self, query, video_id, start, end=None, top_k=None, allowed_sources=None):
         """Lấy đoạn của một video theo mốc thời gian, không dùng tìm kiếm toàn chỉ mục.
 
@@ -127,8 +144,7 @@ class Retriever:
         top_k = top_k or self.cfg.get("top_k", 5)
         idx = self.index
         allowed_mask = self._allowed_mask(allowed_sources)
-        own = [i for i, chunk in enumerate(idx.chunks)
-               if chunk.get("video_id") == video_id and (allowed_mask is None or allowed_mask[i])]
+        own = self._video_chunk_ids(video_id, allowed_mask)
         if not own:
             return []
         point = end is None

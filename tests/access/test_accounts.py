@@ -286,6 +286,46 @@ class TestLearnerAccounts(unittest.TestCase):
                 )
             self.assertEqual(raised.exception.status_code, 409)
 
+    def test_notice_flag_survives_reopening_the_conversation(self):
+        with mock.patch.dict(os.environ, self.env):
+            user_id = accounts.register("notice-user", "a-long-test-password")["user_id"]
+            saved = accounts.save_exchange(
+                user_id, None, "Khoảng 0:00-3:00 làm gì?",
+                {"answer": "Khoảng quá dài.", "found": False, "cited": False, "sources": [], "notice": True},
+                source_id="video-a", source_type="video", scope_type="source")
+            accounts.save_exchange(
+                user_id, saved["conversation_id"], "Câu thường",
+                {"answer": "Không rõ.", "found": False, "cited": False, "sources": []},
+                source_id="video-a", source_type="video", scope_type="source")
+            turns = accounts.get_conversation(user_id, saved["conversation_id"])["turns"]
+        self.assertIs(turns[0].get("notice"), True)
+        self.assertNotIn("notice", turns[1])
+
+    def test_old_database_without_notice_column_still_opens(self):
+        with mock.patch.dict(os.environ, self.env):
+            user_id = accounts.register("old-db-user", "a-long-test-password")["user_id"]
+            saved = accounts.save_exchange(
+                user_id, None, "Câu cũ", {"answer": "A", "found": True, "cited": False, "sources": []},
+                source_id="video-a", source_type="video", scope_type="source")
+            path = Path(self.temp.name) / "accounts.sqlite3"
+            # Giả lập cơ sở dữ liệu trước khi có cột notice: dựng lại bảng không có cột đó.
+            db = sqlite3.connect(path)
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("ALTER TABLE conversation_turns DROP COLUMN notice")
+            db.commit()
+            columns = {row[1] for row in db.execute("PRAGMA table_info(conversation_turns)")}
+            db.close()
+            self.assertNotIn("notice", columns)
+            turns = accounts.get_conversation(user_id, saved["conversation_id"])["turns"]
+            self.assertEqual(turns[0]["answer"], "A")
+            self.assertNotIn("notice", turns[0])
+            accounts.save_exchange(
+                user_id, saved["conversation_id"], "Câu mới",
+                {"answer": "B", "found": False, "cited": False, "sources": [], "notice": True},
+                source_id="video-a", source_type="video", scope_type="source")
+            turns = accounts.get_conversation(user_id, saved["conversation_id"])["turns"]
+        self.assertIs(turns[1].get("notice"), True)
+
     def test_learner_retrieval_only_receives_shared_and_owned_chunks(self):
         chunks = [
             {"chunk_id": "shared:1", "video_id": "shared", "text": "shared topic"},

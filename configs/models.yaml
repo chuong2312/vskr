@@ -164,6 +164,15 @@ retrieval:
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng
+  # Hỏi theo khoảng thời gian. sample: lấy top_k đoạn rải đều rồi hỏi LLM một lần (nhanh, chỉ thấy vài phần trăm
+  # nội dung khoảng dài). map_reduce: tóm tắt TẤT CẢ đoạn trong khoảng theo từng phần vừa llm.num_ctx (LLoVi, BooookScore),
+  # rồi trả lời từ các bản tóm tắt; chính xác hơn nhưng mỗi phần là một lần gọi LLM. Đo 2026-12-05 (8 câu, chấm mù):
+  # map_reduce phủ 65% ý chính so với 33% của sample, được chọn 8/8; khoảng 28 phút mất ~1 phút. Chủ dự án chọn mặc định map_reduce.
+  time_range_mode: map_reduce
+  time_max_windows: 40       # map_reduce: số phần tối đa của một khoảng; nhiều hơn thì không gọi LLM mà nhắc người học thu hẹp khoảng
+  time_map_num_predict: 300  # map_reduce: số token tối đa của mỗi bản tóm tắt (~600 ký tự); nhỏ hơn phần chừa cho câu trả lời (512 token ở num_ctx 4096) và đủ để các bản tóm tắt gộp lại vừa vài lần gộp tầng
+  time_map_num_ctx: 8192      # map_reduce: num_ctx gửi Ollama khi đọc cả khoảng; ngân sách ký tự vẫn theo llm.num_ctx. Đo 2026-12-05: có phần chỉ 1,74 ký tự/token (4024 token), 8192 chỉ thêm ~0,2 GiB VRAM
+  time_summary_cache_size: 256  # map_reduce: số bản tóm tắt giữ trong RAM của Service để "Tạo lại" không tóm tắt lại
   min_vector_score: null     # ví dụ 0.80; để null cho đến khi bạn tự đo phân bố điểm
   # Xếp hạng lại bằng cross-encoder (mặc định tắt). Bật thì lấy `candidates` đoạn sau khi hợp nhất
   # (đã lọc theo quyền xem), chấm lại theo (câu hỏi, đoạn) rồi trả về top_k. Model nạp lười, chạy

@@ -392,15 +392,20 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(result["timing"]["calls"], len(self.map_calls) + 1)
 
     def test_larger_answer_budget_keeps_every_summary_without_merging(self):
-        self.summary_text = "Ý quan trọng số một. " * 40   # ~840 ký tự: vượt ngân sách SMALL_CTX nên lớp mặc định phải gộp
+        self.summary_text = "Ý quan trọng số một. " * 20   # ~420 ký tự mỗi bản
         windows = self._expected_windows(end=1800)
-        self.cfg["retrieval"]["time_answer_budget_ctx"] = 16000
+        total = len(windows) * len(self.summary_text)
+        # Tổng các bản vượt ngân sách SMALL_CTX (lớp mặc định phải gộp) nhưng vừa ngân sách time_map_num_ctx.
+        self.assertGreater(total, qa.context_char_budget(SMALL_CTX))
+        self.assertLess(total, qa.context_char_budget(int(self.cfg["retrieval"]["time_map_num_ctx"])) * 0.8)
+        budget = int(self.cfg["retrieval"]["time_map_num_ctx"])   # mức lớn nhất được phép
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = budget
         result = self._ask("Tại 05:00: đến đoạn 30:00 là đang làm gì")
         self.assertEqual(result["timing"]["merge_levels"], 0)
         self.assertEqual(len(self.map_calls), len(windows))
         self.assertEqual(len(result["sources"]), len(windows))
         reduce_cfg = self.llm_cfgs[-1]
-        self.assertEqual(reduce_cfg["num_ctx"], 16000)  # ngân sách trả lời
+        self.assertEqual(reduce_cfg["num_ctx"], budget)  # ngân sách trả lời
         self.assertEqual(reduce_cfg["request_num_ctx"], int(self.cfg["retrieval"]["time_map_num_ctx"]))
         self.assertEqual({c["num_ctx"] for c in self.llm_cfgs[:-1]}, {SMALL_CTX})  # map vẫn chia theo llm.num_ctx
         self.assertNotIn("…", self.reduce_calls[0][1]["content"])
@@ -508,6 +513,18 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(self.map_calls, [])
         self._ask("từ 05:00 đến 05:40 làm gì")   # chỉ vài đoạn: sample đã đưa đủ
         self.assertEqual(self.map_calls, [])
+
+    def test_answer_budget_larger_than_ollama_window_is_rejected(self):
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = int(self.cfg["retrieval"]["time_map_num_ctx"]) + 1
+        with self.assertRaises(ValueError) as raised:
+            self._ask()
+        self.assertIn("time_answer_budget_ctx", str(raised.exception))
+        self.assertEqual(self.map_calls + self.reduce_calls, [])
+
+    def test_shipped_config_answer_budget_fits_the_ollama_window(self):
+        rcfg = load_config()["retrieval"]
+        self.assertLessEqual(int(rcfg["time_answer_budget_ctx"]), int(rcfg["time_map_num_ctx"]))
+        self.assertGreater(int(rcfg["time_answer_budget_ctx"]), int(load_config()["llm"]["num_ctx"]))
 
     def test_invalid_range_mode_is_rejected(self):
         self.cfg["retrieval"]["time_range_mode"] = "bogus"

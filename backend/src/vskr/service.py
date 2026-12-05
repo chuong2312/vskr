@@ -105,6 +105,11 @@ class Service:
         range_mode = rcfg["time_range_mode"]
         if range_mode not in ("sample", "map_reduce"):
             raise ValueError(f"retrieval.time_range_mode không hợp lệ: {range_mode!r} (chọn sample hoặc map_reduce)")
+        if range_mode == "map_reduce" and int(rcfg["time_answer_budget_ctx"]) > int(rcfg["time_map_num_ctx"]):
+            # Ngân sách lớn hơn cửa sổ gửi Ollama thì Ollama cắt đầu yêu cầu mà không báo, mất luôn chỉ dẫn hệ thống.
+            raise ValueError(
+                f"retrieval.time_answer_budget_ctx ({rcfg['time_answer_budget_ctx']}) phải không lớn hơn "
+                f"retrieval.time_map_num_ctx ({rcfg['time_map_num_ctx']})")
         if range_mode == "sample" or end is None:
             return None
         found = self.retriever.range_chunks(video_id, start, end, allowed_sources=allowed_sources)
@@ -127,9 +132,10 @@ class Service:
     def _range_llm_cfg(self):
         """Cấu hình LLM cho các lần gọi đọc cả khoảng (map, gộp tầng, reduce, đưa nguyên văn một phần).
 
-        Ngân sách ký tự vẫn tính theo ``llm.num_ctx`` với ước lượng 2 ký tự/token, nhưng đo thật (2026-12-05,
-        ``prompt_eval_count``) có phần chỉ 1,74 ký tự/token (4024 token cho 6997 ký tự, chữ màn hình nhiều ký hiệu),
-        nên Ollama nhận ``retrieval.time_map_num_ctx`` (lớn hơn) để không cắt mất đầu văn bản.
+        Ngân sách ký tự tính theo ``num_ctx`` của cấu hình với ước lượng 2 ký tự/token: ``llm.num_ctx`` cho map và
+        đưa nguyên văn một phần, ``retrieval.time_answer_budget_ctx`` cho gộp tầng và reduce (``_answer_by_summaries``).
+        Đo thật (2026-12-05, ``prompt_eval_count``) có phần chỉ 1,74 ký tự/token (4024 token cho 6997 ký tự, chữ màn
+        hình nhiều ký hiệu), nên Ollama nhận ``retrieval.time_map_num_ctx`` (lớn hơn) để không cắt mất đầu văn bản.
         """
         return {**self.cfg["llm"], "request_num_ctx": int(self.cfg["retrieval"]["time_map_num_ctx"])}
 

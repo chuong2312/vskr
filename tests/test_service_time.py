@@ -29,6 +29,13 @@ class TestTimeQueries(unittest.TestCase):
             write_json(vdir / "transcript.json", {"segments": [
                 {"start": t, "end": t + 10, "text": f"{vid} giảng chủ đề số{t // 10} về cơ sở dữ liệu"}
                 for t in range(0, DURATION, 10)]})
+        # Video có khe im lặng 300–1500 giây: không có đoạn nào trong khe.
+        gdir = video_dir(cls.cfg, "gap")
+        write_json(gdir / "meta.json", {"video_id": "gap", "title": "gap", "duration": DURATION, "url": "u",
+                                        "visibility": "public"})
+        write_json(gdir / "transcript.json", {"segments": [
+            {"start": t, "end": t + 10, "text": f"gap giảng chủ đề số{t // 10} về mạng máy tính"}
+            for t in [*range(0, 300, 10), *range(1500, DURATION, 10)]]})
         write_json(video_dir(cls.cfg, "pub") / "code_text.diff.json", {"rows": [
             {"start": 322, "end": 350, "text": "select 1"}, {"start": 600, "end": 640, "text": "select 2"}]})
         index_mod.build(cls.cfg, FakeEmbedder())
@@ -53,6 +60,30 @@ class TestTimeQueries(unittest.TestCase):
             self.assertEqual(hit["chunk"]["video_id"], "pub")
             self.assertGreater(hit["chunk"]["end"], 500 - window)
             self.assertLess(hit["chunk"]["start"], 500 + window)
+
+    def test_single_mark_always_includes_the_chunk_at_that_moment(self):
+        retriever, top_k = self.service.retriever, self.cfg["retrieval"]["top_k"]
+        for mark in range(130, DURATION - 130, 37):
+            for query in ("câu lệnh này làm gì", f"chủ đề số{(mark - 100) // 10} là gì"):
+                hits = retriever.search_time(query, "pub", mark, allowed_sources={"pub"})
+                starts = [h["chunk"]["start"] for h in hits]
+                self.assertEqual(len(hits), top_k)
+                self.assertEqual(starts, sorted(starts), "đoạn phải theo thứ tự thời gian")
+                self.assertTrue(any(h["chunk"]["start"] <= mark <= h["chunk"]["end"] for h in hits),
+                                f"mốc {mark} với câu {query!r}: thiếu đoạn chứa mốc, có {starts}")
+
+    def test_mark_or_range_in_a_gap_takes_the_nearest_chunks(self):
+        retriever, top_k = self.service.retriever, self.cfg["retrieval"]["top_k"]
+        for start, end in ((900, None), (700, 1100)):
+            hits = retriever.search_time("x", "gap", start, end, allowed_sources={"gap"})
+            self.assertEqual(len(hits), top_k)
+            self.assertTrue(all(h["chunk"]["video_id"] == "gap" for h in hits))
+            starts = [h["chunk"]["start"] for h in hits]
+            self.assertEqual(starts, sorted(starts))
+            # Gần nhất là các đoạn ngay trước khe (kết thúc ở 300) hoặc ngay sau khe (bắt đầu ở 1500).
+            self.assertTrue(all(h["chunk"]["end"] <= 300 or h["chunk"]["start"] >= 1500 for h in hits))
+        result, _ = self._ask("Tại 15:00: câu lệnh này làm gì", owner_id="alice", time_video_id="gap")
+        self.assertFalse(result["no_sources"])
 
     def test_short_range_takes_every_chunk_in_time_order(self):
         hits = self.service.retriever.search_time("x", "pub", 100, 140, allowed_sources={"pub"})

@@ -153,11 +153,13 @@ def run(cfg, video_ids=None, force=False):
 def run_methods(cfg, video_ids, methods, force=False, step="slide_ocr"):
     """Chạy ``step`` (qua ``run_step``) cho từng cách dò trong ``methods``; ``None`` là cách trong models.yaml.
 
-    Dùng cho mọi bước đọc kết quả theo cách dò (``slide_ocr``, ``slide_classify``).
+    Dùng cho mọi bước đọc kết quả theo cách dò (``slide_ocr``, ``slide_classify``, ``code_text``).
 
     Tiến trình con trong ``.venv-vlm`` tự đọc lại models.yaml, nên cách dò được truyền cho nó bằng biến môi
     trường ``VSKR__SLIDE_CHANGE__METHOD`` (cách ghi đè cấu hình có sẵn), còn khi chạy ngay trong tiến trình
-    này thì bằng bản sao cấu hình.
+    này thì bằng bản sao cấu hình. Khi job ingest gọi hàm này trong ``vskr serve``, biến được đặt cho cả tiến
+    trình server trong lúc bước chạy: luồng khác gọi ``load_config()`` lúc đó thấy ``slide_change.method``
+    đổi, nhưng ngoài các bước slide không code nào của server đọc khoá này (chỉ mục dùng ``chunk.slide_method``).
     """
     from .steps import run_step
 

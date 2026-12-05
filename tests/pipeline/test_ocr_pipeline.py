@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -313,12 +314,17 @@ class TestOcrGroupLines(unittest.TestCase):
         self.assertEqual(group_lines([]), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestIngestSlideSteps(unittest.TestCase):
     """Chuỗi slides -> slide_ocr -> slide_classify -> code_text khi ingest (giả lập, không cần GPU)."""
+
+    METHOD_ENV = "VSKR__SLIDE_CHANGE__METHOD"
+    FAILED = {
+        "slides": "Không dò được trạng thái slide",
+        "slide_ocr": "Không đọc được chữ trên slide",
+        "slide_classify": "Không phân loại được màn hình",
+        "code_text": "Không chép được chữ code",
+    }
 
     def _cfg(self, temp_dir, ingest=True, has_video=True):
         vdir = Path(temp_dir) / "videos" / "vid1"
@@ -326,28 +332,34 @@ class TestIngestSlideSteps(unittest.TestCase):
         (vdir / "meta.json").write_text(json.dumps({"has_video_file": has_video}), encoding="utf-8")
         return {"paths": {"data_dir": temp_dir}, "code_text": {"ingest": ingest}, "slide_change": {"method": "knn"}}
 
-    def _run(self, cfg, fail_step=None, warnings=None):
+    def _fakes(self, calls, fail_step=None, error=None):
+        """Giả ``slide_change.run`` và ``run_step``; ghi lại bước, cách dò và trạng thái khoá GPU."""
         from vskr.api import handlers
-
-        calls = []
 
         def fake_change(_cfg, video_id, force=False, method=None):
             calls.append(("slides", video_id, method, handlers.runtime._gpu_model_lock.locked()))
             if fail_step == "slides":
-                raise RuntimeError("ffmpeg")
+                raise error or RuntimeError("ffmpeg")
 
         def fake_step(_cfg, step, ids, force=False):
-            calls.append((step, ids[0], os.environ.get("VSKR__SLIDE_CHANGE__METHOD"), handlers.runtime._gpu_model_lock.locked()))
+            calls.append((step, ids[0], os.environ.get(self.METHOD_ENV), handlers.runtime._gpu_model_lock.locked()))
             if step == fail_step:
-                raise steps.StepUnavailable("no venv")
+                raise error or steps.StepUnavailable("no venv")
 
-        with mock.patch("vskr.pipeline.slide_change.run", side_effect=fake_change), \
-             mock.patch("vskr.pipeline.steps.run_step", side_effect=fake_step), \
-             self.assertLogs(level="WARNING") if fail_step else contextlib.nullcontext():
+        return (mock.patch("vskr.pipeline.slide_change.run", side_effect=fake_change),
+                mock.patch("vskr.pipeline.steps.run_step", side_effect=fake_step))
+
+    def _run(self, cfg, fail_step=None, error=None, warnings=None):
+        from vskr.api import handlers
+
+        calls = []
+        change, step = self._fakes(calls, fail_step, error)
+        with change, step, self.assertLogs(level="WARNING") if fail_step else contextlib.nullcontext():
             handlers.jobs._run_slide_steps(cfg, "job1", "vid1", warnings if warnings is not None else [])
         return calls
 
     def test_steps_run_in_order_with_method_and_gpu_lock(self):
+        before = os.environ.get(self.METHOD_ENV)
         with tempfile.TemporaryDirectory() as temp_dir:
             calls = self._run(self._cfg(temp_dir))
         self.assertEqual(calls, [
@@ -356,30 +368,83 @@ class TestIngestSlideSteps(unittest.TestCase):
             ("slide_classify", "vid1", "knn", True),
             ("code_text", "vid1", "knn", True),
         ])
+        self.assertEqual(os.environ.get(self.METHOD_ENV), before)
 
     def test_disabled_does_nothing(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             self.assertEqual(self._run(self._cfg(temp_dir, ingest=False)), [])
+
+    def test_missing_ingest_key_counts_as_disabled(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cfg = self._cfg(temp_dir)
+            del cfg["code_text"]
+            self.assertEqual(self._run(cfg), [])
 
     def test_audio_only_video_skips_chain(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             self.assertEqual(self._run(self._cfg(temp_dir, has_video=False)), [])
 
     def test_failure_warns_and_skips_later_steps(self):
-        for fail, expected in [("slides", ["slides"]),
-                               ("slide_ocr", ["slides", "slide_ocr"]),
-                               ("slide_classify", ["slides", "slide_ocr", "slide_classify"]),
-                               ("code_text", ["slides", "slide_ocr", "slide_classify", "code_text"])]:
-            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as temp_dir:
+        from vskr.api import handlers
+
+        order = ["slides", "slide_ocr", "slide_classify", "code_text"]
+        cases = [(name, None) for name in order] + [
+            ("slide_classify", subprocess.CalledProcessError(1, ["python", "-m", "vskr.cli"])),
+            ("code_text", subprocess.TimeoutExpired(["python", "-m", "vskr.cli"], 7200)),
+        ]
+        before = os.environ.get(self.METHOD_ENV)
+        for fail, error in cases:
+            with self.subTest(fail=fail, error=type(error).__name__), tempfile.TemporaryDirectory() as temp_dir:
                 warnings = []
-                calls = self._run(self._cfg(temp_dir), fail_step=fail, warnings=warnings)
-                self.assertEqual([c[0] for c in calls], expected)
+                calls = self._run(self._cfg(temp_dir), fail_step=fail, error=error, warnings=warnings)
+                self.assertEqual([c[0] for c in calls], order[:order.index(fail) + 1])
                 self.assertEqual(len(warnings), 1)
-                self.assertFalse(handlers_lock_locked())
+                self.assertIn(self.FAILED[fail], warnings[0])
+                self.assertFalse(handlers.runtime._gpu_model_lock.locked())
+                self.assertEqual(os.environ.get(self.METHOD_ENV), before)
+
+    def test_ingest_job_indexes_after_slide_chain_and_reports_warning(self):
+        """Qua cả ``_process_ingest_job``: bước slide lỗi thì job vẫn lập chỉ mục và kết thúc ``done`` kèm cảnh báo."""
+        from vskr.access import audit
+        from vskr.api import handlers
+        from vskr.api.handlers import job_store
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cfg = {
+                "paths": {"data_dir": temp_dir},
+                "ocr": {"enabled": False}, "vlm": {"enabled": False},
+                "code_text": {"ingest": True}, "slide_change": {"method": "diff"},
+            }
+            calls = []
+            change, step = self._fakes(calls, fail_step="slide_classify")
+
+            def fake_asr(_cfg, video_ids, progress=None):
+                vdir = Path(temp_dir) / "videos" / video_ids[0]
+                (vdir / "transcript.json").write_text("[]", encoding="utf-8")
+
+            def fake_init_service(force=False):
+                calls.append(("reload",))
+                handlers.runtime.state["service"] = object()
+
+            meta = {"video_id": "vid1", "title": "Bài 1", "has_video_file": True}
+            source = {"kind": "file", "path": str(Path(temp_dir) / "up.mp4"), "video_id": "vid1", "title": "Bài 1"}
+            with change, step, self.assertLogs(level="WARNING"), \
+                    mock.patch.object(handlers.jobs, "load_config", return_value=cfg), \
+                    mock.patch.object(handlers.jobs, "ingest_file", return_value=dict(meta)), \
+                    mock.patch("vskr.pipeline.frames.detect_scenes_only", return_value={"detection_status": "ok"}), \
+                    mock.patch("vskr.pipeline.asr.run", side_effect=fake_asr), \
+                    mock.patch.object(handlers.jobs, "_rebuild_index", side_effect=lambda *a, **k: calls.append(("index",))), \
+                    mock.patch.object(handlers.jobs, "_init_service", side_effect=fake_init_service), \
+                    mock.patch.object(audit, "write_event"), mock.patch.object(job_store, "save_job"), \
+                    mock.patch.dict(handlers.runtime.state, {"service": None, "error": None}), \
+                    mock.patch.dict(handlers.runtime._jobs, {"job1": {"job_id": "job1", "status": "queued"}}):
+                handlers.jobs._process_ingest_job("job1", source)
+                job = dict(handlers.runtime._jobs["job1"])
+
+        self.assertEqual([c[0] for c in calls], ["slides", "slide_ocr", "slide_classify", "index", "reload"])
+        self.assertEqual(job["status"], "done")
+        self.assertIn(self.FAILED["slide_classify"], job["message"])
 
 
-def handlers_lock_locked():
-    """Khoá GPU phải được nhả sau khi một bước lỗi."""
-    from vskr.api import handlers
-
-    return handlers.runtime._gpu_model_lock.locked()
+if __name__ == "__main__":
+    unittest.main()

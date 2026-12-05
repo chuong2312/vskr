@@ -265,7 +265,7 @@ def _run_slide_steps(cfg, job_id, video_id, warnings):
     sẵn. Video không có file video (chỉ có transcript) thì bỏ qua cả chuỗi. Bước dò slide chỉ dùng CPU nên
     không giữ ``_gpu_model_lock``; ba bước còn lại dùng Qwen/EasyOCR nên chạy dưới khoá đó.
     """
-    if not cfg["code_text"]["ingest"]:
+    if not cfg.get("code_text", {}).get("ingest"):
         return
     meta = read_json(video_dir(cfg, video_id) / "meta.json")
     if not meta.get("has_video_file"):

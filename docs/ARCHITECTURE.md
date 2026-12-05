@@ -97,7 +97,7 @@ flowchart LR
 | 12 · Nạp lại | service mới thay service cũ | (trong RAM) |
 
 - OCR và VLM chạy trong tiến trình con bằng Python của `.venv-vlm`. Bước 4–10 nếu lỗi thì job chỉ ghi cảnh báo và vẫn lập chỉ mục từ lời giảng.
-- Bước 7–10 chạy khi `code_text.ingest: true` (mặc định) và video có file video; bước nào lỗi thì các bước sau nó bị bỏ qua (mỗi bước đọc kết quả của bước trước). Bước 7 chạy trong tiến trình chính, ba bước còn lại trong tiến trình con `.venv-vlm`. Bước 11 chỉ dùng chữ code khi `chunk.use_code_text: true`.
+- Bước 7–10 chạy khi `code_text.ingest: true` (mặc định) và video có file video, không phụ thuộc `ocr.enabled`/`vlm.enabled`; bước nào lỗi thì các bước sau nó bị bỏ qua (mỗi bước đọc kết quả của bước trước). Bước 7 chạy trong tiến trình chính, ba bước còn lại trong tiến trình con `.venv-vlm`. Bước 11 chỉ dùng chữ code khi `chunk.use_code_text: true`.
 - Bước 11 bỏ chữ rác OCR (menu, watermark, dãy số dài như mã sinh viên) trước khi chia đoạn; file `screen_text.json` gốc không bị sửa.
 - Chỉ mục mới được dựng trong thư mục tạm, xong mới thay thư mục cũ. Câu hỏi đang chạy dùng nốt service cũ; service cũ chỉ đóng khi câu cuối cùng trả lời xong.
 - Tài liệu (`POST /api/documents`) được chia mục vào `data/documents/ID/` (`meta.json`, `sections.json`) rồi vào cùng chỉ mục.
@@ -153,6 +153,7 @@ flowchart LR
 ```
 
 - GPU 8 GB không chứa nổi cùng lúc model ASR, OCR, VLM và LLM, nên ASR, OCR, VLM và bước LLM của câu hỏi đều phải xin một khoá chung.
+- Mỗi bước giữ khoá suốt thời gian tiến trình con chạy (tối đa `timeout_s` của bước, 7200 giây với `code_text`), và giữa hai bước khoá chỉ nhả trong chốc lát. Vì vậy câu hỏi gửi lúc job đang ở các bước dùng GPU thường nhận 503 (kèm Retry-After) sau 10 giây chờ. Chuỗi slide (bước 8–10) làm khoảng bận này dài thêm.
 - OCR và VLM dùng venv riêng vì cần torch bản CUDA; `.venv` giữ torch bản CPU cho model nhúng E5. E5 chạy CPU nên không cần khoá.
 - Trước khi OCR và VLM nạp model, bước đó bảo Ollama nhả model khỏi VRAM (`keep_alive: 0`).
 - Ollama chạy riêng bằng `ollama serve`. WSL không có systemd, nên tắt terminal đang chạy Ollama là hỏi đáp sẽ lỗi.

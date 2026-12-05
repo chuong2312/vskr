@@ -167,10 +167,13 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
     idx = index_mod.load(vcfg)
     retriever = Retriever(idx, embedder, vcfg["retrieval"])
     hits, errors, latency_ms = {}, {}, {}
+    if vcfg["retrieval"].get("rerank", {}).get("enabled"):
+        try:
+            retriever.search(questions[0]["question"], mode="vector", top_k=5)  # nạp model trước, không tính giờ
+        except RuntimeError:
+            pass  # lỗi của chế độ sẽ được ghi ở vòng dưới
     for mode in MODES:
         try:
-            if vcfg["retrieval"].get("rerank", {}).get("enabled"):
-                retriever.search(questions[0]["question"], mode=mode, top_k=5)  # nạp model trước, không tính giờ
             started = time.perf_counter()
             hits[mode] = {q["id"]: retriever.search(q["question"], mode=mode, top_k=5) for q in questions}
             latency_ms[mode] = round((time.perf_counter() - started) * 1000 / len(questions), 1)

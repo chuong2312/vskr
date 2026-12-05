@@ -6,6 +6,7 @@ from unittest import mock
 import numpy as np
 import yaml
 
+from vskr.retrieval import reranker as reranker_mod
 from vskr.retrieval.reranker import Reranker
 from vskr.retrieval.retriever import Retriever
 
@@ -86,6 +87,101 @@ class TestRerank(unittest.TestCase):
             self.assertIn(key, rerank)
         self.assertEqual(rerank["model"], "BAAI/bge-reranker-v2-m3")
         self.assertEqual(len(rerank["revision"]), 40)
+
+    def test_rerank_false_keeps_original_order_and_skips_model(self):
+        model = FakeModel({"đáp án thật": 5.0})
+        hits = make_retriever(True, model).search("hỏi gì đó", rerank=False)
+        self.assertEqual([h["chunk"]["chunk_id"] for h in hits], ["c0", "c1"])
+        self.assertEqual(model.calls, [])
+
+    def test_rerank_keeps_hit_fields_and_records_fused_score(self):
+        model = FakeModel({"đáp án thật": 5.0, "đoạn khá giống": 1.0})
+        retriever = make_retriever(True, model)
+        fused = [{"idx": i, "score": 1.0 - i / 10, "chunk": CHUNKS[i], "matched_concepts": [f"k{i}"]} for i in range(4)]
+        with mock.patch.object(retriever, "_search", return_value=fused) as inner:
+            hits = retriever.search("hỏi gì đó", mode="graph")
+        self.assertEqual(inner.call_args.args[2], 4)  # lấy max(top_k, candidates) ứng viên
+        self.assertEqual([h["chunk"]["chunk_id"] for h in hits], ["c2", "c1"])
+        self.assertEqual(hits[0]["matched_concepts"], ["k2"])
+        self.assertEqual(hits[0]["fused_score"], fused[2]["score"])
+        self.assertEqual(hits[0]["score"], 5.0)
+
+    def test_candidates_below_top_k_still_return_top_k(self):
+        model = FakeModel({"đáp án thật": 5.0})
+        hits = make_retriever(True, model, candidates=1).search("hỏi gì đó")
+        self.assertEqual(len(hits), 2)
+        self.assertEqual(len(model.calls[0]), 2)
+
+    def test_single_hit_skips_model(self):
+        model = FakeModel({"đáp án thật": 5.0})
+        hits = make_retriever(True, model).search("hỏi gì đó", allowed_sources={"b"})
+        self.assertEqual([h["chunk"]["chunk_id"] for h in hits], ["c2"])
+        self.assertEqual(model.calls, [])
+
+    def test_load_uses_pinned_revision_from_disk_only(self):
+        reranker = Reranker({"model": "BAAI/bge-reranker-v2-m3", "revision": "abc123", "max_length": 512})
+        with mock.patch("sentence_transformers.CrossEncoder") as cross_encoder:
+            reranker._load()
+        args, kwargs = cross_encoder.call_args
+        self.assertEqual(args[0], "BAAI/bge-reranker-v2-m3")
+        self.assertEqual(kwargs["revision"], "abc123")
+        self.assertIs(kwargs["local_files_only"], True)
+        self.assertEqual(kwargs["device"], "cpu")
+        self.assertEqual(kwargs["max_length"], 512)
+
+    def test_shared_reranker_is_reused_until_config_changes(self):
+        cfg = {"model": "m", "revision": "r1", "max_length": 512}
+        with mock.patch.dict(reranker_mod._shared, clear=True):
+            first = reranker_mod.shared_reranker(cfg)
+            self.assertIs(reranker_mod.shared_reranker(dict(cfg)), first)
+            second = reranker_mod.shared_reranker({**cfg, "revision": "r2"})
+            self.assertIsNot(second, first)
+            self.assertEqual(len(reranker_mod._shared), 1)
+
+    def test_new_retriever_uses_the_shared_reranker(self):
+        rcfg = {"enabled": True, "model": "m", "revision": "r", "candidates": 4, "max_length": 512}
+        with mock.patch.dict(reranker_mod._shared, clear=True):
+            a = Retriever(SimpleNamespace(vectors=np.zeros((1, 2), dtype=np.float32), chunks=CHUNKS[:1]),
+                          FakeEmbedder(), {"rerank": rcfg})
+            b = Retriever(SimpleNamespace(vectors=np.zeros((1, 2), dtype=np.float32), chunks=CHUNKS[:1]),
+                          FakeEmbedder(), {"rerank": rcfg})
+            self.assertIs(a._get_reranker(), b._get_reranker())
+
+
+class TestRerankSkippedByAdminTools(unittest.TestCase):
+    """Trang đồ thị và trang đánh giá luôn tìm không xếp hạng lại."""
+
+    def _service(self):
+        search = mock.Mock(return_value=[])
+        service = SimpleNamespace(
+            retriever=SimpleNamespace(search=search),
+            index=SimpleNamespace(graph={"nodes": [{"id": "concept:x"}], "edges": []}, chunks=[]),
+            meta={}, cfg={"retrieval": {"rerank": {"enabled": True}}},
+        )
+        return service, search
+
+    def test_graph_inspection_disables_rerank(self):
+        from vskr.api.handlers import graph
+
+        service, search = self._service()
+        with mock.patch.object(graph, "_acquire_service", return_value=service), \
+                mock.patch.object(graph, "_release_service"):
+            graph.inspect_graph("câu hỏi")
+        self.assertIs(search.call_args.kwargs["rerank"], False)
+
+    def test_retrieval_evaluation_disables_rerank(self):
+        from vskr.api.handlers import evaluation
+
+        service, search = self._service()
+        question = {"id": "q1", "type": "fact", "question": "câu hỏi", "relevant": [{"video_id": "a", "start": 0, "end": 10}]}
+        with mock.patch.object(evaluation, "_read_questions", return_value=[question]), \
+                mock.patch.object(evaluation, "_acquire_service", return_value=service), \
+                mock.patch.object(evaluation, "_release_service"), \
+                mock.patch.object(evaluation, "write_json"):
+            result = evaluation.run_retrieval_evaluation(evaluation.RetrievalExperiment(ppr=True))
+        self.assertTrue(search.call_args_list)
+        self.assertTrue(all(call.kwargs.get("rerank") is False for call in search.call_args_list))
+        self.assertIs(result["retrieval_config"]["rerank_applied"], False)
 
 
 if __name__ == "__main__":

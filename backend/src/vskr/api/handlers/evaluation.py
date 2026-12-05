@@ -130,7 +130,9 @@ def delete_eval_question(question_id: str):
 def run_retrieval_evaluation(options: RetrievalExperiment = RetrievalExperiment()):
     """Chạy truy hồi cho mọi câu hỏi ở cả 5 chế độ (thêm các biến thể graph nếu bật thử nghiệm).
 
-    Chấm Recall@5 và MRR, lưu vào ``results.json`` rồi trả về kết quả.
+    Chấm Recall@5 và MRR, lưu vào ``results.json`` rồi trả về kết quả. Không xếp hạng lại
+    (``retrieval.rerank``) dù cấu hình bật, vì mỗi lượt tìm khi đó mất khoảng 28 giây trên CPU; đo
+    xếp hạng lại bằng ``scripts/eval/eval_variants.py`` (biến thể ``*_rerank``).
     """
     questions = _read_questions()
     if not questions:
@@ -176,11 +178,12 @@ def run_retrieval_evaluation(options: RetrievalExperiment = RetrievalExperiment(
         try:
             for question in questions:
                 for mode in modes:
-                    hits[mode][question["id"]] = service.retriever.search(question["question"], mode=mode, top_k=5)
+                    hits[mode][question["id"]] = service.retriever.search(
+                        question["question"], mode=mode, top_k=5, rerank=False)
                 for key, _label, experiment in experiment_variants:
                     params = {**experiment, "damping": options.damping, "seed_weight": options.seed_weight}
                     hits[key][question["id"]] = service.retriever.search(
-                        question["question"], mode="hybrid_graph", top_k=5, experiment=params
+                        question["question"], mode="hybrid_graph", top_k=5, experiment=params, rerank=False
                     )
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -193,7 +196,7 @@ def run_retrieval_evaluation(options: RetrievalExperiment = RetrievalExperiment(
         "question_count": len(questions),
         "question_fingerprint": _questions_fingerprint(questions),
         "retrieval_config": {
-            **retrieval_config, "modes": list(hits), "k": 5,
+            **retrieval_config, "modes": list(hits), "k": 5, "rerank_applied": False,
             "experiments": {**selected, "damping": options.damping, "seed_weight": options.seed_weight},
         },
         "method_labels": method_labels,

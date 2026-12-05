@@ -2,7 +2,8 @@
 
 Model chỉ được nạp ở lần dùng đầu tiên, từ đúng revision đã ghim và chỉ từ đĩa
 (``local_files_only``). Nếu nạp hoặc chấm điểm lỗi thì trả về ``None`` để người gọi giữ nguyên
-thứ tự cũ; câu trả lời không bị hỏng.
+thứ tự cũ; câu trả lời không bị hỏng. ``shared_reranker`` giữ một bản cho mỗi cấu hình, nên
+``Retriever`` mới tạo sau mỗi lần dựng lại chỉ mục không nạp lại model.
 """
 import logging
 import threading
@@ -18,6 +19,9 @@ class Reranker:
         self._model = None
         self._failed = False
         self._lock = threading.Lock()
+        # Tokenizer nhanh của Hugging Face báo lỗi "Already borrowed" khi bị gọi song song, và
+        # nhiều lượt chấm cùng lúc chỉ tranh nhau CPU, nên mỗi lúc chỉ chấm một câu hỏi.
+        self._predict_lock = threading.Lock()
 
     def _load(self):
         from sentence_transformers import CrossEncoder
@@ -46,7 +50,26 @@ class Reranker:
         if model is None:
             return None
         try:
-            return [float(s) for s in model.predict([(query, t) for t in texts], show_progress_bar=False)]
+            with self._predict_lock:
+                scores = model.predict([(query, t) for t in texts], show_progress_bar=False)
+            return [float(s) for s in scores]
         except Exception:
             log.exception("Xếp hạng lại lỗi; giữ thứ tự cũ")
             return None
+
+
+_shared = {}
+_shared_lock = threading.Lock()
+
+
+def shared_reranker(rcfg):
+    """Bản ``Reranker`` dùng chung cho cấu hình ``rcfg`` (model, revision, device, max_length).
+
+    Chỉ giữ bản của cấu hình mới nhất: đổi cấu hình thì bỏ bản cũ để RAM không giữ hai model.
+    """
+    key = (rcfg["model"], rcfg["revision"], rcfg.get("device", "cpu"), int(rcfg["max_length"]))
+    with _shared_lock:
+        if key not in _shared:
+            _shared.clear()
+            _shared[key] = Reranker(rcfg)
+        return _shared[key]

@@ -13,7 +13,7 @@ import numpy as np
 from .bm25 import tokenize
 from .fusion import rrf_fuse
 from .knowledge_graph import search_graph
-from .reranker import Reranker
+from .reranker import shared_reranker
 
 log = logging.getLogger(__name__)
 
@@ -27,8 +27,7 @@ class Retriever:
         self._semantic_terms_cache = {}
         self._allowed_mask_cache = OrderedDict()
         self._allowed_mask_cache_lock = threading.Lock()
-        self._reranker = None
-        self._reranker_lock = threading.Lock()
+        self._reranker = None  # test gán bản giả ở đây; bình thường dùng bản chung theo cấu hình
 
     def _allowed_mask(self, allowed_sources):
         if allowed_sources is None:
@@ -88,17 +87,18 @@ class Retriever:
         return semantic_terms
 
     def _get_reranker(self):
-        with self._reranker_lock:
-            if self._reranker is None:
-                self._reranker = Reranker(self.cfg["rerank"])
-            return self._reranker
+        return self._reranker or shared_reranker(self.cfg["rerank"])
 
-    def search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None):
+    def search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None, rerank=None):
         """Như ``_search``; nếu ``retrieval.rerank.enabled`` thì lấy ``candidates`` đoạn đã lọc quyền,
-        chấm lại bằng cross-encoder rồi trả về ``top_k``. Model lỗi thì giữ thứ tự cũ."""
+        chấm lại bằng cross-encoder rồi trả về ``top_k``. Model lỗi thì giữ thứ tự cũ.
+
+        ``rerank=False`` bỏ bước xếp hạng lại dù cấu hình bật: trang đồ thị cần điểm graph, còn trang
+        đánh giá chạy hàng trăm lượt tìm nên không chờ nổi khoảng 28 giây mỗi lượt trên CPU.
+        """
         top_k = top_k or self.cfg.get("top_k", 5)
         rcfg = self.cfg.get("rerank") or {}
-        if not rcfg.get("enabled"):
+        if rerank is False or not rcfg.get("enabled"):
             return self._search(query, mode, top_k, experiment, allowed_sources)
         hits = self._search(query, mode, max(top_k, int(rcfg["candidates"])), experiment, allowed_sources)
         if len(hits) > 1:

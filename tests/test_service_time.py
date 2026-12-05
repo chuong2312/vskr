@@ -23,6 +23,7 @@ class TestTimeQueries(unittest.TestCase):
         cls.cfg["chunk"]["min_chars"] = 5
         cls.cfg["chunk"]["code_text_method"] = "diff"
         cls.cfg["knowledge_graph"]["extract_relations"] = False
+        cls.cfg["retrieval"]["time_range_mode"] = "sample"  # lớp này kiểm cách sample (map_reduce: tests/test_time_range.py)
         for vid, extra in (("pub", {"visibility": "public"}), ("priv", {"owner_id": "bob", "visibility": "private"})):
             vdir = video_dir(cls.cfg, vid)
             write_json(vdir / "meta.json", {"video_id": vid, "title": vid, "duration": DURATION, "url": "u", **extra})

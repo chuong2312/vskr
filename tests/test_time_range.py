@@ -195,6 +195,7 @@ class TestMapReduceService(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def setUp(self):
+        self._saved_mode = self.cfg["retrieval"]["time_range_mode"]
         self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
         self.cfg["llm"]["num_ctx"] = SMALL_CTX
         self.cfg["retrieval"]["time_max_windows"] = 40
@@ -203,7 +204,7 @@ class TestMapReduceService(unittest.TestCase):
         self.summary_text = "Giảng viên giải thích truy vấn."
 
     def tearDown(self):
-        self.cfg["retrieval"]["time_range_mode"] = "sample"
+        self.cfg["retrieval"]["time_range_mode"] = self._saved_mode
         self.cfg["llm"]["num_ctx"] = 4096
 
     def _fake_llm(self, lcfg, messages):

@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-04)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-05, cuối ngày): đã gộp #44–#48; chỉ mục đã dựng lại (220 đoạn, có chữ code của Qwen).** Việc kế tiếp đề xuất: câu hỏi theo mốc thời gian (mục "Việc tiếp theo" số 11, chờ duyệt kế hoạch). SenOCR-Vi đã tải nhưng chưa đo: `.venv-vlm` thiếu `einops`, chờ chủ dự án duyệt cài (script nháp ở worktree `.claude/worktrees/agent-a2935d42d64c1d26e`, nhánh `feat/senocr-eval`, chưa commit). Vẫn chờ chủ dự án tự xem: kiểm mẫu các bản nháp do agent làm và duyệt 33 câu hỏi nháp (`data/eval/drafts/code-review.md`, `extra-review.md`); những việc này không thay bằng một câu đồng ý chung được. Phần dưới là ghi chép các bước dò slide (A, B, C) để tra lại.
+**Việc hiện tại (2026-12-05, tối): đã gộp #44–#50; PR map-reduce cho câu hỏi theo khoảng (nhánh `feat/time-map-reduce`) chờ chủ dự án gộp và thử trên trình duyệt.** Chỉ mục đã dựng lại (220 đoạn, có chữ code của Qwen). Câu hỏi theo mốc thời gian: xem "Việc tiếp theo" số 11. SenOCR-Vi đã tải nhưng chưa đo: `.venv-vlm` thiếu `einops`, chờ chủ dự án duyệt cài (script nháp ở worktree `.claude/worktrees/agent-a2935d42d64c1d26e`, nhánh `feat/senocr-eval`, chưa commit). Vẫn chờ chủ dự án tự xem: kiểm mẫu các bản nháp do agent làm và duyệt 33 câu hỏi nháp (`data/eval/drafts/code-review.md`, `extra-review.md`); những việc này không thay bằng một câu đồng ý chung được. Phần dưới là ghi chép các bước dò slide (A, B, C) để tra lại.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -144,6 +144,7 @@
   - Chép màn hình code bằng Qwen2.5-VL (`vskr code_text`, #41) và bật trong chỉ mục (#44): `hybrid` 0,92 / 0,79 → 0,94 / 0,81 trên 36 câu; ingest tự chạy `slides` → `slide_ocr` → `slide_classify` → `code_text` khi `code_text.ingest: true` (#46); `scenes.json` hỏng thì lấy đầu cảnh từ `frames.json` (#45)
   - Xếp hạng lại bằng `bge-reranker-v2-m3` (#47), **mặc định tắt**: `hybrid` Recall@5 giữ 0,92, MRR 0,79 → 0,84, nhưng khoảng 28 giây mỗi câu trên CPU (16 ms khi tắt); trang Đồ thị và trang Đánh giá luôn tắt
   - Nút 👍/👎 cho người học đã đăng nhập (#48): `PUT /api/feedback`, bảng `answer_feedback` (xoá theo hội thoại, không lưu IP), mục "Phản hồi" chỉ đọc trên trang admin (chỉ thấy ngày, không thấy người bấm), `scripts/eval/export_feedback_drafts.py` xuất lượt 👎 thành câu hỏi nháp. Chủ dự án đã thấy nút và dòng thông báo hiện đúng trên trình duyệt (2026-12-05)
+- Câu hỏi theo mốc thời gian (#50, đã gộp): đọc `mm:ss`, `h:mm:ss`, "phút 37", khoảng "từ X đến Y"; nút "Hỏi về đoạn đang xem" gửi `time_from`; chỉ khi chọn đúng một video. Một mốc luôn lấy đoạn chứa mốc; khoảng lấy đoạn trong khoảng; khe không có đoạn thì lấy đoạn gần nhất. Hai vòng review độc lập
 - Kiểm chi tiết kỹ thuật bịa trong câu trả lời bằng so khớp từ (phía sinh câu trả lời, bước 2; theo Nan et al., EACL 2021, thay NER bằng quy tắc trích lệnh/tên/cờ): **không gộp** (DECISIONS 2026-12-05). Trên 36 câu (nhãn chấm mù của agent, bản nháp): bỏ sót cả 9 câu không dựa vào nguồn, cảnh báo 1 câu (pg-05, chi tiết bị bắt lại đúng); chỉ đối chiếu nguồn được trích thì bắt thêm pg-09. Lỗi thật chủ yếu là thiếu ý hoặc đặt sai ngữ cảnh, chữ vẫn có ở nguồn khác. Kết quả: `data/eval/drafts/detail-check-2026-12-05.json`; code giữ ở nhánh cục bộ `worktree-agent-a58f73e1b9188b379` để tham khảo
 - Dọn ổ C (2026-11-28 → 12-04): từ khoảng 27 GB lên 183 GB trống (Docker rỗng, cache, Temp, ISO, bản sao lưu gộp ổ cũ, Google Drive for desktop). Docker giờ trống: dự án khác cần build lại image
 
@@ -173,7 +174,8 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 - Bộ dò bản 2: kiểm nhãn do agent gán cho video Hệ điều hành (đã quyết giữ `chunk.mode: scene`, DECISIONS 2026-12-05)
 - Duyệt 15 câu hỏi nháp về code (`data/eval/drafts/code-review.md`); trên đó Recall@5 `hybrid` 0,40 → 0,73 khi bật chữ code
 - Duyệt cài `einops` vào `.venv-vlm` để đo SenOCR-Vi
-- Duyệt kế hoạch câu hỏi theo mốc thời gian ("Việc tiếp theo" số 11)
+- Gộp PR map-reduce (`feat/time-map-reduce`), rồi thử trên trình duyệt câu "Tại 36:59: đến đoạn 1:04:48 là đang làm gì"
+- Kiểm mẫu bản chấm mù câu hỏi theo khoảng (`data/eval/drafts/time-range-grades-2026-12-05-r2.md`, nên xem `tr-pg-1` và `tr-sql-2`) và duyệt 8 câu hỏi nháp (`time-range-questions-2026-12-05.jsonl`)
 - Duyệt sửa 6 chỗ cũ trong `CLAUDE.md` (phiên admin không còn chỉ trong RAM, cookie khách đã có hạn phía server, file dữ liệu mới, CI, quy tắc repo công khai và base `main`, worktree của agent)
 
 ## Việc tiếp theo (theo thứ tự)
@@ -187,7 +189,7 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 8. Job và phiên admin không mất khi khởi động lại server: đã xong (#42)
 9. Nút 👍/👎 cho câu trả lời của người học: đã xong (#48)
 10. Giới hạn dung lượng `data/audit.jsonl`: đã xong (#39)
-11. Câu hỏi theo mốc thời gian: nút "Hỏi về đoạn đang xem" chỉ chèn chữ "Tại 36:59: " vào câu hỏi (`web/user/app.js:1125`, `:1967`), server không đọc mốc, nên câu như "Tại 36:59: đến đoạn 1:04:48 là đang làm gì" trả "không có trong nguồn" (chủ dự án gặp 2026-12-05). Cần đọc mốc (một mốc hoặc khoảng) và lấy đoạn theo thời gian của video đang chọn; chờ duyệt kế hoạch
+11. Câu hỏi theo mốc thời gian: đọc mốc và lấy đoạn theo thời gian đã xong (#50). Khoảng dài trả lời bằng map-reduce (PR `feat/time-map-reduce`, chờ gộp; DECISIONS 2026-12-05): tóm tắt mọi đoạn theo từng phần rồi trả lời. Hai lần đo 8 câu bằng Ollama thật, chấm mù bởi hai agent độc lập khác nhau: phủ ý chính 65% / 73% so với 33% / 34% của cách lấy 5 đoạn, được chọn 8/8 cả hai lần; số ý sai ngang nhau (5–8 so với 7). Thời gian: khoảng 28 phút mất 64 s ở lần 1 (19 lần gọi); lần 2 (gộp từng cặp, 29 lần gọi) đo lúc Ollama đang bận nên chưa có số tin được. Còn lại: đo lại thời gian khi máy rảnh; có thể giữ nhiều nguồn hơn (rút ngắn bản tóm tắt hoặc tính ngân sách trả lời theo 8192); admin "Thử hỏi" chưa dùng cơ chế này
 
 Mục 7–10 lấy từ nhánh cũ `feat/vskr-hardening` (2026-11-14). Phần còn lại của nhánh đó đã được làm lại trong `main`; code của nhánh viết cho cấu trúc thư mục cũ nên không dùng lại được, phải viết lại. Nhánh đã xoá ngày 2026-12-04 (commit `010519f`).
 

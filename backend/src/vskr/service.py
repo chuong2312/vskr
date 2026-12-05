@@ -7,6 +7,7 @@ import time
 
 from .retrieval import index as index_mod
 from .retrieval.embedder import Embedder
+from . import time_range
 from .qa import answer_question, build_time_note
 from .retrieval.retriever import Retriever
 from .retrieval.time_query import code_screen_ranges, parse_time_query
@@ -48,6 +49,8 @@ class Service:
             raise RuntimeError("Cấu hình chia đoạn đã đổi so với chỉ mục. Chạy lại: vskr index")
         self.embedder = Embedder(cfg["embedding"])
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
+        # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.
+        self.summary_cache = time_range.SummaryCache(cfg["retrieval"]["time_summary_cache_size"])
         self.indexed_video_ids = {c.get("video_id") for c in self.index.chunks if c.get("video_id")}
         self.indexed_document_ids = {c.get("document_id") for c in self.index.chunks if c.get("document_id")}
 
@@ -91,6 +94,50 @@ class Service:
                 end = None
         return start, end, parsed.rest if parsed is not None else question
 
+    def _plan_range(self, video_id, start, end, allowed_sources):
+        """Các phần (``time_range.Window``) cần tóm tắt cho khoảng ``[start, end]``, hoặc ``None`` để dùng cách ``sample``.
+
+        ``None`` khi ``retrieval.time_range_mode`` là ``sample``, khi hỏi một mốc, hoặc khi khoảng có không quá
+        ``top_k`` đoạn (khi đó ``sample`` đã đưa đủ mọi đoạn). Chỉ lấy đoạn người hỏi được xem (``allowed_sources``).
+        """
+        rcfg = self.cfg["retrieval"]
+        range_mode = rcfg["time_range_mode"]
+        if range_mode not in ("sample", "map_reduce"):
+            raise ValueError(f"retrieval.time_range_mode không hợp lệ: {range_mode!r} (chọn sample hoặc map_reduce)")
+        if range_mode == "sample" or end is None:
+            return None
+        found = self.retriever.range_chunks(video_id, start, end, allowed_sources=allowed_sources)
+        if len(found) <= int(rcfg["top_k"]):
+            return None
+        return time_range.plan_windows([hit["chunk"] for hit in found], int(self.cfg["llm"]["num_ctx"]),
+                                       self.retriever.index.bm25.idf)
+
+    def _range_too_long(self, window, n_windows, mode, t0):
+        """Kết quả khi khoảng cần quá ``time_max_windows`` phần: không gọi LLM, chỉ nhắc người học thu hẹp khoảng."""
+        start, end, _ = window
+        return {
+            "answer": time_range.too_long_message(start, end, n_windows, int(self.cfg["retrieval"]["time_max_windows"])),
+            "found": False, "cited": False, "no_sources": False, "notice": True, "sources": [],
+            "matched_concepts": [], "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
+            "time_window": {"start": start, "end": end},
+            "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "windows": n_windows, "calls": 0},
+        }
+
+    def _answer_by_summaries(self, question, video_id, windows, note):
+        """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU."""
+        lcfg, rcfg = self.cfg["llm"], self.cfg["retrieval"]
+        stats = time_range.Stats()
+        summaries = time_range.summarize_windows(windows, lcfg, rcfg, self.summary_cache, stats)
+        summaries = time_range.merge_until_fit(question, summaries, lcfg, rcfg, self.summary_cache, stats, note)
+        hits = time_range.summaries_to_hits(video_id, summaries)
+        t = time.time()
+        res = answer_question(question, hits, lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
+        final_s = time.time() - t
+        calls = stats.calls + (1 if hits else 0)
+        timing = {"windows": stats.windows, "calls": calls, "cached": stats.cached, "merge_levels": stats.levels,
+                  "map_s": round(stats.map_s, 2), "reduce_s": round(stats.merge_s + final_s, 2)}
+        return hits, res, timing
+
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
             time_video_id=None, time_from=None, time_to=None):
@@ -107,6 +154,10 @@ class Service:
         theo thời gian (``Retriever.search_time``, vẫn qua ``allowed_sources``) thay vì tìm toàn chỉ mục, và yêu
         cầu gửi LLM có thêm ghi chú về khoảng đó. Mốc bắt đầu vượt độ dài video thì bỏ qua (hành vi cũ); mốc kết
         thúc vượt thì kẹp về cuối video.
+
+        ``retrieval.time_range_mode: map_reduce`` và khoảng có hơn ``top_k`` đoạn thì tóm tắt từng phần rồi trả lời từ
+        các bản tóm tắt (``time_range``), nguồn trả về là bản tóm tắt; khoảng cần quá ``time_max_windows`` phần thì
+        không gọi LLM mà trả câu nhắc thu hẹp khoảng (``notice`` là ``True``).
         """
         t0 = time.time()
         retriever = self.retriever
@@ -132,23 +183,37 @@ class Service:
             allowed_sources = set(allowed_sources) & visible_sources
         window = self._time_window(question, time_video_id, time_from, time_to)
         note = None
+        plan = None
         if window is None:
             hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
         else:
             start, end, rank_query = window
-            hits = retriever.search_time(rank_query, time_video_id, start, end, allowed_sources=allowed_sources)
             ranges = []
             if end is not None:
                 ranges = code_screen_ranges(self.cfg, time_video_id, start, end,
                                             int(self.cfg["retrieval"]["time_max_code_ranges"]))
-            nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
-            note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
+            plan = self._plan_range(time_video_id, start, end, allowed_sources)
+            if plan is not None:
+                if len(plan) > int(self.cfg["retrieval"]["time_max_windows"]):
+                    return self._range_too_long(window, len(plan), mode, t0)
+                note = build_time_note(start, end, ranges, summarized=True)
+                hits = []
+            else:
+                hits = retriever.search_time(rank_query, time_video_id, start, end, allowed_sources=allowed_sources)
+                nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
+                note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
         t1 = time.time()
+        # Một lần lấy khoá GPU bao cả map lẫn reduce, để câu hỏi khác không chen giữa các lần gọi LLM.
         if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
             raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")
+        extra_timing = {}
         try:
-            # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
-            res = answer_question(question, hits, self.cfg["llm"], term_weights=retriever.index.bm25.idf, note=note)
+            if plan is not None:
+                hits, res, extra_timing = self._answer_by_summaries(question, time_video_id, plan, note)
+            else:
+                # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
+                res = answer_question(question, hits, self.cfg["llm"], term_weights=retriever.index.bm25.idf,
+                                      note=note)
         finally:
             if llm_lock is not None:
                 llm_lock.release()
@@ -193,5 +258,5 @@ class Service:
             "matched_concepts": sorted({term for hit in hits for term in hit.get("matched_concepts", [])}),
             "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
-            "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2)},
+            "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing},
         }

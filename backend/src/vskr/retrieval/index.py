@@ -10,7 +10,7 @@ from .bm25 import BM25, tokenize
 from .chunker import make_chunks, make_scene_chunks, make_slide_chunks
 from ..config import data_dir, index_dir, video_dir, videos_dir
 from .knowledge_graph import build_graph
-from .screen_filter import filter_screen_text, frame_height
+from .screen_filter import load_screen_text
 from ..util import read_json, write_json
 
 
@@ -177,16 +177,8 @@ def slide_units(vdir, method, unit):
 
 def _screen_text(video_id, vdir, filter_options):
     """screen_text.json đã lọc chữ rác (menu, watermark, mã số sinh viên); file gốc không bị sửa."""
-    path = vdir / "screen_text.json"
-    if not path.is_file():
-        return []
-    rows = read_json(path)
-    info_path = vdir / "ocr_info.json"
-    info = read_json(info_path) if info_path.is_file() else {}
-    frame_times = [frame["t"] for frame in info.get("frames", [])]
-    height = frame_height(rows, info.get("frame_size"))
-    kept, stats = filter_screen_text(rows, frame_times, height, filter_options)
-    if stats["kept"] != stats["rows"]:
+    kept, stats = load_screen_text(vdir, filter_options)
+    if stats and stats["kept"] != stats["rows"]:
         print(f"[index] {video_id}: OCR giữ {stats['kept']}/{stats['rows']} dòng "
               f"(bỏ {stats['boilerplate']} dòng lặp ở mép màn hình, {stats['persistent']} dòng lặp ở giữa màn hình, "
               f"{stats['long_number']} dòng có dãy số dài)")

@@ -133,10 +133,21 @@ class TestAsrHotwords(unittest.TestCase):
                 asr.run(self.cfg, ["v1"], out_stem=stem)
         self.assertEqual(_FakeModel.instances, [])
 
+    def test_initial_prompt_tokens_come_out_of_the_hotword_budget(self):
+        rows = [{"start": 100.0, "end": 110.0, "text": "DBeaver pgAdmin", "box": [[0, 100], [9, 100], [9, 110], [0, 110]]}]
+        (self.vdir / "screen_text.json").write_text(json.dumps(rows), encoding="utf-8")
+        self.cfg["asr"]["hotwords_max_tokens"] = 3  # tokenizer giả: mỗi từ một token, "DBeaver, pgAdmin" là 2
+        self._run(screen_hotwords=True, out_stem="transcript.a")
+        self.assertEqual(_FakeModel.instances[-1].calls[0]["hotwords"], "DBeaver, pgAdmin")
+        self.cfg["asr"]["initial_prompt"] = "bài giảng"  # 2 token, còn 1
+        self._run(screen_hotwords=True, out_stem="transcript.b")
+        self.assertEqual(_FakeModel.instances[-1].calls[0]["hotwords"], "DBeaver")
+
     def test_show_hotwords_prints_terms_without_loading_the_model(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             asr.show_hotwords(self.cfg, ["v1"])
         text = out.getvalue()
+        self.assertIn("asr.screen_hotwords đang tắt", text)
         self.assertIn("v1 00:00–15:00: 1 thuật ngữ", text)
         self.assertIn("DBeaver", text)
         self.assertIn("pgAdmin", text)
@@ -157,6 +168,21 @@ class TestCli(unittest.TestCase):
                 mock.patch.object(asr, "run") as run, mock.patch.object(asr, "show_hotwords") as show:
             cli.main()
         return run, show
+
+    def _main_fails(self, *argv):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
+            self._main(*argv)
+        self.assertEqual(raised.exception.code, 2)
+        return err.getvalue()
+
+    def test_screen_hotwords_needs_an_explicit_out_stem(self):
+        # Thoát trước khi gọi asr.run (SystemExit mã 2), nên transcript.json không bị ghi đè.
+        self.assertIn("--screen-hotwords cần --out-stem", self._main_fails("--screen-hotwords", "--force"))
+        run, _ = self._main("--screen-hotwords", "--out-stem", "transcript", "--force")
+        self.assertEqual(run.call_args.kwargs["out_stem"], "transcript")
+
+    def test_bad_out_stem_is_a_short_error(self):
+        self.assertIn("tên file kết quả phải là transcript", self._main_fails("--out-stem", "meta"))
 
     def test_flags_reach_asr_run(self):
         run, show = self._main("--screen-hotwords", "--out-stem", "transcript.hotwords", "--force")

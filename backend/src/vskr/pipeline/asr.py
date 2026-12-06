@@ -59,6 +59,12 @@ def _audio_parts(audio_path, duration, part_duration, temp_root):
         yield parts
 
 
+def check_out_stem(out_stem):
+    """Báo ``ValueError`` nếu ``out_stem`` không phải ``transcript`` hoặc ``transcript.<tên>`` (chữ, số, _ hoặc -)."""
+    if not _OUT_STEM.match(out_stem):
+        raise ValueError(f"tên file kết quả phải là transcript hoặc transcript.<tên> (chữ, số, _ hoặc -), nhận {out_stem!r}")
+
+
 def _token_counter(model_name, model=None):
     """Hàm đếm token như faster-whisper đếm ``hotwords`` (thêm dấu cách đầu, không token đặc biệt).
 
@@ -80,18 +86,26 @@ def _token_counter(model_name, model=None):
 
 
 def _hotword_parts(cfg, video_id, bounds, count_tokens):
-    """Thuật ngữ trên màn hình cho từng phần ``(bắt_đầu, độ_dài)``; ``None`` nếu video chưa có chữ màn hình."""
+    """Thuật ngữ trên màn hình cho từng phần ``(bắt_đầu, độ_dài)``; ``None`` nếu video chưa có chữ màn hình.
+
+    ``initial_prompt`` cũng nằm trong prompt ở cửa sổ đầu của mỗi phần, nên số token của nó được trừ khỏi
+    ``asr.hotwords_max_tokens`` để tổng prompt không lấn chỗ của lời chép.
+    """
     a = cfg["asr"]
     sources = screen_terms.load_sources(cfg, video_id)
     if not sources:
         return None
-    return [screen_terms.part_terms(sources, start, start + length, int(a["hotwords_max_terms"]),
-                                    int(a["hotwords_max_tokens"]), count_tokens) for start, length in bounds]
+    prompt = (a.get("initial_prompt") or "").strip()
+    budget = int(a["hotwords_max_tokens"]) - (count_tokens(prompt) if prompt else 0)
+    return [screen_terms.part_terms(sources, start, start + length, int(a["hotwords_max_terms"]), budget, count_tokens)
+            for start, length in bounds]
 
 
 def show_hotwords(cfg, video_ids):
     """In thuật ngữ sẽ dùng làm ``hotwords`` cho từng phần của mỗi video; không nạp model, không ghi file."""
     a = cfg["asr"]
+    if not a["screen_hotwords"]:
+        print("[asr] asr.screen_hotwords đang tắt: chạy thật cần thêm --screen-hotwords")
     count_tokens = _token_counter(a["model"])
     part_duration = max(60, int(a.get("segment_duration_s", 900)))
     for vid in video_ids:
@@ -122,8 +136,7 @@ def run(cfg, video_ids, force=False, progress=None, screen_hotwords=None, out_st
     đó làm ``hotwords``; video chưa có chữ màn hình thì chạy như thường. ``out_stem`` là ``transcript`` hoặc
     ``transcript.<tên>``; lập chỉ mục chỉ đọc ``transcript.json``.
     """
-    if not _OUT_STEM.match(out_stem):
-        raise ValueError(f"tên file kết quả phải là transcript hoặc transcript.<tên> (chữ, số, _ hoặc -), nhận {out_stem!r}")
+    check_out_stem(out_stem)
     a = cfg["asr"]
     use_terms = bool(a["screen_hotwords"] if screen_hotwords is None else screen_hotwords)
     todo = []

@@ -2,6 +2,9 @@
 
 Thử nghiệm ``asr.screen_hotwords``: lấy thuật ngữ trên màn hình của chính video (``screen_terms``) làm ``hotwords`` cho
 từng phần âm thanh. Kết quả có thể ghi ra ``transcript.<tên>.json`` để so với bản chép lời đang dùng mà không ghi đè.
+
+Thử nghiệm ``asr.word_timestamps``: lấy mốc từng từ rồi chia lại đoạn theo câu (``split_words``), vì hotwords làm Whisper
+trả đoạn dài hơn nhiều (đo 2026-12-07: trung vị 2,5 → 10 giây, có đoạn 51 giây) nên mốc trích dẫn thô hơn.
 """
 import gc
 import re
@@ -18,6 +21,60 @@ from ..util import fmt_time, to_srt, write_json
 
 # Tên file kết quả: "transcript" (bản lập chỉ mục đọc) hoặc "transcript.<tên>" (bản thử, lập chỉ mục không đọc).
 _OUT_STEM = re.compile(r"transcript(\.[A-Za-z0-9_-]+)?\Z")
+
+
+_SENTENCE_END = (".", "?", "!", "…")
+_SOFT_BREAK = (",", ";", ":")
+_CLOSING = "\"')]}”’»"  # dấu đóng Whisper gắn sau dấu câu ("xong.)", "nói.”")
+
+
+def _ends_with(text, marks):
+    return text.rstrip().rstrip(_CLOSING).endswith(marks)
+
+
+def _starts_upper(text):
+    first = next((ch for ch in text if ch.isalpha()), "")
+    return first.isupper()
+
+
+def split_words(words, max_s):
+    """Chia các từ ``[(start, end, chữ)]`` của một đoạn Whisper thành các đoạn ngắn theo câu.
+
+    Cắt sau từ kết thúc bằng dấu chấm, hỏi, than (kể cả có dấu đóng ngoặc, nháy phía sau) khi từ kế tiếp viết hoa, để
+    không cắt ở viết tắt ("v.v. là") hay chỗ ngập ngừng ("à... thì"). Câu nào vẫn dài hơn ``max_s`` giây thì cắt tiếp ở
+    dấu phẩy (chấm phẩy, hai chấm) gần giữa câu nhất, không có thì ở chỗ ngắt hơi dài nhất giữa hai từ, tới khi mọi
+    đoạn ≤ ``max_s`` (trừ đoạn chỉ còn một từ). Đây là cách WhisperX (tách câu) và stable-ts
+    (``split_by_punctuation``, ``split_by_gap``) chia lại đoạn bằng mốc từng từ. Trả về ``[(start, end, chữ)]``.
+    """
+    sentences, current = [], []
+    for i, word in enumerate(words):
+        current.append(word)
+        last = i == len(words) - 1
+        if not last and _ends_with(word[2], _SENTENCE_END) and _starts_upper(words[i + 1][2]):
+            sentences.append(current)
+            current = []
+    if current:
+        sentences.append(current)
+    pieces = [piece for sentence in sentences for piece in _split_long(sentence, max_s)]
+    return [(piece[0][0], piece[-1][1], "".join(w[2] for w in piece).strip()) for piece in pieces]
+
+
+def _split_long(words, max_s):
+    """Cắt đôi đệ quy một câu dài hơn ``max_s`` giây (xem ``split_words``)."""
+    if len(words) < 2 or words[-1][1] - words[0][0] <= max_s:
+        return [words]
+    start, end = words[0][0], words[-1][1]
+    middle = (start + end) / 2
+    cuts = range(len(words) - 1)  # cắt sau từ thứ i
+    # Chỉ nhận dấu phẩy khi mỗi bên dài ít nhất 1/4 câu (tự chọn), để "Vâng, …" ở đầu câu không thành mẩu 1 giây.
+    margin = (end - start) / 4
+    soft = [i for i in cuts if _ends_with(words[i][2], _SOFT_BREAK)
+            and words[i][1] - start >= margin and end - words[i + 1][0] >= margin]
+    if soft:
+        cut = min(soft, key=lambda i: abs(words[i][1] - middle))
+    else:
+        cut = max(cuts, key=lambda i: (words[i + 1][0] - words[i][1], -abs(words[i][1] - middle)))
+    return _split_long(words[:cut + 1], max_s) + _split_long(words[cut + 1:], max_s)
 
 
 def _part_bounds(duration, part_duration):
@@ -124,7 +181,7 @@ def show_hotwords(cfg, video_ids):
                   f"{count_tokens(joined) if terms else 0} token: {joined}")
 
 
-def run(cfg, video_ids, force=False, progress=None, screen_hotwords=None, out_stem="transcript"):
+def run(cfg, video_ids, force=False, progress=None, screen_hotwords=None, out_stem="transcript", word_timestamps=None):
     """Nhận dạng giọng nói cho các video chưa có ``<out_stem>.json`` (mọi video nếu ``force``).
 
     Nạp model faster-whisper một lần cho cả lượt, nhận dạng theo từng phần ``asr.segment_duration_s``
@@ -135,10 +192,15 @@ def run(cfg, video_ids, force=False, progress=None, screen_hotwords=None, out_st
     ``screen_hotwords`` (``None`` thì theo ``asr.screen_hotwords``): mỗi phần nhận thuật ngữ trên màn hình trong phần
     đó làm ``hotwords``; video chưa có chữ màn hình thì chạy như thường. ``out_stem`` là ``transcript`` hoặc
     ``transcript.<tên>``; lập chỉ mục chỉ đọc ``transcript.json``.
+
+    ``word_timestamps`` (``None`` thì theo ``asr.word_timestamps``): lấy mốc từng từ và chia lại mỗi đoạn theo câu, tối
+    đa khoảng ``asr.split_max_s`` giây (``split_words``).
     """
     check_out_stem(out_stem)
     a = cfg["asr"]
     use_terms = bool(a["screen_hotwords"] if screen_hotwords is None else screen_hotwords)
+    use_words = bool(a["word_timestamps"] if word_timestamps is None else word_timestamps)
+    split_max_s = float(a["split_max_s"]) if use_words else None
     todo = []
     for vid in video_ids:
         vdir = video_dir(cfg, vid)
@@ -193,20 +255,29 @@ def run(cfg, video_ids, force=False, progress=None, screen_hotwords=None, out_st
                         condition_on_previous_text=a.get("condition_on_previous_text", False),
                         initial_prompt=a.get("initial_prompt") or None,
                         hotwords=", ".join(terms) or None,
+                        word_timestamps=use_words,
                     )
                     if detected_info is None:
                         detected_info = info
                     for s in segments:
-                        out.append(
-                            {
-                                "id": len(out),
-                                "start": round(offset + s.start, 2),
-                                "end": round(offset + s.end, 2),
-                                "text": s.text.strip(),
-                                "avg_logprob": round(s.avg_logprob, 3),
-                                "no_speech_prob": round(s.no_speech_prob, 3),
-                            }
-                        )
+                        if use_words and s.words:
+                            pieces = split_words([(w.start, w.end, w.word) for w in s.words], split_max_s)
+                        else:
+                            pieces = [(s.start, s.end, s.text)]
+                        # Mẩu chia lại mang avg_logprob / no_speech_prob của cả đoạn Whisper gốc.
+                        for start, end, text in pieces:
+                            if not text.strip():
+                                continue
+                            out.append(
+                                {
+                                    "id": len(out),
+                                    "start": round(offset + start, 2),
+                                    "end": round(offset + end, 2),
+                                    "text": text.strip(),
+                                    "avg_logprob": round(s.avg_logprob, 3),
+                                    "no_speech_prob": round(s.no_speech_prob, 3),
+                                }
+                            )
             elapsed = time.time() - t0
             dur = audio_duration
             info = detected_info
@@ -224,6 +295,8 @@ def run(cfg, video_ids, force=False, progress=None, screen_hotwords=None, out_st
                     "initial_prompt": a.get("initial_prompt") or "",
                     "screen_hotwords": use_terms,
                     "hotwords": used_hotwords,
+                    "word_timestamps": use_words,
+                    "split_max_s": split_max_s,
                     "audio_duration_s": dur,
                     "part_duration_s": part_duration,
                     "parts_processed": max(1, (int(dur) + part_duration - 1) // part_duration),

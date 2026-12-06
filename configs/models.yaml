@@ -52,6 +52,11 @@ asr:
   # faster-whisper cắt hotwords ở 223 token, và prompt chiếm chỗ của lời chép trong 448 token mỗi cửa sổ 30 giây. Đo
   # 2026-12-07 trên 3 video: lời chép một cửa sổ cần trung vị ~165, lớn nhất 262 token; 120 còn ~320 token cho lời chép.
   hotwords_max_tokens: 120
+  # Thử nghiệm (2026-12-07): hotwords làm Whisper trả đoạn dài hơn nhiều (trung vị 2,5 → 10 giây, có đoạn 51 giây) nên
+  # mốc trích dẫn và câu hỏi theo khoảng thô hơn. Bật thì lấy mốc từng từ rồi chia lại đoạn: cắt ở cuối câu, câu vẫn dài
+  # hơn split_max_s thì cắt ở dấu phẩy gần giữa hoặc chỗ ngắt hơi dài nhất (cách của WhisperX, stable-ts).
+  word_timestamps: false
+  split_max_s: 10            # tự chọn: bản không hotwords có 90% đoạn ≤ 7,3 giây
   unload_ollama_first: true  # trước khi chạy ASR, bảo Ollama nhả model khỏi VRAM (tránh OOM khi hai bên cùng dùng GPU 8GB)
 
 frames:                      # dò phân cảnh và lấy frame cho OCR/VLM; cần video local

@@ -55,7 +55,8 @@ class TestAsrHotwords(unittest.TestCase):
             "asr": {"engine": "faster-whisper", "model": "fake", "device": "cpu", "compute_type": "int8",
                     "language": "vi", "vad_filter": True, "beam_size": 5, "condition_on_previous_text": False,
                     "segment_duration_s": 900, "initial_prompt": "", "unload_ollama_first": False,
-                    "screen_hotwords": False, "hotwords_max_terms": 50, "hotwords_max_tokens": 120},
+                    "screen_hotwords": False, "hotwords_max_terms": 50, "hotwords_max_tokens": 120,
+                    "word_timestamps": False, "split_max_s": 10},
             "chunk": {"code_text_method": "diff", "screen_text_filter": {}},
         }
         self.vdir = Path(self.tmp.name) / "videos" / "v1"
@@ -188,12 +189,23 @@ class TestCli(unittest.TestCase):
         run, show = self._main("--screen-hotwords", "--out-stem", "transcript.hotwords", "--force")
         _, kwargs = run.call_args
         self.assertEqual(run.call_args.args[1], ["v1"])
-        self.assertEqual(kwargs, {"force": True, "screen_hotwords": True, "out_stem": "transcript.hotwords"})
+        self.assertEqual(kwargs, {"force": True, "screen_hotwords": True, "out_stem": "transcript.hotwords",
+                                  "word_timestamps": None})
         show.assert_not_called()
 
     def test_without_flag_the_config_decides(self):
         run, _ = self._main()
-        self.assertEqual(run.call_args.kwargs, {"force": False, "screen_hotwords": None, "out_stem": "transcript"})
+        self.assertEqual(run.call_args.kwargs, {"force": False, "screen_hotwords": None, "out_stem": "transcript",
+                                                "word_timestamps": None})
+
+    def test_word_timestamps_flag_reaches_asr_run(self):
+        run, _ = self._main("--word-timestamps", "--out-stem", "transcript.words", "--force")
+        self.assertIs(run.call_args.kwargs["word_timestamps"], True)
+
+    def test_word_timestamps_also_needs_an_explicit_out_stem(self):
+        self.assertIn("--word-timestamps cần --out-stem", self._main_fails("--word-timestamps", "--force"))
+        self.assertIn("--screen-hotwords --word-timestamps cần --out-stem",
+                      self._main_fails("--screen-hotwords", "--word-timestamps", "--force"))
 
     def test_show_hotwords_does_not_run_asr(self):
         run, show = self._main("--show-hotwords")

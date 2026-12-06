@@ -109,7 +109,7 @@ Khách có thể dán link YouTube hoặc upload video tối đa 100 MB/15 phút
 
 URL ingest kiểm tra scheme, DNS, IP và domain allowlist; native HTTP transport kiểm tra và ghim IP công khai khi kết nối, đồng thời kiểm tra lại mỗi redirect. Trước khi tải, VSKR chỉ cho phép các downloader native `HttpFD` và `DashSegmentsFD`; từ chối `FFmpegFD`, `HlsFD` (kể cả HLS mã hóa có thể fallback) và các downloader/giao thức khác có thể tự mở kết nối. FFmpeg vẫn có thể xử lý file cục bộ sau tải. Guest URL ingest mặc định tắt; chỉ bật `ingest.guest_url_ingest_enabled` sau khi egress firewall thực sự được cấu hình và xác nhận bằng `VSKR_EGRESS_FIREWALL_CONFIRMED=true`. Biến xác nhận là cam kết cấu hình của operator, không phải phép tự phát hiện firewall. Startup log cảnh báo nếu chưa xác nhận. **Egress firewall/container chặn toàn bộ địa chỉ không global trên IPv4 và IPv6, bao gồm loopback, link-local, private, CGNAT và địa chỉ metadata, vẫn là điều kiện bắt buộc khi nhận URL từ người dùng không tin cậy**; kiểm tra ứng dụng không thay thế ranh giới mạng này.
 
-Nếu Ollama đang chạy bằng service Windows/WSL, để Ollama phục vụ `localhost:11434`. Nếu cài native Ollama, pull model một lần bằng `ollama pull qwen3.5:4b`; không cài/chạy hai Ollama cùng lúc trên một cổng.
+Nếu Ollama đang chạy bằng service Windows/WSL, để Ollama phục vụ `localhost:11434`. Nếu cài native Ollama, pull model một lần bằng `ollama pull qwen3.5:9b` (trả lời, `llm.model`) và `ollama pull gemma4:e4b` (tóm tắt từng phần của câu hỏi theo khoảng thời gian, `retrieval.time_map_model`); `vskr doctor` báo model nào còn thiếu; không cài/chạy hai Ollama cùng lúc trên một cổng.
 
 ## Benchmark ASR tiếng Việt (tùy chọn)
 

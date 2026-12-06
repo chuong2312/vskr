@@ -249,6 +249,7 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(result["timing"]["calls"], len(windows) + 1)
         for key in ("map_s", "reduce_s", "cached"):
             self.assertIn(key, result["timing"])
+        self.assertNotIn("fallback", result["timing"])  # lần trả lời cuối có nội dung thì không dùng lối dự phòng
 
     def test_sources_are_numbered_summaries_starting_at_each_window(self):
         windows = self._expected_windows()
@@ -457,6 +458,26 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn(qa.NOT_FOUND, result["answer"])
         self.assertNotIn("Tóm tắt tự động: ", result["answer"])
+
+    def test_refusal_fallback_after_merging_keeps_one_line_per_source(self):
+        # Bản tóm tắt nhiều dòng và đủ dài để phải gộp tầng: mỗi nguồn vẫn đúng một dòng "- ... [n]", số nguồn khớp.
+        def refusing(lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                return "Ý quan trọng số một.\nÝ quan trọng số hai. " * 20
+            self.reduce_calls.append(messages)
+            return qa.NOT_FOUND
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=refusing):
+            result = self.service.ask("Tại 05:00: đến đoạn 30:00 là đang làm gì", mode="hybrid", owner_id="alice",
+                                      time_video_id="pub")
+        self.assertGreater(result["timing"]["merge_levels"], 0)
+        self.assertEqual(result["timing"]["fallback"], "summaries")
+        lines = result["answer"].split("\n")
+        self.assertEqual(lines[0], time_range.FALLBACK_LEAD)
+        self.assertEqual(len(lines) - 1, len(result["sources"]))
+        for n, line in enumerate(lines[1:], start=1):
+            self.assertTrue(line.startswith("- Ý quan trọng số một. Ý quan trọng số hai."), line[:60])
+            self.assertTrue(line.endswith(f" [{n}]"), line[-20:])
 
     def test_range_needing_too_many_windows_does_not_call_the_llm(self):
         self.cfg["retrieval"]["time_max_windows"] = 2

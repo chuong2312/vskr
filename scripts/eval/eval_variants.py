@@ -18,12 +18,20 @@ thời gian của nhóm code (màn hình khác giữ EasyOCR).
 Các biến thể ``*_rerank`` (``ocr_vlm_rerank``, ``ocr_vlm_code_rerank``, ``ocr_code_route_rerank``) dùng đúng chỉ mục của
 biến thể gốc, chỉ bật ``retrieval.rerank`` (cross-encoder, chạy CPU); báo cáo ghi thêm thời gian tìm kiếm mỗi câu hỏi.
 
+``--transcripts transcript.json,transcript.hotwords2.json`` chạy mỗi biến thể với từng bản chép lời: video có file
+được chọn thì dùng nó làm ``transcript.json`` của chỉ mục tạm, video không có thì giữ ``transcript.json``. Dùng để đo
+bản chép lời thử (ví dụ ``vskr asr --screen-hotwords --out-stem transcript.hotwords``) trước khi thay bản đang dùng.
+
+    python scripts/eval/eval_variants.py --variants ocr_code_route --transcripts transcript.json,transcript.hotwords.json \
+        --out data/eval/drafts/<file-mới>.json
+
 Mặc định không gọi Ollama để trích quan hệ cho đồ thị (thêm --relations để bật), vì đầu ra của
 LLM thay đổi giữa các lần dựng và sẽ làm nhiễu phép so sánh giữa các biến thể.
 """
 import argparse
 import copy
 import json
+import re
 import shutil
 import tempfile
 import time
@@ -82,6 +90,9 @@ GROUP_LABELS = {"spoken": "lời nói", "screen": "màn hình", "figure": "hình
 VIDEO_FILES = ("meta.json", "transcript.json", "scenes.json", "frames.json")
 DOCUMENT_FILES = ("meta.json", "sections.json")
 VISUAL_MARKER = "[Trên màn hình]"
+DEFAULT_TRANSCRIPT = "transcript.json"
+# Bản chép lời thử ghi bằng `vskr asr --out-stem transcript.<tên>` (cùng dạng tên với asr.check_out_stem).
+TRANSCRIPT_NAME = re.compile(r"transcript(\.[A-Za-z0-9_-]+)?\.json\Z")
 
 
 def read_questions(path):
@@ -100,16 +111,27 @@ def read_questions(path):
     return questions
 
 
-def stage_variant(source, target, extra_files):
-    """Chép file JSON của video/tài liệu từ source sang target; trả về số video có từng file phụ."""
+def stage_variant(source, target, extra_files, transcript=DEFAULT_TRANSCRIPT):
+    """Chép file JSON của video/tài liệu từ source sang target; trả về số video có từng file phụ.
+
+    ``transcript`` khác mặc định: video có file đó thì chép nó thành ``transcript.json`` của target (số video như vậy
+    ghi ở khoá ``transcript``), video không có thì chép ``transcript.json`` như thường.
+    """
     found = {name: 0 for name in extra_files}
+    if transcript != DEFAULT_TRANSCRIPT:
+        found[transcript] = 0
     videos = source / "videos"
     for vdir in sorted(videos.iterdir()) if videos.is_dir() else []:
         if not (vdir / "meta.json").is_file():
             continue
         out = target / "videos" / vdir.name
         out.mkdir(parents=True)
+        if transcript != DEFAULT_TRANSCRIPT and (vdir / transcript).is_file():
+            shutil.copy2(vdir / transcript, out / DEFAULT_TRANSCRIPT)
+            found[transcript] += 1
         for name in VIDEO_FILES + tuple(extra_files):
+            if (out / name).exists():
+                continue
             if (vdir / name).is_file():
                 shutil.copy2(vdir / name, out / name)
                 if name in found:
@@ -142,11 +164,21 @@ def apply_retrieval_overrides(retrieval_cfg, overrides):
     return apply_chunk_overrides(retrieval_cfg, overrides)
 
 
-def run_variant(cfg, name, questions, embedder, workdir, relations=False):
+def result_key(name, transcript):
+    """Tên kết quả: tên biến thể, thêm ``@<tên bản chép lời>`` khi không dùng ``transcript.json``."""
+    if transcript == DEFAULT_TRANSCRIPT:
+        return name
+    return f"{name}@{transcript[len('transcript.'):-len('.json')]}"
+
+
+def run_variant(cfg, name, questions, embedder, workdir, relations=False, transcript=DEFAULT_TRANSCRIPT):
     vcfg = copy.deepcopy(cfg)
-    vdata = Path(workdir) / name
+    key = result_key(name, transcript)
+    vdata = Path(workdir) / key
     files, chunk_overrides = VARIANTS[name]
-    found = stage_variant(data_dir(cfg), vdata, files)
+    found = stage_variant(data_dir(cfg), vdata, files, transcript)
+    if transcript != DEFAULT_TRANSCRIPT and found[transcript] == 0:
+        print(f"[cảnh báo] {key}: chưa video nào có {transcript}, biến thể này sẽ giống '{name}'.")
     for artifact, count in found.items():
         if count == 0 and artifact in REQUIRED_EXTRAS:
             print(f"[cảnh báo] {name}: chưa video nào có {artifact}, biến thể này sẽ giống 'transcript'.")
@@ -162,7 +194,7 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
     vcfg["chunk"] = apply_chunk_overrides(vcfg["chunk"], chunk_overrides)
     vcfg["retrieval"] = apply_retrieval_overrides(vcfg["retrieval"], RETRIEVAL_OVERRIDES.get(name, {}))
     vcfg.setdefault("knowledge_graph", {})["extract_relations"] = bool(relations)
-    print(f"\n[{name}] dựng index tạm ở {vdata / 'index'}")
+    print(f"\n[{key}] dựng index tạm ở {vdata / 'index'}")
     index_mod.build(vcfg, embedder)
     idx = index_mod.load(vcfg)
     retriever = Retriever(idx, embedder, vcfg["retrieval"])
@@ -179,10 +211,10 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
             latency_ms[mode] = round((time.perf_counter() - started) * 1000 / len(questions), 1)
         except RuntimeError as exc:
             errors[mode] = str(exc)
-            print(f"[cảnh báo] {name}/{mode}: {exc}")
+            print(f"[cảnh báo] {key}/{mode}: {exc}")
     video_chunks = [c for c in idx.chunks if c.get("video_id")]
     return {
-        "label": VARIANT_LABELS[name],
+        "label": VARIANT_LABELS[name] + (f" @{key.split('@', 1)[1]}" if "@" in key else ""),
         "files_found": found,
         "chunks": len(idx.chunks),
         "chunks_with_visual_text": sum(1 for c in idx.chunks if VISUAL_MARKER in c["text"]),
@@ -195,8 +227,9 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False):
     }
 
 
-def run_variants(cfg, questions, variants, embedder, workdir, relations=False):
-    return {name: run_variant(cfg, name, questions, embedder, workdir, relations) for name in variants}
+def run_variants(cfg, questions, variants, embedder, workdir, relations=False, transcripts=(DEFAULT_TRANSCRIPT,)):
+    return {result_key(name, transcript): run_variant(cfg, name, questions, embedder, workdir, relations, transcript)
+            for name in variants for transcript in transcripts}
 
 
 def _cell(res, mode, group):
@@ -209,22 +242,23 @@ def format_report(results):
     counts = Counter(d["evidence"] for d in details)
     counts["all"] = len(details)
     groups = [g for g in EVIDENCE_TYPES + ("unspecified",) if counts[g]] + ["all"]
-    header = f"{'':16}" + "".join(f"{GROUP_LABELS[g] + f' ({counts[g]})':>18}" for g in groups)
+    width = max([16] + [len(res["label"]) + 1 for res in results.values()])
+    header = f"{'':{width}}" + "".join(f"{GROUP_LABELS[g] + f' ({counts[g]})':>18}" for g in groups)
     lines = ["Recall@5 / MRR theo nơi chứa đáp án (số câu trong ngoặc)."]
     for mode in MODES:
         lines += ["", f"== {mode}{' (mặc định)' if mode == 'hybrid' else ''} ==", header]
         for res in results.values():
-            lines.append(f"{res['label']:16}" + "".join(f"{_cell(res, mode, g):>18}" for g in groups))
+            lines.append(f"{res['label']:{width}}" + "".join(f"{_cell(res, mode, g):>18}" for g in groups))
     lines += ["", "Số chunk (có chữ màn hình / tổng), độ dài trung bình của đoạn video, số video chia theo slide:"]
     for res in results.values():
         chunking = res.get("chunking") or {}
-        lines.append(f"  {res['label']:16} {res['chunks_with_visual_text']} / {res['chunks']}"
+        lines.append(f"  {res['label']:{width}} {res['chunks_with_visual_text']} / {res['chunks']}"
                      f" · {res.get('mean_chunk_s', 0):.0f} giây"
                      f" · theo slide {chunking.get('slide', 0)}/{sum(chunking.values())} video")
     lines += ["", "Thời gian tìm kiếm trung bình mỗi câu hỏi (ms, CPU, không tính nạp model):"]
     for res in results.values():
         lat = res.get("latency_ms_per_question") or {}
-        lines.append(f"  {res['label']:18}" + "".join(f" {m} {lat[m]:.0f}" for m in MODES if m in lat))
+        lines.append(f"  {res['label']:{width + 2}}" + "".join(f" {m} {lat[m]:.0f}" for m in MODES if m in lat))
     best = Counter()
     for res in results.values():
         for det in res["details"]:
@@ -242,6 +276,8 @@ def main():
     parser.add_argument("--variants", default="transcript,ocr_raw,ocr,ocr_vlm",
                         help=f"danh sách cách nhau bằng dấu phẩy, chọn trong: {', '.join(VARIANTS)}")
     parser.add_argument("--out", type=Path, help="mặc định: data/eval/variants.json")
+    parser.add_argument("--transcripts", default=DEFAULT_TRANSCRIPT,
+                        help="các bản chép lời cần so, cách nhau bằng dấu phẩy (transcript.json, transcript.<tên>.json)")
     parser.add_argument("--relations", action="store_true", help="gọi Ollama trích quan hệ khi dựng đồ thị")
     parser.add_argument("--keep-tmp", action="store_true", help="giữ lại thư mục index tạm để xem")
     args = parser.parse_args()
@@ -258,6 +294,11 @@ def main():
     unknown = [v for v in variants if v not in VARIANTS]
     if unknown or not variants:
         parser.error(f"Biến thể không hợp lệ: {', '.join(unknown) or '(trống)'}")
+    transcripts = list(dict.fromkeys(t.strip() for t in args.transcripts.split(",") if t.strip()))
+    bad = [t for t in transcripts if not TRANSCRIPT_NAME.match(t)]
+    if bad or not transcripts:
+        parser.error(f"Tên bản chép lời không hợp lệ: {', '.join(bad) or '(trống)'} (dạng transcript.json hoặc "
+                     "transcript.<tên>.json)")
     if not args.relations:
         print("Không gọi Ollama trích quan hệ (thêm --relations để bật); đồ thị chỉ dùng khái niệm và liên kết.")
 
@@ -266,7 +307,7 @@ def main():
     embedder = Embedder(cfg["embedding"])
     workdir = Path(tempfile.mkdtemp(prefix="vskr-eval-variants-"))
     try:
-        results = run_variants(cfg, questions, variants, embedder, workdir, args.relations)
+        results = run_variants(cfg, questions, variants, embedder, workdir, args.relations, transcripts)
     finally:
         embedder.close()
         if args.keep_tmp:
@@ -281,6 +322,7 @@ def main():
         "questions_file": str(questions_path),
         "question_count": len(questions),
         "relations": args.relations,
+        "transcripts": transcripts,
         "embedding": cfg["embedding"].get("model"),
         "variants": results,
     }

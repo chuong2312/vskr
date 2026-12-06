@@ -1602,8 +1602,7 @@ function renderConversationSourcePicker() {
     );
     row.addEventListener("click", () => {
       if (state.sourcePickerMode === "select") {
-        setConversationSource(item);
-        $("#conversation-source-dialog").close();
+        chooseConversationSource(item);
         return;
       }
       beginConversationWithSource(item);
@@ -1611,6 +1610,25 @@ function renderConversationSourcePicker() {
     list.append(row);
   }
   if (!items.length) list.append(make("p", "muted", "Không tìm thấy nguồn phù hợp."));
+}
+
+/** Chọn nguồn bằng nhãn nguồn của khung hỏi.
+ *
+ * Khi đã đăng nhập, server tìm theo phạm vi đã lưu của cuộc trò chuyện và bỏ qua nguồn gửi kèm câu hỏi (`/api/ask` có
+ * `conversation_id`). Vì vậy đang ở một cuộc trò chuyện mà chọn nguồn khác thì phải mở cuộc trò chuyện mới gắn nguồn đó;
+ * chỉ đổi chữ trên giao diện thì câu hỏi vẫn tìm theo phạm vi cũ (2026-12-06: câu hỏi theo khoảng thời gian của một
+ * video bị tìm trên cả thư viện). Khách và bản nháp chưa có cuộc trò chuyện thì nguồn được gửi kèm câu hỏi đầu tiên.
+ */
+function chooseConversationSource(source) {
+  const current = state.conversationSource;
+  const sourceId = source.source_type === "library" ? null : source.source_id || null;
+  const same = current.source_type === source.source_type && (current.source_id || null) === sourceId;
+  if (state.signedIn && state.activeConversationId && !same) {
+    beginConversationWithSource(source);
+    return;
+  }
+  setConversationSource(source);
+  $("#conversation-source-dialog").close();
 }
 
 /** Bắt đầu cuộc trò chuyện mới gắn với một nguồn: một video, một tài liệu hoặc cả thư viện. */
@@ -1821,8 +1839,7 @@ $("#conversation-source-search").addEventListener("input", renderConversationSou
 $("#conversation-library-choice").addEventListener("click", () => {
   const librarySource = { source_type: "library", source_id: null, title: "Cả thư viện" };
   if (state.sourcePickerMode === "select") {
-    setConversationSource(librarySource);
-    $("#conversation-source-dialog").close();
+    chooseConversationSource(librarySource);
     return;
   }
   beginConversationWithSource(librarySource);

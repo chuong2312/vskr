@@ -158,7 +158,7 @@ flowchart LR
 - Mỗi bước giữ khoá suốt thời gian tiến trình con chạy (tối đa `timeout_s` của bước, 7200 giây với `code_text`), và giữa hai bước khoá chỉ nhả trong chốc lát. Vì vậy câu hỏi gửi lúc job đang ở các bước dùng GPU thường nhận 503 (kèm Retry-After) sau 10 giây chờ. Chuỗi slide (bước 8–10) làm khoảng bận này dài thêm.
 - OCR và VLM dùng venv riêng vì cần torch bản CUDA; `.venv` giữ torch bản CPU cho model nhúng E5. E5 chạy CPU nên không cần khoá.
 - Trước khi ASR, OCR và VLM nạp model, bước đó bảo Ollama nhả mọi model cấu hình dùng (`llm.model` và `retrieval.time_map_model`) khỏi VRAM (`keep_alive: 0`).
-- Câu hỏi theo khoảng thời gian dùng hai model: các lần tóm tắt từng phần chạy `retrieval.time_map_model`, lần trả lời cuối chạy `llm.model`. Hai model không vừa 8 GB cùng lúc nên Ollama nạp lại model ở bước trả lời cuối (đã tính trong số đo thời gian 2026-12-06).
+- Câu hỏi theo khoảng thời gian dùng hai model: các lần tóm tắt từng phần chạy `retrieval.time_map_model`, lần trả lời cuối chạy `llm.model`. Hai model không vừa 8 GB cùng lúc (đo 2026-12-06 ở ctx 8192: `gemma4:e4b` khoảng 4,9 GB theo nvidia-smi, `qwen3.5:9b` 6,4 GB theo `ollama ps` và đã tràn 12% sang CPU) nên Ollama nạp lại model ở bước trả lời cuối; thời gian nạp đã tính trong số đo.
 - Ollama chạy riêng bằng `ollama serve`. WSL không có systemd, nên tắt terminal đang chạy Ollama là hỏi đáp sẽ lỗi.
 
 ## Quyền xem

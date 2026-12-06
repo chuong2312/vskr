@@ -179,6 +179,9 @@ retrieval:
   # hơn time_map_num_ctx (Service báo lỗi nếu lớn hơn): ở mức xấu nhất đo được (1,74 ký tự/token) 6144 cho
   # (6144 - 512) × 2 = 11.264 ký tự ≈ 6,5k token, cộng 512 trả lời ≈ 7k < 8192.
   time_answer_budget_ctx: 6144
+  # map_reduce: model Ollama cho các lần tóm tắt từng phần và gộp tầng (nhiều lần gọi, cần nhanh); lần trả lời cuối dùng
+  # llm.model. Đổi model ở đây thì phải `ollama pull` model đó.
+  time_map_model: qwen3.5:4b
   time_summary_cache_size: 256  # map_reduce: số bản tóm tắt giữ trong RAM của Service để "Tạo lại" không tóm tắt lại
   min_vector_score: null     # ví dụ 0.80; để null cho đến khi bạn tự đo phân bố điểm
   # Xếp hạng lại bằng cross-encoder (mặc định tắt). Bật thì lấy `candidates` đoạn sau khi hợp nhất

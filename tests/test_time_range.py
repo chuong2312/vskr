@@ -420,6 +420,20 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual({c["num_ctx"] for c in self.llm_cfgs[:-1]}, {SMALL_CTX})  # map vẫn chia theo llm.num_ctx
         self.assertNotIn("…", self.reduce_calls[0][1]["content"])
 
+    def test_summaries_use_the_map_model_and_the_final_answer_uses_llm_model(self):
+        # Nhiều lần tóm tắt và gộp tầng dùng model nhanh; chỉ lần trả lời cuối dùng model trả lời.
+        saved = self.cfg["retrieval"]["time_map_model"], self.cfg["llm"]["model"]
+        self.cfg["retrieval"]["time_map_model"], self.cfg["llm"]["model"] = "model-tom-tat", "model-tra-loi"
+        try:
+            self.summary_text = "Ý quan trọng số một. " * 40   # đủ dài để phải gộp tầng
+            result = self._ask("Tại 05:00: đến đoạn 30:00 là đang làm gì")
+        finally:
+            self.cfg["retrieval"]["time_map_model"], self.cfg["llm"]["model"] = saved
+        self.assertGreater(result["timing"]["merge_levels"], 0)
+        self.assertEqual({c["model"] for c in self.llm_cfgs[:-1]}, {"model-tom-tat"})
+        self.assertEqual(self.llm_cfgs[-1]["model"], "model-tra-loi")
+        self.assertEqual(len(self.reduce_calls), 1)
+
     def test_range_needing_too_many_windows_does_not_call_the_llm(self):
         self.cfg["retrieval"]["time_max_windows"] = 2
         result = self._ask()

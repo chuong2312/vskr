@@ -114,9 +114,9 @@ def run(cfg, video_ids=None, force=False):
             continue
         if engine is None:
             if ocfg.get("unload_ollama_first", True):
-                from ..qa import unload_ollama
+                from ..qa import unload_all_ollama
 
-                unload_ollama(cfg.get("llm", {}))
+                unload_all_ollama(cfg)
             loading = time.time()
             engine = _engine(ocfg)
             print(f"[slide_ocr] đã nạp {ocfg.get('engine', 'easyocr')} ({time.time() - loading:.0f}s)")

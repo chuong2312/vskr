@@ -150,6 +150,24 @@ class TestUnloadOllama(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(calls, [("http://ollama:11434/api/generate", {"model": "qwen3:8b", "keep_alive": 0})])
 
+    def test_unload_all_sends_one_request_per_distinct_model(self):
+        # Model tóm tắt của câu hỏi theo khoảng cũng phải nhả trước ASR/OCR/VLM, không chỉ llm.model.
+        cfg = {"llm": {"base_url": "http://ollama:11434/", "model": "tra-loi"},
+               "retrieval": {"time_map_model": "tom-tat"}}
+        calls = []
+        with self._fake_httpx(lambda url, json=None, timeout=None: calls.append(json)):
+            self.assertTrue(qa.unload_all_ollama(cfg))
+            cfg["retrieval"]["time_map_model"] = "tra-loi"   # trùng model thì chỉ gửi một lần
+            qa.unload_all_ollama(cfg)
+        self.assertEqual(calls, [{"model": "tra-loi", "keep_alive": 0}, {"model": "tom-tat", "keep_alive": 0},
+                                 {"model": "tra-loi", "keep_alive": 0}])
+
+    def test_unload_all_without_llm_config_does_nothing(self):
+        calls = []
+        with self._fake_httpx(lambda url, json=None, timeout=None: calls.append(json)):
+            self.assertFalse(qa.unload_all_ollama({}))
+        self.assertEqual(calls, [])
+
     def test_swallows_connection_error(self):
         def boom(*a, **k):
             raise ConnectionError("Ollama chưa chạy")

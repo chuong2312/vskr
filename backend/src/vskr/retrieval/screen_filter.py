@@ -13,6 +13,9 @@ Ngoài ra bỏ dòng có dãy số dài: thường là mã số sinh viên trong
 """
 import bisect
 import re
+from pathlib import Path
+
+from ..util import read_json
 
 _TOKEN = re.compile(r"\w+")
 _LONG_NUMBER = re.compile(r"\d{9,}")
@@ -90,3 +93,18 @@ def filter_screen_text(rows, frame_times, height, options=None):
         kept.append(row)
     stats["kept"] = len(kept)
     return kept, stats
+
+
+def load_screen_text(vdir, options):
+    """Đọc ``screen_text.json`` của một video rồi lọc chữ rác bằng ``filter_screen_text``; file gốc không bị sửa.
+
+    Trả về (các dòng giữ lại, thống kê); chưa có ``screen_text.json`` thì trả về danh sách rỗng và ``None``.
+    """
+    path = Path(vdir) / "screen_text.json"
+    if not path.is_file():
+        return [], None
+    rows = read_json(path)
+    info_path = Path(vdir) / "ocr_info.json"
+    info = read_json(info_path) if info_path.is_file() else {}
+    frame_times = [frame["t"] for frame in info.get("frames", [])]
+    return filter_screen_text(rows, frame_times, frame_height(rows, info.get("frame_size")), options)

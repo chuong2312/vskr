@@ -16,6 +16,13 @@ def main():
     p = sub.add_parser("asr", help="nhận dạng giọng nói")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--screen-hotwords", action="store_true",
+                   help="thử nghiệm: lấy thuật ngữ trên màn hình của video làm hotwords (mặc định theo asr.screen_hotwords)")
+    p.add_argument("--out-stem",
+                   help="tên file kết quả: transcript (mặc định, lập chỉ mục đọc) hoặc transcript.<tên>, "
+                        "ví dụ transcript.hotwords để không ghi đè bản chép lời đang dùng; bắt buộc khi có --screen-hotwords")
+    p.add_argument("--show-hotwords", action="store_true",
+                   help="chỉ in thuật ngữ của từng phần rồi thoát: không nạp model, không ghi file")
     p = sub.add_parser("frames", help="trích frame (PySceneDetect + lấy mẫu định kỳ + lọc trùng)")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
     p.add_argument("--force", action="store_true")
@@ -93,7 +100,20 @@ def main():
         from .pipeline import asr
         from .retrieval.index import list_video_ids
 
-        asr.run(cfg, args.video or list_video_ids(cfg), force=args.force)
+        if args.screen_hotwords and args.out_stem is None and not args.show_hotwords:
+            # Tránh quên tên file rồi ghi đè transcript.json (bản lập chỉ mục đọc) bằng bản thử.
+            ap.error("--screen-hotwords cần --out-stem: transcript.<tên> để ghi bản thử, hoặc transcript để thay bản đang dùng")
+        out_stem = args.out_stem or "transcript"
+        try:
+            asr.check_out_stem(out_stem)
+        except ValueError as exc:
+            ap.error(str(exc))
+        video_ids = args.video or list_video_ids(cfg)
+        if args.show_hotwords:
+            asr.show_hotwords(cfg, video_ids)
+        else:
+            asr.run(cfg, video_ids, force=args.force, screen_hotwords=True if args.screen_hotwords else None,
+                    out_stem=out_stem)
     elif args.cmd == "frames":
         from .pipeline import frames
         from .retrieval.index import list_video_ids

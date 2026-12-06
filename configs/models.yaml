@@ -43,6 +43,15 @@ asr:
   condition_on_previous_text: false
   segment_duration_s: 900   # nhận dạng từng phần 15 phút, mốc thời gian vẫn tính theo video gốc
   initial_prompt: ""         # để trống làm baseline; thử thuật ngữ chuyên ngành như một thí nghiệm riêng
+  # Thử nghiệm (2026-12-07): đưa thuật ngữ trên màn hình của chính video (screen_text.json + code_text) làm hotwords cho
+  # từng phần, theo hướng SlideSpeech (ICASSP 2024). ASR thường chép sai thuật ngữ tiếng Anh ("post web" thay PostgreSQL,
+  # "dv.io" thay DBeaver) trong khi chữ màn hình ghi đúng. Tắt cho tới khi đo; ingest chạy ASR TRƯỚC OCR nên video mới
+  # chưa có chữ màn hình lúc đó. Thử: vskr asr --video <id> --screen-hotwords --out-stem transcript.hotwords --force
+  screen_hotwords: false
+  hotwords_max_terms: 50     # SlideSpeech dùng danh sách 50 từ khoá
+  # faster-whisper cắt hotwords ở 223 token, và prompt chiếm chỗ của lời chép trong 448 token mỗi cửa sổ 30 giây. Đo
+  # 2026-12-07 trên 3 video: lời chép một cửa sổ cần trung vị ~165, lớn nhất 262 token; 120 còn ~320 token cho lời chép.
+  hotwords_max_tokens: 120
   unload_ollama_first: true  # trước khi chạy ASR, bảo Ollama nhả model khỏi VRAM (tránh OOM khi hai bên cùng dùng GPU 8GB)
 
 frames:                      # dò phân cảnh và lấy frame cho OCR/VLM; cần video local

@@ -1,7 +1,7 @@
-# Trạng thái dự án (cập nhật 2026-12-04)
+# Trạng thái dự án (cập nhật 2026-12-06)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-06): đã gộp #44–#52 (map-reduce cho câu hỏi theo khoảng; #52: lần trả lời cuối dùng ngân sách lớn hơn, ít lần gọi hơn, giữ nhiều nguồn hơn); PR `feat/guest-time-limit` (giới hạn khoảng thời gian cho khách, số đo khi GPU rảnh) chờ chủ dự án gộp, sau đó thử trên trình duyệt.** Chỉ mục đã dựng lại (220 đoạn, có chữ code của Qwen). Câu hỏi theo mốc thời gian: xem "Việc tiếp theo" số 11. SenOCR-Vi đã tải nhưng chưa đo: `.venv-vlm` thiếu `einops`, chờ chủ dự án duyệt cài (script nháp ở worktree `.claude/worktrees/agent-a2935d42d64c1d26e`, nhánh `feat/senocr-eval`, chưa commit). Vẫn chờ chủ dự án tự xem: kiểm mẫu các bản nháp do agent làm và duyệt 33 câu hỏi nháp (`data/eval/drafts/code-review.md`, `extra-review.md`); những việc này không thay bằng một câu đồng ý chung được. Phần dưới là ghi chép các bước dò slide (A, B, C) để tra lại.
+**Việc hiện tại (2026-12-06): đã gộp #44–#53 (map-reduce cho câu hỏi theo khoảng, giới hạn khoảng của khách). PR `feat/answer-model` chờ chủ dự án gộp: đổi model trả lời sang `qwen3.5:9b`, tóm tắt khoảng bằng `gemma4:e4b` (`retrieval.time_map_model`), luật "chữ trên màn hình cũng là nguồn", lối dự phòng khi lần trả lời cuối từ chối; số đo và chấm mù ở DECISIONS 2026-12-06 và "Việc tiếp theo" số 2. Prompt chống bịa bản 2 không đạt, không dùng.** Chỉ mục đã dựng lại (220 đoạn, có chữ code của Qwen). Câu hỏi theo mốc thời gian: xem "Việc tiếp theo" số 11. SenOCR-Vi đã tải nhưng chưa đo: `.venv-vlm` thiếu `einops`, chờ chủ dự án duyệt cài (script nháp ở worktree `.claude/worktrees/agent-a2935d42d64c1d26e`, nhánh `feat/senocr-eval`, chưa commit). Vẫn chờ chủ dự án tự xem: kiểm mẫu các bản nháp do agent làm và duyệt 33 câu hỏi nháp (`data/eval/drafts/code-review.md`, `extra-review.md`); những việc này không thay bằng một câu đồng ý chung được. Phần dưới là ghi chép các bước dò slide (A, B, C) để tra lại.
 
 | PR | Nội dung | Ghi chú |
 |---|---|---|
@@ -174,13 +174,14 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 - Bộ dò bản 2: kiểm nhãn do agent gán cho video Hệ điều hành (đã quyết giữ `chunk.mode: scene`, DECISIONS 2026-12-05)
 - Duyệt 15 câu hỏi nháp về code (`data/eval/drafts/code-review.md`); trên đó Recall@5 `hybrid` 0,40 → 0,73 khi bật chữ code
 - Duyệt cài `einops` vào `.venv-vlm` để đo SenOCR-Vi
-- Gộp PR `feat/guest-time-limit`; sau khi gộp thì `git pull` và khởi động lại `vskr serve` (lần khởi động đầu sau #51 thêm cột `notice` vào `accounts.sqlite3`), rồi thử trên trình duyệt câu "Tại 36:59: đến đoạn 1:04:48 là đang làm gì"
+- Gộp PR `feat/answer-model`; sau khi gộp thì `git pull`, `vskr doctor` (báo `qwen3.5:9b` và `gemma4:e4b` đã có; cả hai đã pull ngày 2026-12-06) và khởi động lại `vskr serve`, rồi thử trên trình duyệt câu "Tại 36:59: đến đoạn 1:04:48 là đang làm gì" và "từ 1:15:00 đến 1:27:00 thầy làm gì" (video PostgreSQL). Không cần `vskr index`
+- Kiểm mẫu bản chấm mù chọn model (`data/eval/drafts/roles-2026-12-06-grades-*.jsonl`, khoá `roles-2026-12-06-blind-key-*.json`; nên xem `os-s4`, `pg-s1`, `pg-s4` là các câu 9b từ chối sai)
 - Kiểm mẫu bản chấm mù câu hỏi theo khoảng (`data/eval/drafts/time-range-grades-2026-12-05-r2.md`, `-r3.md`, `-r3-vs-r2.md`; nên xem `tr-pg-1`, `tr-pg-4` và `tr-sql-1`) và duyệt 8 câu hỏi nháp (`time-range-questions-2026-12-05.jsonl`)
 - Duyệt sửa 6 chỗ cũ trong `CLAUDE.md` (phiên admin không còn chỉ trong RAM, cookie khách đã có hạn phía server, file dữ liệu mới, CI, quy tắc repo công khai và base `main`, worktree của agent)
 
 ## Việc tiếp theo (theo thứ tự)
 1. Đưa kết quả chấm 36 câu (bản nháp do agent, đúng 25/36) vào báo cáo sau khi chủ dự án kiểm mẫu; tổng hợp bằng `scripts/eval/summarize_answer_eval.py`
-2. Phía sinh câu trả lời: bước 2 (so khớp từ) đã thử, không bắt được, không gộp (mục "Đã xong"). Còn bước 3 (thêm luật vào prompt), phải sinh lại 36 câu trả lời bằng Ollama và chấm mù lại; chưa duyệt
+2. Phía sinh câu trả lời: bước 2 (so khớp từ) không gộp. Bước 3 (thêm luật vào prompt) đã thử 2026-12-06: bản 2 với 11 luật làm 4b kém đi (đúng 28 → 19), không dùng. Đổi model trả lời sang 9b giảm câu có ý không nguồn từ 7–9 xuống 2–3 trên 36 câu (PR `feat/answer-model`, DECISIONS 2026-12-06). Còn lại: 9b từ chối sai 3/36 câu (`os-s4`, `pg-s1`, `pg-s4`, đều là câu có đáp án trong chữ màn hình hoặc nguồn khác); mỗi lần thử chỉ thêm một luật. Kết quả chấm: `data/eval/drafts/prompt-2026-12-06-*` (prompt bản 2), `models-2026-12-06-*` (so 4b, 9b, gemma), `roles-2026-12-06-*` (luật mới, tách model theo vai)
 3. Các bước nâng cấp trong [ROADMAP.md](ROADMAP.md) mục 9, theo bản lọc ngày 2026-12-04: chia đoạn theo slide (PR C) → so bộ đọc chữ slide → reranker → chia chương + bộ chọn đường local/Gemini → đồ thị trạng thái v2 + khái niệm kiểu LinearRAG → tầng đóng gói → đánh giá 4 cách. Kế hoạch tìm kiếm đã duyệt ngày 2026-11-22 (chia tập chỉnh/tập đo, convex combination, Contextual Retrieval, reranker) vẫn giữ
 4. Thêm video và câu hỏi: câu không có đáp án (để hiệu chỉnh `min_vector_score`), câu về đoạn code OCR đọc sai
 5. Cookie khách hết hạn phía server (`docs/SECURITY-REVIEW.md` #2): đã xong (#40)

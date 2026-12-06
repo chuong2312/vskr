@@ -434,6 +434,30 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(self.llm_cfgs[-1]["model"], "model-tra-loi")
         self.assertEqual(len(self.reduce_calls), 1)
 
+    def test_refused_final_answer_returns_the_summaries_in_time_order(self):
+        # Bản tóm tắt có nội dung mà lần trả lời cuối vẫn nói "không tìm thấy" (đo 2026-12-06: qwen3.5:9b từ chối
+        # "thầy làm gì" với 13 bản tóm tắt): trả chính các bản tóm tắt thay vì báo không có.
+        state = {"n": 0}
+
+        def refusing(lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                state["n"] += 1
+                return f"Phần số {state['n']} giảng về chỉ mục."
+            self.reduce_calls.append(messages)
+            return qa.NOT_FOUND
+
+        windows = self._expected_windows()
+        with mock.patch("vskr.qa.call_ollama", side_effect=refusing):
+            result = self.service.ask(QUESTION, mode="hybrid", owner_id="alice", time_video_id="pub")
+        self.assertEqual(len(self.reduce_calls), 1)
+        self.assertTrue(result["found"])
+        self.assertEqual(result["timing"]["fallback"], "summaries")
+        self.assertEqual([s["n"] for s in result["sources"]], list(range(1, len(windows) + 1)))
+        positions = [result["answer"].index(f"Phần số {i} giảng về chỉ mục. [{i}]") for i in range(1, len(windows) + 1)]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn(qa.NOT_FOUND, result["answer"])
+        self.assertNotIn("Tóm tắt tự động: ", result["answer"])
+
     def test_range_needing_too_many_windows_does_not_call_the_llm(self):
         self.cfg["retrieval"]["time_max_windows"] = 2
         result = self._ask()

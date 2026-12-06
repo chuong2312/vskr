@@ -181,6 +181,14 @@ class Service:
         final_s = time.time() - t
         timing.update(calls=stats.calls + 1, cached=stats.cached, merge_levels=stats.levels,
                       reduce_s=round(stats.merge_s + final_s, 2))
+        if not res["found"]:
+            # Các bản tóm tắt có nội dung (rỗng hết thì đã quay về sample ở trên) mà lần trả lời cuối vẫn từ chối. Đo
+            # 2026-12-06: qwen3.5:9b từ chối "từ 1:15:00 đến 1:27:00 thầy làm gì" (13 bản tóm tắt) dù hỏi "giảng viên
+            # làm gì" hoặc chỉ đưa 8 bản thì trả lời được. Trả chính các bản tóm tắt thay vì báo không có.
+            logging.warning("Lần trả lời cuối của khoảng %s–%s từ chối dù có %d bản tóm tắt, trả các bản tóm tắt",
+                            start, end, len(summaries))
+            res = time_range.summaries_answer(summaries)
+            timing["fallback"] = "summaries"
         return hits, res, timing
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,

@@ -155,7 +155,8 @@ class Service:
             return [], None, timing
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         # Gộp tầng và trả lời chỉ đọc bản tóm tắt (văn xuôi, đo 3,3–3,8 ký tự/token) nên tính ngân sách theo
-        # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx): đủ chỗ cho khoảng 16 bản mà không phải gộp.
+        # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx) để ít phải gộp tầng (đo 2026-12-05: 13 bản vừa luôn,
+        # 16 bản còn gộp một tầng thay vì hai).
         answer_lcfg = {**lcfg, "num_ctx": int(rcfg["time_answer_budget_ctx"])}
         summaries = time_range.merge_until_fit(question, summaries, answer_lcfg, rcfg, self.summary_cache, stats,
                                                note)

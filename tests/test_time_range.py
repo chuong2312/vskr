@@ -5,11 +5,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from tests.asgi_client import ASGITestClient
 from tests.test_integration import FakeEmbedder
 from vskr import qa, time_range
 from vskr.api import app
-from vskr.config import load_config, video_dir
+from vskr.config import ROOT, load_config, video_dir
 from vskr.retrieval import index as index_mod
 from vskr.service import Service
 from vskr.util import source_link, write_json
@@ -522,9 +524,11 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(self.map_calls + self.reduce_calls, [])
 
     def test_shipped_config_answer_budget_fits_the_ollama_window(self):
-        rcfg = load_config()["retrieval"]
+        # Đọc thẳng file đang giao, để biến VSKR__* hay VSKR_CONFIG trong shell không che mất giá trị thật.
+        shipped = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
+        rcfg = shipped["retrieval"]
         self.assertLessEqual(int(rcfg["time_answer_budget_ctx"]), int(rcfg["time_map_num_ctx"]))
-        self.assertGreater(int(rcfg["time_answer_budget_ctx"]), int(load_config()["llm"]["num_ctx"]))
+        self.assertGreater(int(rcfg["time_answer_budget_ctx"]), int(shipped["llm"]["num_ctx"]))
 
     def test_invalid_range_mode_is_rejected(self):
         self.cfg["retrieval"]["time_range_mode"] = "bogus"

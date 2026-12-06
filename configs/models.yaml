@@ -173,7 +173,8 @@ retrieval:
   time_map_num_predict: 300  # map_reduce: số token tối đa của mỗi bản tóm tắt (~600 ký tự); nhỏ hơn phần chừa cho câu trả lời (512 token ở num_ctx 4096) và đủ để các bản tóm tắt gộp lại vừa vài lần gộp tầng
   time_map_num_ctx: 8192      # map_reduce: num_ctx gửi Ollama khi đọc cả khoảng; ngân sách ký tự vẫn theo llm.num_ctx. Đo 2026-12-05: có phần chỉ 1,74 ký tự/token (4024 token), 8192 chỉ thêm ~0,2 GiB VRAM
   # map_reduce: ngân sách (theo token, ước 2 ký tự/token) cho gộp tầng và lần trả lời cuối, vốn chỉ đọc bản tóm tắt.
-  # Lớn hơn llm.num_ctx để khoảng 28 phút (16 phần) không phải gộp: ít lần gọi hơn, giữ nhiều nguồn hơn. Không được lớn
+  # Lớn hơn llm.num_ctx để ít phải gộp tầng: ít lần gọi hơn, giữ nhiều nguồn hơn (đo 2026-12-05: 13 phần vừa luôn; khoảng
+  # 28 phút, 16 phần, còn gộp một tầng thay vì hai: 25 lần gọi, 8 nguồn thay vì 29 lần, 4 nguồn). Không được lớn
   # hơn time_map_num_ctx (Service báo lỗi nếu lớn hơn): ở mức xấu nhất đo được (1,74 ký tự/token) 6144 cho
   # (6144 - 512) × 2 = 11.264 ký tự ≈ 6,5k token, cộng 512 trả lời ≈ 7k < 8192.
   time_answer_budget_ctx: 6144

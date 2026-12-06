@@ -621,7 +621,7 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
             owner_id=owner_id, shared_only=shared_only, allowed_sources=allowed_sources,
             project_id=None,
             time_video_id=source_id if scope_type == "source" and source_type == "video" else None,
-            time_from=payload.time_from, time_to=payload.time_to,
+            time_from=payload.time_from, time_to=payload.time_to, guest=bool(user.get("guest")),
         )
         sources = []
         for source in result.get("sources", []):

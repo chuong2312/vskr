@@ -72,6 +72,12 @@ class TestPlanWindows(unittest.TestCase):
         message = time_range.too_long_message(0, 3600, 120, 40)
         self.assertIn("60 phút", message)
         self.assertIn("tối đa khoảng 20 phút", message)
+        self.assertNotIn("đăng nhập", message)
+
+    def test_guest_too_long_message_suggests_logging_in(self):
+        message = time_range.too_long_message(0, 3600, 120, 8, guest=True)
+        self.assertIn("tối đa khoảng 4 phút", message)
+        self.assertIn("đăng nhập", message)
 
 
 class TestChunksFit(unittest.TestCase):
@@ -199,6 +205,7 @@ class TestMapReduceService(unittest.TestCase):
     def setUp(self):
         self._saved_mode = self.cfg["retrieval"]["time_range_mode"]
         self._saved_answer_ctx = self.cfg["retrieval"]["time_answer_budget_ctx"]
+        self._saved_guest_windows = self.cfg["limits"]["guest"]["time_max_windows"]
         self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
         self.cfg["llm"]["num_ctx"] = SMALL_CTX
         self.cfg["retrieval"]["time_answer_budget_ctx"] = SMALL_CTX  # mặc định của lớp: trả lời cùng ngân sách với map
@@ -210,6 +217,7 @@ class TestMapReduceService(unittest.TestCase):
     def tearDown(self):
         self.cfg["retrieval"]["time_range_mode"] = self._saved_mode
         self.cfg["retrieval"]["time_answer_budget_ctx"] = self._saved_answer_ctx
+        self.cfg["limits"]["guest"]["time_max_windows"] = self._saved_guest_windows
         self.cfg["llm"]["num_ctx"] = 4096
 
     def _fake_llm(self, lcfg, messages):
@@ -421,6 +429,28 @@ class TestMapReduceService(unittest.TestCase):
         self.assertIn("tối đa khoảng", result["answer"])
         self.assertEqual(result["sources"], [])
         self.assertFalse(result["no_sources"])
+
+    def test_guest_gets_a_lower_window_limit_and_a_login_hint(self):
+        self.cfg["limits"]["guest"]["time_max_windows"] = 2
+        refused = self._ask(guest=True)
+        self.assertEqual((self.map_calls, self.reduce_calls), ([], []))
+        self.assertTrue(refused["notice"])
+        self.assertIn("đăng nhập", refused["answer"])
+        answered = self._ask()   # cùng khoảng, người học: dưới retrieval.time_max_windows nên vẫn tóm tắt
+        self.assertFalse(answered.get("notice"))
+        self.assertGreater(len(self.map_calls), 2)
+
+    def test_guest_limit_never_raises_the_global_limit(self):
+        self.cfg["retrieval"]["time_max_windows"] = 2
+        self.cfg["limits"]["guest"]["time_max_windows"] = 40
+        result = self._ask(guest=True)
+        self.assertTrue(result["notice"])
+        self.assertEqual((self.map_calls, self.reduce_calls), ([], []))
+
+    def test_shipped_guest_window_limit_is_lower_than_the_learner_limit(self):
+        shipped = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
+        self.assertLess(int(shipped["limits"]["guest"]["time_max_windows"]),
+                        int(shipped["retrieval"]["time_max_windows"]))
 
     def test_too_long_notice_reaches_the_learner_unchanged(self):
         self.cfg["retrieval"]["time_max_windows"] = 2

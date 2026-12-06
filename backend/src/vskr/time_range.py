@@ -259,10 +259,17 @@ def summaries_to_hits(video_id, summaries):
         "text": SUMMARY_PREFIX + s.text}} for s in summaries]
 
 
-def too_long_message(start, end, n_windows, max_windows):
-    """Câu nhắc người học thu hẹp khoảng khi cần quá ``max_windows`` phần; ước lượng khoảng tối đa theo phút."""
+def too_long_message(start, end, n_windows, max_windows, guest=False):
+    """Câu nhắc người học thu hẹp khoảng khi cần quá ``max_windows`` phần; ước lượng khoảng tối đa theo phút.
+
+    ``guest``: người hỏi là khách (giới hạn thấp hơn), câu nhắc thêm gợi ý đăng nhập để hỏi khoảng dài hơn.
+    """
     asked_min = (end - start) / 60
     max_min = max(1, int(asked_min * max_windows / n_windows))
+    if guest:
+        return (f"Khoảng thời gian bạn hỏi dài khoảng {round(asked_min)} phút. Khách chỉ hỏi được khoảng ngắn hơn "
+                f"(tối đa khoảng {max_min} phút, tuỳ độ dày nội dung); hãy chia khoảng này thành vài phần, "
+                f"hoặc đăng nhập để hỏi khoảng dài hơn.")
     return (f"Khoảng thời gian bạn hỏi dài khoảng {round(asked_min)} phút, quá dài để đọc hết và tóm tắt. "
             f"Hãy hỏi một khoảng ngắn hơn (tối đa khoảng {max_min} phút, tuỳ độ dày nội dung), "
             f"ví dụ chia khoảng này thành vài phần rồi hỏi từng phần.")

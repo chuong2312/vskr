@@ -136,6 +136,8 @@ class TestFeedbackRoute(FeedbackTestBase):
             self.assertEqual(self.rows(), [])
 
     def test_ask_returns_turn_id_that_can_be_rated(self):
+        with limits._lock:
+            limits._ask_attempts.clear()   # bộ đếm câu hỏi theo IP nằm trong RAM, test khác có thể đã dùng gần hết
         fake = {"answer": "Dựa trên bài giảng [1].", "found": True, "cited": True, "sources": []}
         with mock.patch("vskr.api.public.handlers.ask.ask", return_value=fake), \
                 ASGITestClient(app, authenticated_learner=False) as client:

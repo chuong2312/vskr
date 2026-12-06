@@ -2,7 +2,7 @@
 import unittest
 from unittest import mock
 
-from vskr.api import app
+from vskr.api import app, limits
 
 from tests.asgi_client import ASGITestClient
 
@@ -10,10 +10,19 @@ FAKE = {"answer": "A", "found": True, "cited": False, "sources": []}
 
 
 class TestAskTimeFields(unittest.TestCase):
-    def _post(self, body, visible=True):
+    def setUp(self):
+        # Mỗi lần POST /api/ask được đếm theo IP trong RAM (10 câu/phút); xoá để test này và test sau không bị 429.
+        with limits._lock:
+            limits._ask_attempts.clear()
+
+    def tearDown(self):
+        with limits._lock:
+            limits._ask_attempts.clear()
+
+    def _post(self, body, visible=True, learner=True):
         with mock.patch("vskr.api.public.handlers.library.source_is_visible", return_value=visible), \
                 mock.patch("vskr.api.public.handlers.ask.ask", return_value=FAKE) as ask:
-            with ASGITestClient(app) as client:
+            with ASGITestClient(app, authenticated_learner=learner) as client:
                 response = client.post("/api/ask", json=body)
         return response, ask
 
@@ -39,6 +48,15 @@ class TestAskTimeFields(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(ask.call_args.kwargs["time_video_id"], "vid")
         self.assertIsNone(ask.call_args.kwargs["time_from"])
+
+    def test_only_a_guest_is_flagged_as_guest(self):
+        body = {"question": "từ 00:00 đến 40:00 nói gì", "source_id": "vid", "source_type": "video"}
+        response, ask = self._post(body, learner=False)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(ask.call_args.kwargs["guest"], True)
+        response, ask = self._post(body)   # phiên đã đăng nhập (admin của ASGITestClient)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(ask.call_args.kwargs["guest"], False)
 
     def test_no_video_selected_means_no_time_video(self):
         response, ask = self._post({"question": "Tại 38:50: làm gì", "time_from": 2330})

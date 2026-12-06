@@ -16,6 +16,7 @@ limits:
     max_duration_s: 900
     max_active_jobs: 1
     max_jobs_per_day: 3
+    time_max_windows: 8           # câu hỏi theo khoảng (map_reduce) của khách: số phần tối đa (~14 phút với video dày lời); mỗi phần là một lần gọi LLM giữ khoá GPU
   user:
     max_upload_bytes: 1073741824  # 1 GiB video
     max_document_bytes: 104857600 # 100 MB tài liệu

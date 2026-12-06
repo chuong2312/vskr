@@ -118,11 +118,19 @@ class Service:
         return time_range.plan_windows([hit["chunk"] for hit in found], int(self.cfg["llm"]["num_ctx"]),
                                        self.retriever.index.bm25.idf)
 
-    def _range_too_long(self, window, n_windows, mode, t0):
-        """Kết quả khi khoảng cần quá ``time_max_windows`` phần: không gọi LLM, chỉ nhắc người học thu hẹp khoảng."""
+    def _max_windows(self, guest):
+        """Số phần tối đa của một khoảng: ``retrieval.time_max_windows``; khách lấy thêm ``limits.guest.time_max_windows``
+        (mức nhỏ hơn thắng), vì một câu map-reduce giữ khoá GPU suốt các lần gọi LLM và câu hỏi khác phải chờ."""
+        limit = int(self.cfg["retrieval"]["time_max_windows"])
+        if guest:
+            limit = min(limit, int(self.cfg["limits"]["guest"]["time_max_windows"]))
+        return limit
+
+    def _range_too_long(self, window, n_windows, mode, t0, guest=False):
+        """Kết quả khi khoảng cần quá số phần cho phép: không gọi LLM, chỉ nhắc người học thu hẹp khoảng."""
         start, end, _ = window
         return {
-            "answer": time_range.too_long_message(start, end, n_windows, int(self.cfg["retrieval"]["time_max_windows"])),
+            "answer": time_range.too_long_message(start, end, n_windows, self._max_windows(guest), guest=guest),
             "found": False, "cited": False, "no_sources": False, "notice": True, "sources": [],
             "matched_concepts": [], "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": {"start": start, "end": end},
@@ -172,7 +180,7 @@ class Service:
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
-            time_video_id=None, time_from=None, time_to=None):
+            time_video_id=None, time_from=None, time_to=None, guest=False):
         """Tìm nguồn rồi gọi LLM trả lời, chỉ trên những nguồn người hỏi được phép xem.
 
         Nguồn được lọc theo quyền xem (``owner_id``, ``shared_only``, ``admin``) và theo ``project_id``
@@ -189,7 +197,8 @@ class Service:
 
         ``retrieval.time_range_mode: map_reduce`` và khoảng có hơn ``top_k`` đoạn thì tóm tắt từng phần rồi trả lời từ
         các bản tóm tắt (``time_range``), nguồn trả về là bản tóm tắt; khoảng cần quá ``time_max_windows`` phần thì
-        không gọi LLM mà trả câu nhắc thu hẹp khoảng (``notice`` là ``True``).
+        không gọi LLM mà trả câu nhắc thu hẹp khoảng (``notice`` là ``True``). ``guest``: người hỏi là khách, số phần
+        tối đa lấy thêm ``limits.guest.time_max_windows`` (``_max_windows``).
         """
         t0 = time.time()
         retriever = self.retriever
@@ -226,8 +235,8 @@ class Service:
                 ranges = code_screen_ranges(self.cfg, time_video_id, start, end,
                                             int(self.cfg["retrieval"]["time_max_code_ranges"]))
             plan = self._plan_range(time_video_id, start, end, allowed_sources)
-            if plan is not None and len(plan) > int(self.cfg["retrieval"]["time_max_windows"]):
-                return self._range_too_long(window, len(plan), mode, t0)
+            if plan is not None and len(plan) > self._max_windows(guest):
+                return self._range_too_long(window, len(plan), mode, t0, guest=guest)
             if plan is not None and len(plan) == 1:
                 # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
                 complete_note = build_time_note(start, end, ranges, complete=True)

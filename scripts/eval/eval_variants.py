@@ -115,7 +115,7 @@ def stage_variant(source, target, extra_files, transcript=DEFAULT_TRANSCRIPT):
     """Chép file JSON của video/tài liệu từ source sang target; trả về số video có từng file phụ.
 
     ``transcript`` khác mặc định: video có file đó thì chép nó thành ``transcript.json`` của target (số video như vậy
-    ghi ở khoá ``transcript``), video không có thì chép ``transcript.json`` như thường.
+    ghi ở khoá mang tên file đó), video không có thì chép ``transcript.json`` như thường.
     """
     found = {name: 0 for name in extra_files}
     if transcript != DEFAULT_TRANSCRIPT:
@@ -145,6 +145,35 @@ def stage_variant(source, target, extra_files, transcript=DEFAULT_TRANSCRIPT):
         for name in DOCUMENT_FILES:
             if (ddir / name).is_file():
                 shutil.copy2(ddir / name, out / name)
+    return found
+
+
+def parse_transcripts(text):
+    """Danh sách tên bản chép lời từ ``--transcripts`` (bỏ trùng, giữ thứ tự); tên sai dạng thì ``ValueError``."""
+    transcripts = list(dict.fromkeys(t.strip() for t in text.split(",") if t.strip()))
+    bad = [t for t in transcripts if not TRANSCRIPT_NAME.match(t)]
+    if bad or not transcripts:
+        raise ValueError(f"Tên bản chép lời không hợp lệ: {', '.join(bad) or '(trống)'} (dạng transcript.json hoặc "
+                         "transcript.<tên>.json)")
+    return transcripts
+
+
+def transcript_videos(source, transcript):
+    """Các video có bản chép lời ``transcript``; file hỏng (ví dụ ASR bị ngắt giữa chừng) thì ``ValueError`` nêu tên
+    video, để không phát hiện ra giữa lượt đo sau khi đã dựng xong vài chỉ mục."""
+    videos = source / "videos"
+    found = []
+    for vdir in sorted(videos.iterdir()) if videos.is_dir() else []:
+        path = vdir / transcript
+        if not (vdir / "meta.json").is_file() or not path.is_file():
+            continue
+        try:
+            segments = json.loads(path.read_text(encoding="utf-8")).get("segments")
+        except (json.JSONDecodeError, AttributeError, UnicodeDecodeError):
+            segments = None
+        if not isinstance(segments, list):
+            raise ValueError(f"{vdir.name}/{transcript} hỏng: không đọc được danh sách segments")
+        found.append(vdir.name)
     return found
 
 
@@ -294,11 +323,16 @@ def main():
     unknown = [v for v in variants if v not in VARIANTS]
     if unknown or not variants:
         parser.error(f"Biến thể không hợp lệ: {', '.join(unknown) or '(trống)'}")
-    transcripts = list(dict.fromkeys(t.strip() for t in args.transcripts.split(",") if t.strip()))
-    bad = [t for t in transcripts if not TRANSCRIPT_NAME.match(t)]
-    if bad or not transcripts:
-        parser.error(f"Tên bản chép lời không hợp lệ: {', '.join(bad) or '(trống)'} (dạng transcript.json hoặc "
-                     "transcript.<tên>.json)")
+    try:
+        transcripts = parse_transcripts(args.transcripts)
+        trial_videos = {t: transcript_videos(data_dir(cfg), t) for t in transcripts if t != DEFAULT_TRANSCRIPT}
+    except ValueError as exc:
+        parser.error(str(exc))
+    if trial_videos and args.out is None:
+        # Kết quả bản thử không ghi đè data/eval/variants.json (kết quả đo của bản đang dùng).
+        parser.error("đo bản chép lời thử cần --out, ví dụ data/eval/drafts/<file-mới>.json")
+    for name, vids in trial_videos.items():
+        print(f"{name}: {len(vids)} video có ({', '.join(vids) or 'không video nào'}); video khác dùng transcript.json")
     if not args.relations:
         print("Không gọi Ollama trích quan hệ (thêm --relations để bật); đồ thị chỉ dùng khái niệm và liên kết.")
 
@@ -323,6 +357,7 @@ def main():
         "question_count": len(questions),
         "relations": args.relations,
         "transcripts": transcripts,
+        "transcript_videos": trial_videos,
         "embedding": cfg["embedding"].get("model"),
         "variants": results,
     }

@@ -181,21 +181,55 @@ class TestEvalVariants(unittest.TestCase):
                          transcripts=("transcript.khong-co.json",))
         self.assertIn("chưa video nào có transcript.khong-co.json", out.getvalue())
 
-    def test_cli_rejects_a_transcript_name_outside_the_video_folder(self):
+    def test_only_the_trial_transcript_gives_only_its_key(self):
+        write_json(video_dir(self.cfg, "v1") / "transcript.hotwords.json",
+                   {"segments": [{"start": 0, "end": 40, "text": "hôm nay giảng về PostgreSQL"}]})
+        results = self._run_with(("transcript.hotwords.json",))
+        self.assertEqual(list(results), ["transcript@hotwords"])
+
+    def _run_with(self, transcripts):
+        with redirect_stdout(StringIO()):
+            return run_variants(self.cfg, self.questions, ["transcript"], FakeEmbedder(), self.tmp / "work",
+                                transcripts=transcripts)
+
+    def test_parse_transcripts_dedupes_and_rejects_bad_names(self):
+        from scripts.eval.eval_variants import parse_transcripts
+
+        self.assertEqual(parse_transcripts("transcript.json, transcript.a.json,transcript.json"),
+                         ["transcript.json", "transcript.a.json"])
+        for text in ("", " , ", "../meta.json", "meta.json", "transcript.a.b.json", "transcript.hotwords"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "không hợp lệ"):
+                parse_transcripts(text)
+
+    def _main(self, *extra):
         import sys
         from contextlib import redirect_stderr
         from unittest import mock
 
         from scripts.eval import eval_variants
 
+        (self.tmp / "q.jsonl").write_text(json.dumps(self.questions[0]) + "\n", encoding="utf-8")
+        argv = ["eval_variants.py", "--questions", str(self.tmp / "q.jsonl"), *extra]
+        with mock.patch.object(sys, "argv", argv), redirect_stderr(StringIO()) as err, \
+                mock.patch.dict("os.environ", {"VSKR__PATHS__DATA_DIR": str(self.tmp / "data")}), \
+                mock.patch.object(eval_variants, "run_variants") as run, self.assertRaises(SystemExit):
+            eval_variants.main()
+        run.assert_not_called()
+        return err.getvalue()
+
+    def test_cli_rejects_a_transcript_name_outside_the_video_folder(self):
         for name in ("../meta.json", "meta.json", "transcript.a.b.json", "transcript.hotwords"):
-            argv = ["eval_variants.py", "--questions", str(self.tmp / "q.jsonl"), "--transcripts", name]
-            (self.tmp / "q.jsonl").write_text(json.dumps(self.questions[0]) + "\n", encoding="utf-8")
-            with self.subTest(name=name), mock.patch.object(sys, "argv", argv), redirect_stderr(StringIO()) as err, \
-                    mock.patch.object(eval_variants, "run_variants") as run, self.assertRaises(SystemExit):
-                eval_variants.main()
-            self.assertIn("Tên bản chép lời không hợp lệ", err.getvalue())
-            run.assert_not_called()
+            with self.subTest(name=name):
+                self.assertIn("Tên bản chép lời không hợp lệ", self._main("--transcripts", name))
+
+    def test_cli_stops_before_building_when_a_trial_transcript_is_broken(self):
+        (video_dir(self.cfg, "v1") / "transcript.hotwords.json").write_text("{", encoding="utf-8")
+        err = self._main("--transcripts", "transcript.json,transcript.hotwords.json", "--out", str(self.tmp / "o.json"))
+        self.assertIn("v1/transcript.hotwords.json hỏng", err)
+
+    def test_cli_needs_out_for_a_trial_transcript(self):
+        write_json(video_dir(self.cfg, "v1") / "transcript.hotwords.json", {"segments": []})
+        self.assertIn("cần --out", self._main("--transcripts", "transcript.json,transcript.hotwords.json"))
 
     def test_read_questions_validates_and_rejects_duplicates(self):
         path = self.tmp / "q.jsonl"

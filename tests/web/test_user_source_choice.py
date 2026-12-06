@@ -51,6 +51,20 @@ class TestChooseConversationSource(unittest.TestCase):
         calls = self._choose(signed_in=True, conversation_id="c1", current=VIDEO, chosen=dict(VIDEO))
         self.assertEqual(calls, [["set", "video", "v1"], ["close", "#conversation-source-dialog"]])
 
+    def test_document_source_is_compared_by_type_and_id(self):
+        document = {"source_id": "v1", "source_type": "document", "title": "Tài liệu"}
+        calls = self._choose(signed_in=True, conversation_id="c1", current=VIDEO, chosen=document)
+        self.assertEqual(calls, [["begin", "document", "v1"]])
+
+    def test_both_select_mode_handlers_go_through_the_helper(self):
+        # Hai chỗ chọn nguồn ở chế độ "select" (dòng nguồn và "Cả thư viện") không được gọi thẳng setConversationSource.
+        text = APP.read_text(encoding="utf-8")
+        self.assertEqual(text.count('if (state.sourcePickerMode === "select") {\n'), 2)
+        for block in text.split('if (state.sourcePickerMode === "select") {\n')[1:]:
+            branch = block.split("return;", 1)[0]
+            self.assertIn("chooseConversationSource(", branch)
+            self.assertNotIn("setConversationSource(", branch)
+
     def test_guest_and_unsaved_draft_change_the_source_sent_with_the_question(self):
         for signed_in, conversation_id in ((False, None), (True, None)):
             with self.subTest(signed_in=signed_in):

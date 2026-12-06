@@ -21,6 +21,8 @@ def main():
     p.add_argument("--out-stem",
                    help="tên file kết quả: transcript (mặc định, lập chỉ mục đọc) hoặc transcript.<tên>, "
                         "ví dụ transcript.hotwords để không ghi đè bản chép lời đang dùng; bắt buộc khi có --screen-hotwords")
+    p.add_argument("--word-timestamps", action="store_true",
+                   help="thử nghiệm: lấy mốc từng từ và chia lại đoạn theo câu (mặc định theo asr.word_timestamps)")
     p.add_argument("--show-hotwords", action="store_true",
                    help="chỉ in thuật ngữ của từng phần rồi thoát: không nạp model, không ghi file")
     p = sub.add_parser("frames", help="trích frame (PySceneDetect + lấy mẫu định kỳ + lọc trùng)")
@@ -113,7 +115,7 @@ def main():
             asr.show_hotwords(cfg, video_ids)
         else:
             asr.run(cfg, video_ids, force=args.force, screen_hotwords=True if args.screen_hotwords else None,
-                    out_stem=out_stem)
+                    out_stem=out_stem, word_timestamps=True if args.word_timestamps else None)
     elif args.cmd == "frames":
         from .pipeline import frames
         from .retrieval.index import list_video_ids

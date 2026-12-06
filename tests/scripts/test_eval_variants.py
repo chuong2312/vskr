@@ -144,6 +144,93 @@ class TestEvalVariants(unittest.TestCase):
         self.assertEqual({name.rsplit("_", 1)[1] for name in names}, set(METHODS))
         self.assertEqual(len(names), 2 * len(METHODS))  # nhóm và trạng thái cho mỗi cách dò
 
+    def test_alternate_transcript_replaces_the_used_one_only_in_the_temporary_index(self):
+        vd = video_dir(self.cfg, "v1")
+        write_json(vd / "transcript.hotwords.json", {"segments": [
+            {"start": 0, "end": 40, "text": "hôm nay giảng về PostgreSQL"},
+            {"start": 100, "end": 140, "text": "phần này nói về giao dịch và khóa bản ghi"},
+        ]})
+        write_json(video_dir(self.cfg, "v2") / "meta.json", {"video_id": "v2", "title": "Bài 2", "duration": 60, "url": "u"})
+        write_json(video_dir(self.cfg, "v2") / "transcript.json", {"segments": [
+            {"start": 0, "end": 40, "text": "video thứ hai chưa có bản chép lời thử nào"}]})
+        self.questions.append({"id": "pg", "type": "fact", "evidence": "spoken", "question": "PostgreSQL",
+                               "relevant": [{"video_id": "v1", "start": 0, "end": 40}]})
+        before = _snapshot(self.tmp / "data")
+        out = StringIO()
+        with redirect_stdout(out):
+            results = run_variants(self.cfg, self.questions, ["transcript"], FakeEmbedder(), self.tmp / "work",
+                                   transcripts=("transcript.json", "transcript.hotwords.json"))
+        self.assertEqual(_snapshot(self.tmp / "data"), before, "data/ thật không được thay đổi")
+        self.assertEqual(list(results), ["transcript", "transcript@hotwords"])
+        base, alt = results["transcript"], results["transcript@hotwords"]
+        self.assertEqual(self._top1(base, "pg"), 0.0)
+        self.assertEqual(self._top1(alt, "pg"), 1.0)
+        self.assertEqual(self._top1(alt, "sp"), 0.0)  # câu "btree" chỉ có trong bản đang dùng
+        self.assertEqual(alt["files_found"], {"transcript.hotwords.json": 1})
+        self.assertEqual(base["files_found"], {})
+        self.assertEqual(alt["label"], "chỉ transcript @hotwords")
+        staged = json.loads((self.tmp / "work" / "transcript@hotwords" / "videos" / "v2" / "transcript.json")
+                            .read_text(encoding="utf-8"))
+        self.assertIn("video thứ hai", staged["segments"][0]["text"])  # video không có bản thử giữ bản đang dùng
+        self.assertIn("chỉ transcript @hotwords", format_report(results))
+
+    def test_alternate_transcript_missing_everywhere_is_reported(self):
+        out = StringIO()
+        with redirect_stdout(out):
+            run_variants(self.cfg, self.questions, ["transcript"], FakeEmbedder(), self.tmp / "work",
+                         transcripts=("transcript.khong-co.json",))
+        self.assertIn("chưa video nào có transcript.khong-co.json", out.getvalue())
+
+    def test_only_the_trial_transcript_gives_only_its_key(self):
+        write_json(video_dir(self.cfg, "v1") / "transcript.hotwords.json",
+                   {"segments": [{"start": 0, "end": 40, "text": "hôm nay giảng về PostgreSQL"}]})
+        results = self._run_with(("transcript.hotwords.json",))
+        self.assertEqual(list(results), ["transcript@hotwords"])
+
+    def _run_with(self, transcripts):
+        with redirect_stdout(StringIO()):
+            return run_variants(self.cfg, self.questions, ["transcript"], FakeEmbedder(), self.tmp / "work",
+                                transcripts=transcripts)
+
+    def test_parse_transcripts_dedupes_and_rejects_bad_names(self):
+        from scripts.eval.eval_variants import parse_transcripts
+
+        self.assertEqual(parse_transcripts("transcript.json, transcript.a.json,transcript.json"),
+                         ["transcript.json", "transcript.a.json"])
+        for text in ("", " , ", "../meta.json", "meta.json", "transcript.a.b.json", "transcript.hotwords"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "không hợp lệ"):
+                parse_transcripts(text)
+
+    def _main(self, *extra):
+        import sys
+        from contextlib import redirect_stderr
+        from unittest import mock
+
+        from scripts.eval import eval_variants
+
+        (self.tmp / "q.jsonl").write_text(json.dumps(self.questions[0]) + "\n", encoding="utf-8")
+        argv = ["eval_variants.py", "--questions", str(self.tmp / "q.jsonl"), *extra]
+        with mock.patch.object(sys, "argv", argv), redirect_stderr(StringIO()) as err, \
+                mock.patch.dict("os.environ", {"VSKR__PATHS__DATA_DIR": str(self.tmp / "data")}), \
+                mock.patch.object(eval_variants, "run_variants") as run, self.assertRaises(SystemExit):
+            eval_variants.main()
+        run.assert_not_called()
+        return err.getvalue()
+
+    def test_cli_rejects_a_transcript_name_outside_the_video_folder(self):
+        for name in ("../meta.json", "meta.json", "transcript.a.b.json", "transcript.hotwords"):
+            with self.subTest(name=name):
+                self.assertIn("Tên bản chép lời không hợp lệ", self._main("--transcripts", name))
+
+    def test_cli_stops_before_building_when_a_trial_transcript_is_broken(self):
+        (video_dir(self.cfg, "v1") / "transcript.hotwords.json").write_text("{", encoding="utf-8")
+        err = self._main("--transcripts", "transcript.json,transcript.hotwords.json", "--out", str(self.tmp / "o.json"))
+        self.assertIn("v1/transcript.hotwords.json hỏng", err)
+
+    def test_cli_needs_out_for_a_trial_transcript(self):
+        write_json(video_dir(self.cfg, "v1") / "transcript.hotwords.json", {"segments": []})
+        self.assertIn("cần --out", self._main("--transcripts", "transcript.json,transcript.hotwords.json"))
+
     def test_read_questions_validates_and_rejects_duplicates(self):
         path = self.tmp / "q.jsonl"
         path.write_text("\n".join(json.dumps({**q, "answer": "bỏ qua"}) for q in self.questions) + "\n",

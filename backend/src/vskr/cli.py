@@ -102,9 +102,12 @@ def main():
         from .pipeline import asr
         from .retrieval.index import list_video_ids
 
-        if args.screen_hotwords and args.out_stem is None and not args.show_hotwords:
+        trial = [flag for flag, on in (("--screen-hotwords", args.screen_hotwords),
+                                       ("--word-timestamps", args.word_timestamps)) if on]
+        if trial and args.out_stem is None and not args.show_hotwords:
             # Tránh quên tên file rồi ghi đè transcript.json (bản lập chỉ mục đọc) bằng bản thử.
-            ap.error("--screen-hotwords cần --out-stem: transcript.<tên> để ghi bản thử, hoặc transcript để thay bản đang dùng")
+            ap.error(f"{' '.join(trial)} cần --out-stem: transcript.<tên> để ghi bản thử, hoặc transcript để thay bản "
+                     "đang dùng")
         out_stem = args.out_stem or "transcript"
         try:
             asr.check_out_stem(out_stem)

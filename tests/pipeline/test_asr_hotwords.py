@@ -202,6 +202,11 @@ class TestCli(unittest.TestCase):
         run, _ = self._main("--word-timestamps", "--out-stem", "transcript.words", "--force")
         self.assertIs(run.call_args.kwargs["word_timestamps"], True)
 
+    def test_word_timestamps_also_needs_an_explicit_out_stem(self):
+        self.assertIn("--word-timestamps cần --out-stem", self._main_fails("--word-timestamps", "--force"))
+        self.assertIn("--screen-hotwords --word-timestamps cần --out-stem",
+                      self._main_fails("--screen-hotwords", "--word-timestamps", "--force"))
+
     def test_show_hotwords_does_not_run_asr(self):
         run, show = self._main("--show-hotwords")
         run.assert_not_called()

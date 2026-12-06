@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from .config import data_dir
-from .qa import ollama_url
+from .qa import ollama_models, ollama_url
 
 
 def _run(cmd):
@@ -45,6 +45,18 @@ def _gpu_test(cfg):
     except Exception as e:
         print(f"gpu-test    : LỖI {type(e).__name__}: {e}")
         print("              Thường là thiếu/lệch thư viện cuBLAS/cuDNN cho CUDA 12; xem phần cài đặt venv trong README.")
+
+
+def ollama_report(cfg, names):
+    """Dòng báo Ollama của ``vskr doctor``: mỗi model cấu hình dùng (``qa.ollama_models``) đã pull hay chưa.
+
+    ``names`` là tên model Ollama đang có (``/api/tags``); tên cấu hình không ghi tag thì khớp mọi tag.
+    """
+    parts = []
+    for model in ollama_models(cfg):
+        has = any(n == model or n.split(":")[0] == model for n in names)
+        parts.append(f"'{model}' {'đã có' if has else 'CHƯA pull'}")
+    return f"Ollama      : chạy tại {cfg['llm']['base_url']}, {len(names)} model; " + ", ".join(parts)
 
 
 def main(cfg, gpu_test=False):
@@ -91,9 +103,7 @@ def main(cfg, gpu_test=False):
 
         lc = cfg["llm"]
         r = httpx.get(ollama_url(lc, "/api/tags"), timeout=5)
-        names = [m["name"] for m in r.json().get("models", [])]
-        has = any(n == lc["model"] or n.split(":")[0] == lc["model"] for n in names)
-        print(f"Ollama      : chạy tại {lc['base_url']}, {len(names)} model; '{lc['model']}' {'đã có' if has else 'CHƯA pull'}")
+        print(ollama_report(cfg, [m["name"] for m in r.json().get("models", [])]))
     except Exception:
         print(f"Ollama      : không kết nối được tại {cfg['llm'].get('base_url')} (chưa chạy hoặc chưa cài)")
     if gpu_test:

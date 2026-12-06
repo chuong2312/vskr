@@ -37,7 +37,7 @@ flowchart TB
     end
 
     s_data[("data/<br/>videos, documents, index, eval,<br/>accounts.sqlite3, admin_sessions.sqlite3,<br/>jobs.sqlite3, audit.jsonl (xoay vòng)")]
-    x_ollama["Ollama · qwen3.5:4b<br/>localhost:11434"]
+    x_ollama["Ollama · qwen3.5:9b + gemma4:e4b<br/>localhost:11434"]
 
     u_learner -->|HTTP + cookie phiên| a_public
     u_admin -->|HTTP + CSRF| a_admin
@@ -148,7 +148,7 @@ flowchart LR
     ask["Câu hỏi<br/>chờ tối đa 10 giây"] -->|LLM| lock
     lock --> asr["ASR · faster-whisper<br/>trong tiến trình vskr serve"]
     lock --> ocrvlm["OCR, VLM, slide_ocr, slide_classify, code_text<br/>tiến trình con .venv-vlm"]
-    lock --> llm["Ollama · qwen3.5:4b<br/>tiến trình riêng"]
+    lock --> llm["Ollama · qwen3.5:9b (trả lời), gemma4:e4b (tóm tắt khoảng)<br/>tiến trình riêng"]
     asr --> gpu[("GPU 8 GB VRAM")]
     ocrvlm --> gpu
     llm --> gpu
@@ -157,7 +157,8 @@ flowchart LR
 - GPU 8 GB không chứa nổi cùng lúc model ASR, OCR, VLM và LLM, nên ASR, OCR, VLM và bước LLM của câu hỏi đều phải xin một khoá chung.
 - Mỗi bước giữ khoá suốt thời gian tiến trình con chạy (tối đa `timeout_s` của bước, 7200 giây với `code_text`), và giữa hai bước khoá chỉ nhả trong chốc lát. Vì vậy câu hỏi gửi lúc job đang ở các bước dùng GPU thường nhận 503 (kèm Retry-After) sau 10 giây chờ. Chuỗi slide (bước 8–10) làm khoảng bận này dài thêm.
 - OCR và VLM dùng venv riêng vì cần torch bản CUDA; `.venv` giữ torch bản CPU cho model nhúng E5. E5 chạy CPU nên không cần khoá.
-- Trước khi OCR và VLM nạp model, bước đó bảo Ollama nhả model khỏi VRAM (`keep_alive: 0`).
+- Trước khi ASR, OCR và VLM nạp model, bước đó bảo Ollama nhả mọi model cấu hình dùng (`llm.model` và `retrieval.time_map_model`) khỏi VRAM (`keep_alive: 0`).
+- Câu hỏi theo khoảng thời gian dùng hai model: các lần tóm tắt từng phần chạy `retrieval.time_map_model`, lần trả lời cuối chạy `llm.model`. Hai model không vừa 8 GB cùng lúc (đo 2026-12-06 ở ctx 8192: `gemma4:e4b` khoảng 4,9 GB theo nvidia-smi, `qwen3.5:9b` 6,4 GB theo `ollama ps` và đã tràn 12% sang CPU) nên Ollama nạp lại model ở bước trả lời cuối; thời gian nạp đã tính trong số đo.
 - Ollama chạy riêng bằng `ollama serve`. WSL không có systemd, nên tắt terminal đang chạy Ollama là hỏi đáp sẽ lỗi.
 
 ## Quyền xem

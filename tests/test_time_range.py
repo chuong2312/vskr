@@ -249,6 +249,7 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(result["timing"]["calls"], len(windows) + 1)
         for key in ("map_s", "reduce_s", "cached"):
             self.assertIn(key, result["timing"])
+        self.assertNotIn("fallback", result["timing"])  # lần trả lời cuối có nội dung thì không dùng lối dự phòng
 
     def test_sources_are_numbered_summaries_starting_at_each_window(self):
         windows = self._expected_windows()
@@ -419,6 +420,64 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(reduce_cfg["request_num_ctx"], int(self.cfg["retrieval"]["time_map_num_ctx"]))
         self.assertEqual({c["num_ctx"] for c in self.llm_cfgs[:-1]}, {SMALL_CTX})  # map vẫn chia theo llm.num_ctx
         self.assertNotIn("…", self.reduce_calls[0][1]["content"])
+
+    def test_summaries_use_the_map_model_and_the_final_answer_uses_llm_model(self):
+        # Nhiều lần tóm tắt và gộp tầng dùng model nhanh; chỉ lần trả lời cuối dùng model trả lời.
+        saved = self.cfg["retrieval"]["time_map_model"], self.cfg["llm"]["model"]
+        self.cfg["retrieval"]["time_map_model"], self.cfg["llm"]["model"] = "model-tom-tat", "model-tra-loi"
+        try:
+            self.summary_text = "Ý quan trọng số một. " * 40   # đủ dài để phải gộp tầng
+            result = self._ask("Tại 05:00: đến đoạn 30:00 là đang làm gì")
+        finally:
+            self.cfg["retrieval"]["time_map_model"], self.cfg["llm"]["model"] = saved
+        self.assertGreater(result["timing"]["merge_levels"], 0)
+        self.assertEqual({c["model"] for c in self.llm_cfgs[:-1]}, {"model-tom-tat"})
+        self.assertEqual(self.llm_cfgs[-1]["model"], "model-tra-loi")
+        self.assertEqual(len(self.reduce_calls), 1)
+
+    def test_refused_final_answer_returns_the_summaries_in_time_order(self):
+        # Bản tóm tắt có nội dung mà lần trả lời cuối vẫn nói "không tìm thấy" (đo 2026-12-06: qwen3.5:9b từ chối
+        # "thầy làm gì" với 13 bản tóm tắt): trả chính các bản tóm tắt thay vì báo không có.
+        state = {"n": 0}
+
+        def refusing(lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                state["n"] += 1
+                return f"Phần số {state['n']} giảng về chỉ mục."
+            self.reduce_calls.append(messages)
+            return qa.NOT_FOUND
+
+        windows = self._expected_windows()
+        with mock.patch("vskr.qa.call_ollama", side_effect=refusing):
+            result = self.service.ask(QUESTION, mode="hybrid", owner_id="alice", time_video_id="pub")
+        self.assertEqual(len(self.reduce_calls), 1)
+        self.assertTrue(result["found"])
+        self.assertEqual(result["timing"]["fallback"], "summaries")
+        self.assertEqual([s["n"] for s in result["sources"]], list(range(1, len(windows) + 1)))
+        positions = [result["answer"].index(f"Phần số {i} giảng về chỉ mục. [{i}]") for i in range(1, len(windows) + 1)]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn(qa.NOT_FOUND, result["answer"])
+        self.assertNotIn("Tóm tắt tự động: ", result["answer"])
+
+    def test_refusal_fallback_after_merging_keeps_one_line_per_source(self):
+        # Bản tóm tắt nhiều dòng và đủ dài để phải gộp tầng: mỗi nguồn vẫn đúng một dòng "- ... [n]", số nguồn khớp.
+        def refusing(lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                return "Ý quan trọng số một.\nÝ quan trọng số hai. " * 20
+            self.reduce_calls.append(messages)
+            return qa.NOT_FOUND
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=refusing):
+            result = self.service.ask("Tại 05:00: đến đoạn 30:00 là đang làm gì", mode="hybrid", owner_id="alice",
+                                      time_video_id="pub")
+        self.assertGreater(result["timing"]["merge_levels"], 0)
+        self.assertEqual(result["timing"]["fallback"], "summaries")
+        lines = result["answer"].split("\n")
+        self.assertEqual(lines[0], time_range.FALLBACK_LEAD)
+        self.assertEqual(len(lines) - 1, len(result["sources"]))
+        for n, line in enumerate(lines[1:], start=1):
+            self.assertTrue(line.startswith("- Ý quan trọng số một. Ý quan trọng số hai."), line[:60])
+            self.assertTrue(line.endswith(f" [{n}]"), line[-20:])
 
     def test_range_needing_too_many_windows_does_not_call_the_llm(self):
         self.cfg["retrieval"]["time_max_windows"] = 2

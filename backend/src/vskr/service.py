@@ -150,12 +150,17 @@ class Service:
     def _answer_by_summaries(self, question, video_id, windows, start, end, code_ranges):
         """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU.
 
+        Map và gộp tầng dùng ``retrieval.time_map_model``, reduce dùng ``llm.model``.
+
         Trả ``(hits, res, timing)``; ``res`` là ``None`` khi mọi phần đều trả về rỗng (người gọi quay về cách ``sample``).
         Phần nào rỗng thì ghi chú gửi LLM nói rõ khoảng đó không có bản tóm tắt.
         """
         lcfg, rcfg = self._range_llm_cfg(), self.cfg["retrieval"]
+        # Tóm tắt và gộp tầng (nhiều lần gọi) dùng model nhanh retrieval.time_map_model; lần trả lời cuối (một lần) dùng
+        # llm.model như câu hỏi thường.
+        map_lcfg = {**lcfg, "model": rcfg["time_map_model"]}
         stats = time_range.Stats()
-        summaries = time_range.summarize_windows(windows, lcfg, rcfg, self.summary_cache, stats)
+        summaries = time_range.summarize_windows(windows, map_lcfg, rcfg, self.summary_cache, stats)
         timing = {"windows": stats.windows, "calls": stats.calls, "cached": stats.cached, "merge_levels": 0,
                   "map_s": round(stats.map_s, 2), "reduce_s": 0.0}
         if not summaries:
@@ -166,8 +171,8 @@ class Service:
         # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx) để ít phải gộp tầng (đo 2026-12-05: 13 bản vừa luôn,
         # 16 bản còn gộp một tầng thay vì hai).
         answer_lcfg = {**lcfg, "num_ctx": int(rcfg["time_answer_budget_ctx"])}
-        summaries = time_range.merge_until_fit(question, summaries, answer_lcfg, rcfg, self.summary_cache, stats,
-                                               note)
+        summaries = time_range.merge_until_fit(question, summaries, {**answer_lcfg, "model": map_lcfg["model"]}, rcfg,
+                                               self.summary_cache, stats, note)
         # Gộp tầng có thể làm thêm nhóm rỗng, nên dựng lại ghi chú trước lần trả lời cuối.
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         hits = time_range.summaries_to_hits(video_id, summaries)
@@ -176,6 +181,14 @@ class Service:
         final_s = time.time() - t
         timing.update(calls=stats.calls + 1, cached=stats.cached, merge_levels=stats.levels,
                       reduce_s=round(stats.merge_s + final_s, 2))
+        if not res["found"]:
+            # Các bản tóm tắt có nội dung (rỗng hết thì đã quay về sample ở trên) mà lần trả lời cuối vẫn từ chối. Đo
+            # 2026-12-06: qwen3.5:9b từ chối "từ 1:15:00 đến 1:27:00 thầy làm gì" (13 bản tóm tắt) dù hỏi "giảng viên
+            # làm gì" hoặc chỉ đưa 8 bản thì trả lời được. Trả chính các bản tóm tắt thay vì báo không có.
+            logging.warning("Lần trả lời cuối của khoảng %s–%s từ chối dù có %d bản tóm tắt, trả các bản tóm tắt",
+                            start, end, len(summaries))
+            res = time_range.summaries_answer(summaries)
+            timing["fallback"] = "summaries"
         return hits, res, timing
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,

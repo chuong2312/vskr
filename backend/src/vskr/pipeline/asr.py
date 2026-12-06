@@ -66,9 +66,9 @@ def run(cfg, video_ids, force=False, progress=None):
         return
 
     if a.get("unload_ollama_first", True):
-        from ..qa import unload_ollama
+        from ..qa import unload_all_ollama
 
-        if unload_ollama(cfg["llm"]):
+        if unload_all_ollama(cfg):
             print("[asr] đã yêu cầu Ollama nhả model khỏi VRAM")
 
     from faster_whisper import WhisperModel

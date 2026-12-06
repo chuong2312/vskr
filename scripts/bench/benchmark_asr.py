@@ -177,9 +177,9 @@ def main():
     baseline_device = args.baseline_device or cfg["asr"].get("device", "cuda")
 
     if cfg["asr"].get("unload_ollama_first", True):
-        from vskr.qa import unload_ollama
+        from vskr.qa import unload_all_ollama
 
-        unload_ollama(cfg["llm"])
+        unload_all_ollama(cfg)
 
     print(f"Baseline faster-whisper {cfg['asr']['model']} ({baseline_device})...")
     baseline = transcribe_faster_whisper(rows, cfg, baseline_device)

@@ -11,7 +11,7 @@ Cần Ollama đang chạy và chỉ mục đã dựng; script chỉ đọc chỉ
     python scripts/eval/eval_time_ranges.py --questions câu-hỏi.jsonl --out kết-quả.jsonl [--seed 0]
 
 ``--out`` đã tồn tại thì báo lỗi, không ghi đè. Mỗi dòng kết quả là một cặp (câu hỏi, chế độ): câu trả lời, nguồn
-(``n``, ``start``, ``end``, ``text``, ``cited``), ``timing`` của Service, ``seconds`` đo ngoài, cùng ``model`` và ``num_ctx``.
+(``n``, ``start``, ``end``, ``text``, ``cited``), ``timing`` của Service, ``seconds`` đo ngoài, cùng ``model`` (model trả lời), ``map_model`` (model tóm tắt) và ``num_ctx``.
 Mỗi dòng được ghi và flush ngay khi xong. Script không tự chấm; file này lộ chế độ nên KHÔNG đưa cho người chấm: dùng
 ``blind_time_ranges.py`` để xuất file chấm mù.
 """
@@ -53,7 +53,8 @@ def ask_once(service, question, mode):
     result = service.ask(question["question"], admin=True, time_video_id=question["video_id"],
                          time_from=question.get("time_from"), time_to=question.get("time_to"))
     return {
-        **question, "mode": mode, "model": service.cfg["llm"]["model"], "num_ctx": service.cfg["llm"]["num_ctx"],
+        **question, "mode": mode, "model": service.cfg["llm"]["model"], "map_model": rcfg["time_map_model"],
+        "num_ctx": service.cfg["llm"]["num_ctx"],
         "answer": result["answer"], "found": result["found"], "time_window": result.get("time_window"),
         "sources": [{"n": s["n"], "start": s.get("start"), "end": s.get("end"), "text": s.get("text"),
                      "cited": s.get("cited")} for s in result["sources"]],

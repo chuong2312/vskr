@@ -98,9 +98,9 @@ def _load(cfg, vcfg):
     from transformers import AutoProcessor, BitsAndBytesConfig, Qwen2_5_VLForConditionalGeneration
 
     if vcfg.get("unload_ollama_first", True):
-        from ..qa import unload_ollama
+        from ..qa import unload_all_ollama
 
-        unload_ollama(cfg.get("llm", {}))
+        unload_all_ollama(cfg)
     name = vcfg.get("model", "Qwen/Qwen2.5-VL-3B-Instruct")
     started = time.time()
     processor = AutoProcessor.from_pretrained(name)

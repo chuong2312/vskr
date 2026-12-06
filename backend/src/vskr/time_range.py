@@ -259,6 +259,22 @@ def summaries_to_hits(video_id, summaries):
         "text": SUMMARY_PREFIX + s.text}} for s in summaries]
 
 
+FALLBACK_LEAD = ("Không tổng hợp được câu trả lời trực tiếp từ các bản tóm tắt; dưới đây là tóm tắt tự động từng phần "
+                 "của khoảng này, theo thứ tự thời gian:")
+
+
+def summaries_answer(summaries):
+    """Câu trả lời dự phòng khi lần trả lời cuối nói "không tìm thấy" dù các bản tóm tắt có nội dung: liệt kê chính các
+    bản tóm tắt theo thứ tự thời gian, bản thứ n kèm ``[n]`` (khớp số nguồn của ``summaries_to_hits``). Bản tóm tắt
+    nhiều dòng được gộp về một dòng để mỗi nguồn đúng một gạch đầu dòng.
+
+    Hạn chế: câu hỏi lạc đề (lần trả lời cuối từ chối đúng) cũng nhận các bản tóm tắt, kèm câu dẫn ``FALLBACK_LEAD``.
+    """
+    lines = [FALLBACK_LEAD] + [f"- {' '.join(s.text.split())} [{n}]" for n, s in enumerate(summaries, start=1)]
+    return {"answer": "\n".join(lines), "found": True, "cited": True, "no_sources": False,
+            "source_ns": list(range(1, len(summaries) + 1))}
+
+
 def too_long_message(start, end, n_windows, max_windows, guest=False):
     """Câu nhắc người học thu hẹp khoảng khi cần quá ``max_windows`` phần; ước lượng khoảng tối đa theo phút.
 

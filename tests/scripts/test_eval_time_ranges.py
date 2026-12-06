@@ -11,7 +11,7 @@ class FakeService:
     """Service giả: ghi lại chế độ khoảng tại mỗi lần ask."""
 
     def __init__(self):
-        self.cfg = {"retrieval": {"time_range_mode": "sample", "time_summary_cache_size": 4},
+        self.cfg = {"retrieval": {"time_range_mode": "sample", "time_summary_cache_size": 4, "time_map_model": "mm"},
                     "llm": {"model": "m", "num_ctx": 4096}}
         self.calls = []
 
@@ -48,7 +48,7 @@ class TestEvalTimeRanges(unittest.TestCase):
             self.assertEqual({r["mode"] for r in rows if r["id"] == q["id"]}, {"sample", "map_reduce"})
         first = next(r for r in rows if r["id"] == "q1")
         self.assertEqual(first["reference_notes"], ["ý một"])
-        self.assertEqual((first["model"], first["num_ctx"]), ("m", 4096))
+        self.assertEqual((first["model"], first["map_model"], first["num_ctx"]), ("m", "mm", 4096))
         self.assertIn("timing", first)
         self.assertEqual(service.cfg["retrieval"]["time_range_mode"], "sample")  # trả lại cấu hình
         written = [json.loads(line) for line in self.out.read_text(encoding="utf-8").splitlines()]

@@ -1,5 +1,10 @@
-"""ASR bằng faster-whisper. Nạp model một lần cho tất cả video rồi giải phóng."""
+"""ASR bằng faster-whisper. Nạp model một lần cho tất cả video rồi giải phóng.
+
+Thử nghiệm ``asr.screen_hotwords``: lấy thuật ngữ trên màn hình của chính video (``screen_terms``) làm ``hotwords`` cho
+từng phần âm thanh. Kết quả có thể ghi ra ``transcript.<tên>.json`` để so với bản chép lời đang dùng mà không ghi đè.
+"""
 import gc
+import re
 import subprocess
 import tempfile
 import time
@@ -7,8 +12,24 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ..config import video_dir
+from . import screen_terms
 from .ingest import probe_duration
 from ..util import fmt_time, to_srt, write_json
+
+# Tên file kết quả: "transcript" (bản lập chỉ mục đọc) hoặc "transcript.<tên>" (bản thử, lập chỉ mục không đọc).
+_OUT_STEM = re.compile(r"transcript(\.[A-Za-z0-9_-]+)?\Z")
+
+
+def _part_bounds(duration, part_duration):
+    """Các phần ``(bắt_đầu, độ_dài)`` giây mà ASR nhận dạng riêng, phủ ``[0, duration]``."""
+    if duration <= part_duration:
+        return [(0.0, duration)]
+    bounds, start = [], 0.0
+    while start < duration:
+        length = min(part_duration, duration - start)
+        bounds.append((start, length))
+        start += length
+    return bounds
 
 
 @contextmanager
@@ -20,10 +41,7 @@ def _audio_parts(audio_path, duration, part_duration, temp_root):
 
     with tempfile.TemporaryDirectory(prefix="asr-parts-", dir=temp_root) as temp_dir:
         parts = []
-        start = 0.0
-        part_number = 0
-        while start < duration:
-            length = min(part_duration, duration - start)
+        for part_number, (start, length) in enumerate(_part_bounds(duration, part_duration)):
             part_path = Path(temp_dir) / f"part-{part_number:04d}.wav"
             proc = subprocess.run(
                 [
@@ -38,25 +56,81 @@ def _audio_parts(audio_path, duration, part_duration, temp_root):
             if proc.returncode != 0 or not part_path.is_file():
                 raise RuntimeError(f"ffmpeg không thể cắt audio phần {part_number + 1}: {proc.stderr[-800:]}")
             parts.append((start, part_path, length))
-            start += length
-            part_number += 1
         yield parts
 
 
-def run(cfg, video_ids, force=False, progress=None):
-    """Nhận dạng giọng nói cho các video chưa có ``transcript.json`` (mọi video nếu ``force``).
+def _token_counter(model_name, model=None):
+    """Hàm đếm token như faster-whisper đếm ``hotwords`` (thêm dấu cách đầu, không token đặc biệt).
+
+    Dùng tokenizer của ``model`` đã nạp; chưa nạp model (xem trước) thì đọc ``tokenizer.json`` của model trong bộ đệm
+    HF, không tải gì. Không đọc được thì dùng ước lượng ``screen_terms.approx_tokens``.
+    """
+    tokenizer = getattr(model, "hf_tokenizer", None)
+    if tokenizer is None:
+        try:
+            import tokenizers
+            from faster_whisper.utils import download_model
+
+            path = Path(download_model(model_name, local_files_only=True)) / "tokenizer.json"
+            tokenizer = tokenizers.Tokenizer.from_file(str(path))
+        except Exception as exc:  # thiếu gói, model chưa tải về, file hỏng: chỉ ảnh hưởng tới số đếm khi xem trước
+            print(f"[asr] không đọc được tokenizer của Whisper ({exc.__class__.__name__}), đếm token theo ước lượng")
+            return screen_terms.approx_tokens
+    return lambda text: len(tokenizer.encode(" " + text.strip(), add_special_tokens=False).ids)
+
+
+def _hotword_parts(cfg, video_id, bounds, count_tokens):
+    """Thuật ngữ trên màn hình cho từng phần ``(bắt_đầu, độ_dài)``; ``None`` nếu video chưa có chữ màn hình."""
+    a = cfg["asr"]
+    sources = screen_terms.load_sources(cfg, video_id)
+    if not sources:
+        return None
+    return [screen_terms.part_terms(sources, start, start + length, int(a["hotwords_max_terms"]),
+                                    int(a["hotwords_max_tokens"]), count_tokens) for start, length in bounds]
+
+
+def show_hotwords(cfg, video_ids):
+    """In thuật ngữ sẽ dùng làm ``hotwords`` cho từng phần của mỗi video; không nạp model, không ghi file."""
+    a = cfg["asr"]
+    count_tokens = _token_counter(a["model"])
+    part_duration = max(60, int(a.get("segment_duration_s", 900)))
+    for vid in video_ids:
+        audio_path = video_dir(cfg, vid) / "audio.wav"
+        if not audio_path.exists():
+            print(f"[asr] {vid}: thiếu audio.wav")
+            continue
+        bounds = _part_bounds(probe_duration(audio_path), part_duration)
+        parts = _hotword_parts(cfg, vid, bounds, count_tokens)
+        if parts is None:
+            print(f"[asr] {vid}: chưa có chữ màn hình (screen_text.json, code_text), không có hotwords")
+            continue
+        for (start, length), terms in zip(bounds, parts):
+            joined = ", ".join(terms)
+            print(f"[asr] {vid} {fmt_time(start)}–{fmt_time(start + length)}: {len(terms)} thuật ngữ, "
+                  f"{count_tokens(joined) if terms else 0} token: {joined}")
+
+
+def run(cfg, video_ids, force=False, progress=None, screen_hotwords=None, out_stem="transcript"):
+    """Nhận dạng giọng nói cho các video chưa có ``<out_stem>.json`` (mọi video nếu ``force``).
 
     Nạp model faster-whisper một lần cho cả lượt, nhận dạng theo từng phần ``asr.segment_duration_s``
-    giây nhưng giữ mốc thời gian theo video gốc, ghi ``transcript.json`` và ``transcript.srt`` rồi
+    giây nhưng giữ mốc thời gian theo video gốc, ghi ``<out_stem>.json``, ``.txt`` và ``.srt`` rồi
     giải phóng VRAM. ``progress(video_id, phần, tổng_số_phần, bắt_đầu, kết_thúc)`` được gọi trước
     mỗi phần.
+
+    ``screen_hotwords`` (``None`` thì theo ``asr.screen_hotwords``): mỗi phần nhận thuật ngữ trên màn hình trong phần
+    đó làm ``hotwords``; video chưa có chữ màn hình thì chạy như thường. ``out_stem`` là ``transcript`` hoặc
+    ``transcript.<tên>``; lập chỉ mục chỉ đọc ``transcript.json``.
     """
+    if not _OUT_STEM.match(out_stem):
+        raise ValueError(f"tên file kết quả phải là transcript hoặc transcript.<tên> (chữ, số, _ hoặc -), nhận {out_stem!r}")
     a = cfg["asr"]
+    use_terms = bool(a["screen_hotwords"] if screen_hotwords is None else screen_hotwords)
     todo = []
     for vid in video_ids:
         vdir = video_dir(cfg, vid)
-        if (vdir / "transcript.json").exists() and not force:
-            print(f"[asr] bỏ qua {vid} (đã có transcript.json, dùng --force để chạy lại)")
+        if (vdir / f"{out_stem}.json").exists() and not force:
+            print(f"[asr] bỏ qua {vid} (đã có {out_stem}.json, dùng --force để chạy lại)")
             continue
         if not (vdir / "audio.wav").exists():
             print(f"[asr] {vid}: thiếu audio.wav, hãy chạy ingest trước")
@@ -74,6 +148,7 @@ def run(cfg, video_ids, force=False, progress=None):
     from faster_whisper import WhisperModel
 
     model = WhisperModel(a["model"], device=a["device"], compute_type=a["compute_type"])
+    count_tokens = _token_counter(a["model"], model) if use_terms else None
     try:
         for vid in todo:
             vdir = video_dir(cfg, vid)
@@ -83,10 +158,20 @@ def run(cfg, video_ids, force=False, progress=None):
             audio_duration = probe_duration(audio_path)
             part_duration = max(60, int(a.get("segment_duration_s", 900)))
             detected_info = None
+            hotword_parts = None
+            if use_terms:
+                hotword_parts = _hotword_parts(cfg, vid, _part_bounds(audio_duration, part_duration), count_tokens)
+                if hotword_parts is None:
+                    print(f"[asr] {vid}: chưa có chữ màn hình (screen_text.json, code_text), chạy không có hotwords")
+            used_hotwords = []
             with _audio_parts(audio_path, audio_duration, part_duration, vdir) as parts:
                 for part_index, (offset, part_path, part_length) in enumerate(parts, 1):
                     if progress:
                         progress(vid, part_index, len(parts), offset, offset + part_length)
+                    terms = hotword_parts[part_index - 1] if hotword_parts else []
+                    if use_terms:
+                        used_hotwords.append({"start": round(offset, 2), "end": round(offset + part_length, 2),
+                                              "terms": terms})
                     segments, info = model.transcribe(
                         str(part_path),
                         language=a.get("language"),
@@ -94,6 +179,7 @@ def run(cfg, video_ids, force=False, progress=None):
                         beam_size=a.get("beam_size", 5),
                         condition_on_previous_text=a.get("condition_on_previous_text", False),
                         initial_prompt=a.get("initial_prompt") or None,
+                        hotwords=", ".join(terms) or None,
                     )
                     if detected_info is None:
                         detected_info = info
@@ -112,7 +198,7 @@ def run(cfg, video_ids, force=False, progress=None):
             dur = audio_duration
             info = detected_info
             write_json(
-                vdir / "transcript.json",
+                vdir / f"{out_stem}.json",
                 {
                     "video_id": vid,
                     "engine": a.get("engine", "faster-whisper"),
@@ -123,6 +209,8 @@ def run(cfg, video_ids, force=False, progress=None):
                     "language_probability": round(float(getattr(info, "language_probability", 0) or 0), 3),
                     "vad_filter": a.get("vad_filter", True),
                     "initial_prompt": a.get("initial_prompt") or "",
+                    "screen_hotwords": use_terms,
+                    "hotwords": used_hotwords,
                     "audio_duration_s": dur,
                     "part_duration_s": part_duration,
                     "parts_processed": max(1, (int(dur) + part_duration - 1) // part_duration),
@@ -131,12 +219,12 @@ def run(cfg, video_ids, force=False, progress=None):
                     "segments": out,
                 },
             )
-            with open(vdir / "transcript.txt", "w", encoding="utf-8") as f:
+            with open(vdir / f"{out_stem}.txt", "w", encoding="utf-8") as f:
                 for s in out:
                     f.write(f"[{fmt_time(s['start'])}] {s['text']}\n")
-            with open(vdir / "transcript.srt", "w", encoding="utf-8") as f:
+            with open(vdir / f"{out_stem}.srt", "w", encoding="utf-8") as f:
                 f.write(to_srt(out))
-            print(f"[asr] {vid}: {len(out)} đoạn, {elapsed:.0f}s xử lý cho {dur:.0f}s âm thanh")
+            print(f"[asr] {vid}: {len(out)} đoạn, {elapsed:.0f}s xử lý cho {dur:.0f}s âm thanh → {out_stem}.json")
     finally:
         del model
         gc.collect()

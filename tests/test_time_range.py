@@ -5,11 +5,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from tests.asgi_client import ASGITestClient
 from tests.test_integration import FakeEmbedder
 from vskr import qa, time_range
 from vskr.api import app
-from vskr.config import load_config, video_dir
+from vskr.config import ROOT, load_config, video_dir
 from vskr.retrieval import index as index_mod
 from vskr.service import Service
 from vskr.util import source_link, write_json
@@ -196,8 +198,10 @@ class TestMapReduceService(unittest.TestCase):
 
     def setUp(self):
         self._saved_mode = self.cfg["retrieval"]["time_range_mode"]
+        self._saved_answer_ctx = self.cfg["retrieval"]["time_answer_budget_ctx"]
         self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
         self.cfg["llm"]["num_ctx"] = SMALL_CTX
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = SMALL_CTX  # mặc định của lớp: trả lời cùng ngân sách với map
         self.cfg["retrieval"]["time_max_windows"] = 40
         self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
         self.map_calls, self.reduce_calls, self.llm_cfgs = [], [], []
@@ -205,6 +209,7 @@ class TestMapReduceService(unittest.TestCase):
 
     def tearDown(self):
         self.cfg["retrieval"]["time_range_mode"] = self._saved_mode
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = self._saved_answer_ctx
         self.cfg["llm"]["num_ctx"] = 4096
 
     def _fake_llm(self, lcfg, messages):
@@ -388,6 +393,25 @@ class TestMapReduceService(unittest.TestCase):
         self.assertNotIn("…", prompt[1]["content"])   # vừa ngân sách nên không bị rút gọn nữa
         self.assertEqual(result["timing"]["calls"], len(self.map_calls) + 1)
 
+    def test_larger_answer_budget_keeps_every_summary_without_merging(self):
+        self.summary_text = "Ý quan trọng số một. " * 20   # ~420 ký tự mỗi bản
+        windows = self._expected_windows(end=1800)
+        total = len(windows) * len(self.summary_text)
+        # Tổng các bản vượt ngân sách SMALL_CTX (lớp mặc định phải gộp) nhưng vừa ngân sách time_map_num_ctx.
+        self.assertGreater(total, qa.context_char_budget(SMALL_CTX))
+        self.assertLess(total, qa.context_char_budget(int(self.cfg["retrieval"]["time_map_num_ctx"])) * 0.8)
+        budget = int(self.cfg["retrieval"]["time_map_num_ctx"])   # mức lớn nhất được phép
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = budget
+        result = self._ask("Tại 05:00: đến đoạn 30:00 là đang làm gì")
+        self.assertEqual(result["timing"]["merge_levels"], 0)
+        self.assertEqual(len(self.map_calls), len(windows))
+        self.assertEqual(len(result["sources"]), len(windows))
+        reduce_cfg = self.llm_cfgs[-1]
+        self.assertEqual(reduce_cfg["num_ctx"], budget)  # ngân sách trả lời
+        self.assertEqual(reduce_cfg["request_num_ctx"], int(self.cfg["retrieval"]["time_map_num_ctx"]))
+        self.assertEqual({c["num_ctx"] for c in self.llm_cfgs[:-1]}, {SMALL_CTX})  # map vẫn chia theo llm.num_ctx
+        self.assertNotIn("…", self.reduce_calls[0][1]["content"])
+
     def test_range_needing_too_many_windows_does_not_call_the_llm(self):
         self.cfg["retrieval"]["time_max_windows"] = 2
         result = self._ask()
@@ -491,6 +515,20 @@ class TestMapReduceService(unittest.TestCase):
         self.assertEqual(self.map_calls, [])
         self._ask("từ 05:00 đến 05:40 làm gì")   # chỉ vài đoạn: sample đã đưa đủ
         self.assertEqual(self.map_calls, [])
+
+    def test_answer_budget_larger_than_ollama_window_is_rejected(self):
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = int(self.cfg["retrieval"]["time_map_num_ctx"]) + 1
+        with self.assertRaises(ValueError) as raised:
+            self._ask()
+        self.assertIn("time_answer_budget_ctx", str(raised.exception))
+        self.assertEqual(self.map_calls + self.reduce_calls, [])
+
+    def test_shipped_config_answer_budget_fits_the_ollama_window(self):
+        # Đọc thẳng file đang giao, để biến VSKR__* hay VSKR_CONFIG trong shell không che mất giá trị thật.
+        shipped = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
+        rcfg = shipped["retrieval"]
+        self.assertLessEqual(int(rcfg["time_answer_budget_ctx"]), int(rcfg["time_map_num_ctx"]))
+        self.assertGreater(int(rcfg["time_answer_budget_ctx"]), int(shipped["llm"]["num_ctx"]))
 
     def test_invalid_range_mode_is_rejected(self):
         self.cfg["retrieval"]["time_range_mode"] = "bogus"

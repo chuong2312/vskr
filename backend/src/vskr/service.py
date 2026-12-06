@@ -105,6 +105,11 @@ class Service:
         range_mode = rcfg["time_range_mode"]
         if range_mode not in ("sample", "map_reduce"):
             raise ValueError(f"retrieval.time_range_mode không hợp lệ: {range_mode!r} (chọn sample hoặc map_reduce)")
+        if range_mode == "map_reduce" and int(rcfg["time_answer_budget_ctx"]) > int(rcfg["time_map_num_ctx"]):
+            # Ngân sách lớn hơn cửa sổ gửi Ollama thì Ollama cắt đầu yêu cầu mà không báo, mất luôn chỉ dẫn hệ thống.
+            raise ValueError(
+                f"retrieval.time_answer_budget_ctx ({rcfg['time_answer_budget_ctx']}) phải không lớn hơn "
+                f"retrieval.time_map_num_ctx ({rcfg['time_map_num_ctx']})")
         if range_mode == "sample" or end is None:
             return None
         found = self.retriever.range_chunks(video_id, start, end, allowed_sources=allowed_sources)
@@ -127,9 +132,10 @@ class Service:
     def _range_llm_cfg(self):
         """Cấu hình LLM cho các lần gọi đọc cả khoảng (map, gộp tầng, reduce, đưa nguyên văn một phần).
 
-        Ngân sách ký tự vẫn tính theo ``llm.num_ctx`` với ước lượng 2 ký tự/token, nhưng đo thật (2026-12-05,
-        ``prompt_eval_count``) có phần chỉ 1,74 ký tự/token (4024 token cho 6997 ký tự, chữ màn hình nhiều ký hiệu),
-        nên Ollama nhận ``retrieval.time_map_num_ctx`` (lớn hơn) để không cắt mất đầu văn bản.
+        Ngân sách ký tự tính theo ``num_ctx`` của cấu hình với ước lượng 2 ký tự/token: ``llm.num_ctx`` cho map và
+        đưa nguyên văn một phần, ``retrieval.time_answer_budget_ctx`` cho gộp tầng và reduce (``_answer_by_summaries``).
+        Đo thật (2026-12-05, ``prompt_eval_count``) có phần chỉ 1,74 ký tự/token (4024 token cho 6997 ký tự, chữ màn
+        hình nhiều ký hiệu), nên Ollama nhận ``retrieval.time_map_num_ctx`` (lớn hơn) để không cắt mất đầu văn bản.
         """
         return {**self.cfg["llm"], "request_num_ctx": int(self.cfg["retrieval"]["time_map_num_ctx"])}
 
@@ -148,12 +154,17 @@ class Service:
             logging.warning("Mọi phần của khoảng %s–%s trả về bản tóm tắt rỗng, quay về cách sample", start, end)
             return [], None, timing
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
-        summaries = time_range.merge_until_fit(question, summaries, lcfg, rcfg, self.summary_cache, stats, note)
+        # Gộp tầng và trả lời chỉ đọc bản tóm tắt (văn xuôi, đo 3,3–3,8 ký tự/token) nên tính ngân sách theo
+        # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx) để ít phải gộp tầng (đo 2026-12-05: 13 bản vừa luôn,
+        # 16 bản còn gộp một tầng thay vì hai).
+        answer_lcfg = {**lcfg, "num_ctx": int(rcfg["time_answer_budget_ctx"])}
+        summaries = time_range.merge_until_fit(question, summaries, answer_lcfg, rcfg, self.summary_cache, stats,
+                                               note)
         # Gộp tầng có thể làm thêm nhóm rỗng, nên dựng lại ghi chú trước lần trả lời cuối.
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         hits = time_range.summaries_to_hits(video_id, summaries)
         t = time.time()
-        res = answer_question(question, hits, lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
+        res = answer_question(question, hits, answer_lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
         final_s = time.time() - t
         timing.update(calls=stats.calls + 1, cached=stats.cached, merge_levels=stats.levels,
                       reduce_s=round(stats.merge_s + final_s, 2))

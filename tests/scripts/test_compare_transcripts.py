@@ -53,6 +53,20 @@ class TestSpots(unittest.TestCase):
                 self.assertIn("post web", shown["base"])
                 self.assertIn("postgresql", shown["other"])
 
+    def test_main_change_is_bold_and_nearby_small_changes_are_marked_too(self):
+        tokens = ["a", "b", "c", "d", "e", "f", "g"]
+        self.assertEqual(ct.render(tokens, 10, [(11, 12, True), (15, 15, False), (2, 3, False)]),
+                         "a <mark>b</mark> c d e <mark class='minor gap'>∅</mark> f g")
+        self.assertEqual(ct.render(["x", "<y>"], 0, [(0, 0, True)]), "<mark class='gap'>∅</mark> x &lt;y&gt;")
+
+    def test_context_shows_other_differences_as_minor(self):
+        base = _doc((0.0, 20.0, "một hai ba bốn năm sáu bảy tám chín mười mười_một mười_hai"))
+        other = _doc((0.0, 20.0, "một hay ba bốn năm sáu bảy tám chính mười mười_một mười_hai"))
+        spots, key = ct.build_spots(base, other, 5, 5, 0)
+        first = spots[0]["A"]
+        self.assertEqual(first.count("<mark>"), 1)
+        self.assertEqual(first.count("<mark class='minor'>"), 1)
+
     def test_same_seed_same_page(self):
         self.assertEqual(ct.build_spots(BASE, OTHER, 5, 5, 7), ct.build_spots(BASE, OTHER, 5, 5, 7))
 
@@ -104,10 +118,10 @@ class TestPageAndScore(unittest.TestCase):
         other_letter = {sid: ("A" if item["A"] == "other" else "B") for sid, item in spots.items()}
         labels = {"page_id": "v1-ab", "labels": {
             "s01": {"choice": other_letter["s01"]},
-            "s02": {"choice": "same", f"inserted_{other_letter['s02']}": True},
+            "s02": {"choice": "unclear", f"inserted_{other_letter['s02']}": True},
             "s03": {"choice": "A" if other_letter["s03"] == "B" else "B"}}}
         result = ct.score(key, labels)
-        self.assertEqual((result["term"]["other"], result["term"]["same"], result["term"]["inserted_other"]), (1, 1, 1))
+        self.assertEqual((result["term"]["other"], result["term"]["unclear"], result["term"]["inserted_other"]), (1, 1, 1))
         self.assertEqual(result["other"]["base"], 1)
 
     def test_score_refuses_labels_of_another_page(self):

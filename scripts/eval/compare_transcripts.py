@@ -81,11 +81,26 @@ def pick_evenly(items, n, rng):
     return [items[rng.randrange(edges[k], edges[k + 1])] for k in range(n)]
 
 
-def render(tokens, lo, hi):
-    """Chữ hiện trên trang: phần khác nhau [lo, hi) được tô."""
-    before, changed, after = tokens[:lo], tokens[lo:hi], tokens[hi:]
-    middle = f"<mark>{html.escape(' '.join(changed))}</mark>" if changed else "<mark class='gap'>∅</mark>"
-    return " ".join(x for x in (html.escape(" ".join(before)), middle, html.escape(" ".join(after))) if x)
+def render(tokens, offset, spans):
+    """Chữ hiện trên trang. ``tokens`` là các từ bắt đầu từ chỉ số ``offset`` của cả bản; ``spans`` là các chỗ khác
+    ``(đầu, cuối, chính)`` theo chỉ số của cả bản. Chỗ chính tô vàng đậm, chỗ khác nhỏ trong ngữ cảnh tô nhạt (để
+    người nghe không tính nhầm vào bản nào); chỗ bản này không có chữ hiện ∅."""
+    end = offset + len(tokens)
+    parts, pos = [], offset
+    for lo, hi, main in sorted(spans):
+        visible = offset <= lo <= end if lo == hi else lo < end and hi > offset
+        if not visible:
+            continue
+        lo, hi = max(lo, offset), min(hi, end)
+        if lo < pos:
+            continue
+        parts.extend(html.escape(w) for w in tokens[pos - offset:lo - offset])
+        classes = ([] if main else ["minor"]) + ([] if hi > lo else ["gap"])
+        inner = html.escape(" ".join(tokens[lo - offset:hi - offset])) if hi > lo else "∅"
+        parts.append(f"<mark class='{' '.join(classes)}'>{inner}</mark>" if classes else f"<mark>{inner}</mark>")
+        pos = max(hi, lo)
+    parts.extend(html.escape(w) for w in tokens[pos - offset:])
+    return " ".join(parts)
 
 
 def build_spots(base_doc, other_doc, n_terms, n_other, seed):
@@ -93,7 +108,8 @@ def build_spots(base_doc, other_doc, n_terms, n_other, seed):
     base, other = words(base_doc), words(other_doc)
     rng = random.Random(seed)
     terms, rest = [], []
-    for i1, i2, j1, j2 in diff_blocks(base, other):
+    blocks = diff_blocks(base, other)
+    for i1, i2, j1, j2 in blocks:
         changed = [w for w, _ in base[i1:i2]] + [w for w, _ in other[j1:j2]]
         start, end = block_time(base, i1, i2)
         if end - start > _MAX_CLIP_S - 2 * _PAD_S:
@@ -106,10 +122,11 @@ def build_spots(base_doc, other_doc, n_terms, n_other, seed):
         spot_id = f"s{n:02d}"
         clip_start = max(0.0, base[max(0, i1 - _CONTEXT)][1] - _PAD_S)
         clip_end = min(base[min(len(base) - 1, i2 + _CONTEXT - 1)][1] + _PAD_S, clip_start + _MAX_CLIP_S)
-        texts = {"base": render([w for w, _ in base[max(0, i1 - _CONTEXT):i2 + _CONTEXT]], min(i1, _CONTEXT),
-                                min(i1, _CONTEXT) + i2 - i1),
-                 "other": render([w for w, _ in other[max(0, j1 - _CONTEXT):j2 + _CONTEXT]], min(j1, _CONTEXT),
-                                 min(j1, _CONTEXT) + j2 - j1)}
+        b0, o0 = max(0, i1 - _CONTEXT), max(0, j1 - _CONTEXT)
+        texts = {"base": render([w for w, _ in base[b0:i2 + _CONTEXT]], b0,
+                                [(a1, a2, (a1, a2) == (i1, i2)) for a1, a2, _, _ in blocks]),
+                 "other": render([w for w, _ in other[o0:j2 + _CONTEXT]], o0,
+                                 [(c1, c2, (c1, c2) == (j1, j2)) for _, _, c1, c2 in blocks])}
         order = ["base", "other"]
         rng.shuffle(order)
         spots.append({"id": spot_id, "start": round(clip_start, 2), "end": round(clip_end, 2),
@@ -131,13 +148,15 @@ body {{ font-family: system-ui, sans-serif; max-width: 920px; margin: 24px auto;
 .spot {{ border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin: 14px 0; }}
 .spot.done {{ border-color: #2a7; }}
 .text {{ margin: 6px 0; }} .text b {{ display: inline-block; width: 22px; }}
-mark {{ background: #ffe28a; }} mark.gap {{ background: #eee; color: #888; }}
+mark {{ background: #ffd23f; font-weight: 600; }} mark.minor {{ background: #f1f1f1; font-weight: normal; }}
+mark.gap {{ color: #777; }}
 label {{ margin-right: 14px; white-space: nowrap; }} textarea {{ width: 100%; }}
 #bar {{ position: sticky; top: 0; background: #fff; padding: 8px 0; border-bottom: 1px solid #ddd; }}
 </style></head><body>
 <h1>Nghe so sánh hai bản chép lời</h1>
-<p>Mỗi ô là một chỗ hai bản chép lời khác nhau (phần tô vàng; ∅ là bản đó không có chữ ở chỗ này). Bấm phát, nghe kỹ
-thầy nói gì ở phần tô vàng rồi chọn. Chữ đã bỏ dấu câu và chữ hoa ở cả hai bản. Đánh dấu "có từ thầy không nói" nếu bản
+<p>Mỗi ô là một chỗ hai bản chép lời khác nhau. <b>Chỉ chấm phần tô vàng đậm</b>; phần tô xám nhạt là chỗ khác nhỏ ở
+bên cạnh, không tính. ∅ là bản đó không có chữ ở chỗ này. Bấm phát, nghe kỹ thầy nói gì ở phần tô vàng rồi chọn; nếu
+đoạn âm thanh không có chỗ đó hoặc nghe không rõ thì chọn "Không nghe rõ". Chữ đã bỏ dấu câu và chữ hoa ở cả hai bản. Đánh dấu "có từ thầy không nói" nếu bản
 đó có từ (thường là thuật ngữ tiếng Anh) mà thầy không hề nói. Nhãn tự lưu trong trình duyệt; xong thì bấm
 "Tải file nhãn" và gửi file đó.</p>
 <div id="bar"><button id="save">Tải file nhãn</button> <span id="count"></span></div>
@@ -193,7 +212,8 @@ SPOT = """<div class="spot" id="{id}">
 <div><label><input type="radio" name="{id}" value="A"> A đúng hơn</label>
 <label><input type="radio" name="{id}" value="B"> B đúng hơn</label>
 <label><input type="radio" name="{id}" value="same"> Ngang nhau</label>
-<label><input type="radio" name="{id}" value="both_wrong"> Cả hai sai như nhau</label></div>
+<label><input type="radio" name="{id}" value="both_wrong"> Cả hai sai như nhau</label>
+<label><input type="radio" name="{id}" value="unclear"> Không nghe rõ</label></div>
 <div><label><input type="checkbox" class="insA"> A có từ thầy không nói</label>
 <label><input type="checkbox" class="insB"> B có từ thầy không nói</label></div>
 <textarea rows="1" placeholder="Ghi chú (không bắt buộc), ví dụ thầy thực sự nói gì"></textarea>
@@ -243,18 +263,19 @@ def make_page(cfg, video_id, base_name, other_name, out_dir, n_terms, n_other, s
 
 
 def score(key, labels):
-    """Đếm theo nhóm: chỗ bản gốc / bản kia đúng hơn, ngang, cả hai sai, chưa chọn; số chỗ mỗi bản có từ không được nói."""
+    """Đếm theo nhóm: chỗ bản gốc / bản kia đúng hơn, ngang, cả hai sai, không nghe rõ, chưa chọn; số chỗ mỗi bản có từ
+    không được nói."""
     if labels.get("page_id") != key["page_id"]:
         raise ValueError(f"file nhãn của trang {labels.get('page_id')!r}, khoá của trang {key['page_id']!r}")
     result = {}
     for spot_id, item in key["spots"].items():
         lab = labels["labels"].get(spot_id, {})
-        row = result.setdefault(item["category"], {"base": 0, "other": 0, "same": 0, "both_wrong": 0, "unlabelled": 0,
-                                                   "inserted_base": 0, "inserted_other": 0})
+        row = result.setdefault(item["category"], {"base": 0, "other": 0, "same": 0, "both_wrong": 0, "unclear": 0,
+                                                   "unlabelled": 0, "inserted_base": 0, "inserted_other": 0})
         choice = lab.get("choice") or ""
         if choice in ("A", "B"):
             row[item[choice]] += 1
-        elif choice in ("same", "both_wrong"):
+        elif choice in ("same", "both_wrong", "unclear"):
             row[choice] += 1
         else:
             row["unlabelled"] += 1
@@ -292,7 +313,8 @@ def main(argv=None):
     names = {"base": key["base"], "other": key["other"]}
     for category, row in score(key, labels).items():
         print(f"[{category}] {names['other']} đúng hơn {row['other']} · {names['base']} đúng hơn {row['base']} · ngang "
-              f"{row['same']} · cả hai sai {row['both_wrong']} · chưa chọn {row['unlabelled']} | có từ không được nói: "
+              f"{row['same']} · cả hai sai {row['both_wrong']} · không nghe rõ {row['unclear']} · chưa chọn {row['unlabelled']} | "
+              f"có từ không được nói: "
               f"{names['other']} {row['inserted_other']}, {names['base']} {row['inserted_base']}")
     return 0
 

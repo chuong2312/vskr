@@ -107,6 +107,7 @@
     | Chỉ thay EasyOCR trên màn hình code (`code_text_replaces_ocr`) | **0,94 / 0,81** | **1,00 / 0,75** | 0,90 / 0,81 | 0,81 / 0,69 |
 
   - **Trên 15 câu hỏi nháp về nội dung code** (agent độc lập soạn từ ảnh màn hình code, chưa duyệt; `data/eval/drafts/code-review.md`, `variants-code-questions.json`): `hybrid` EasyOCR + VLM 0,40 / 0,24 → thêm chữ code 0,53 / 0,42 → chỉ thay EasyOCR trên màn hình code **0,73 / 0,41**; `bm25` 0,27 → 0,60 (thêm) / 0,47 (thay). Câu hỏi soạn từ chính ảnh đại diện Qwen đã chép nên có thể hơi thiên về Qwen, nhưng chênh lệch lớn. Hai câu (code-05, code-06) không biến thể nào tìm thấy; cần chủ dự án duyệt bộ câu trước khi dùng làm kết quả chính thức.
+  - **Đo lại 2026-12-08 (số trên đã cũ):** agent kiểm thấy đáp án đúng cả 15 câu nhưng mốc nguồn sai hoặc quá hẹp: code-05, code-06 gắn vào nhóm 0–12 giây (ảnh tối, không chữ), code-07 sai khoảng, code-11/12 chỉ 4 giây trong khi màn hình `postgresql.conf` hiện 1325–1362. Bản `-v2` lấy mốc ảnh nguồn cộng mọi khoảng màn hình có đúng chuỗi đáp án. Thêm nữa, `d3bbe74` (12-05) đổi một video từ cửa sổ trượt sang chia theo cảnh, nên số 12-04 không so được. Trên dữ liệu hiện tại, `hybrid`, mốc `-v2` (`variants-code-2026-12-08-v2-bytranscript.json`): EasyOCR + VLM 0,67 / 0,46 → thêm chữ code 0,80 / 0,57, chỉ thay EasyOCR trên màn hình code (cấu hình đang dùng) 0,80 / 0,57. Cùng phép đo với bản chép lời PostgreSQL cũ: 0,60 / 0,41 → 0,87 / 0,69 → 0,87 / 0,69. Tức bản chép lời mới làm câu code tụt 0,87 / 0,69 → 0,80 / 0,57 (code-08 trượt; MRR code-07, 08, 09 của video SQL và code-11, 12 của video PostgreSQL giảm) trong khi 36 câu lên 0,93 / 0,82 → 0,97 / 0,82 và 15 câu thuật ngữ lên 0,73 / 0,61 → 0,80 / 0,63; mỗi bộ chỉ 15–36 câu nên chưa kết luận.
     Chỉ thay trên màn hình code là biến thể đầu tiên hơn mốc ở `hybrid` (hơn 1 câu, chưa đủ để kết luận chắc); `bm25` kém đi. Bộ 36
     câu gần như không có câu hỏi về nội dung code, nên cần thêm câu loại đó để đo đúng tác dụng. Muốn bật: đặt
     `chunk.use_code_text: true` và `chunk.code_text_replaces_ocr: true` rồi `vskr index` (chạy `vskr code_text` cho video mới trước).
@@ -170,13 +171,12 @@ Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hì
 
 ## Đang chờ chủ dự án
 - Kiểm 5 câu mẫu của bản chấm 36 câu do agent làm (2026-12-05, mục "Đang làm dở"); bản chấm tay `answers-review.md` không cần làm nữa nếu đồng ý. Trang gọn 5 câu (câu hỏi, đáp án, câu trả lời, nguồn, điểm agent, ô đồng ý): `data/eval/drafts/sample-check-36-2026-12-08.md`
-- Duyệt 18 câu hỏi nháp trong `data/eval/drafts/extra-review.md` (có 5 câu nhiều bước, cần để đo graph)
+- Duyệt bản đã sửa của ba bộ câu hỏi nháp (agent độc lập kiểm 2026-12-08, tóm tắt các chỗ sửa ở `data/eval/drafts/review-summary-2026-12-08.md`): 18 câu bổ sung `extra-draft-2026-12-08.jsonl` (giữ 15, sửa 3), 15 câu code `code-draft-2026-12-08-v2.jsonl` + `code-ground-truth-2026-12-08-v2.jsonl` (đáp án đúng cả 15, sửa mốc nguồn), 8 câu theo khoảng `time-range-questions-2026-12-08.jsonl` (sửa ý mẫu 2 câu). File gốc giữ nguyên
 - Bộ dò bản 2: kiểm nhãn do agent gán cho video Hệ điều hành (đã quyết giữ `chunk.mode: scene`, DECISIONS 2026-12-05)
-- Duyệt 15 câu hỏi nháp về code (`data/eval/drafts/code-review.md`); trên đó Recall@5 `hybrid` 0,40 → 0,73 khi bật chữ code
 - Duyệt cài `einops` vào `.venv-vlm` để đo SenOCR-Vi
 - Kiểm mẫu bản chấm mù chọn model (`data/eval/drafts/roles-2026-12-06-grades-*.jsonl`, khoá `roles-2026-12-06-blind-key-*.json`) và bản đo lại 3 lần (`multirun-2026-12-07-grades-opus.jsonl`, `-grades-sonnet.jsonl`, khoá `multirun-2026-12-07-blind-key.json`: mỗi câu, nhãn A, B… ứng với những lần chạy nào); nên xem `os-s4` và `pg-s4`, hai câu 9b từ chối sai ở cả 3 lần
-- Kiểm mẫu bản chấm mù câu hỏi theo khoảng (`data/eval/drafts/time-range-grades-2026-12-05-r2.md`, `-r3.md`, `-r3-vs-r2.md`; nên xem `tr-pg-1`, `tr-pg-4` và `tr-sql-1`) và duyệt 8 câu hỏi nháp (`time-range-questions-2026-12-05.jsonl`)
-- Duyệt sửa 6 chỗ cũ trong `CLAUDE.md` (phiên admin không còn chỉ trong RAM, cookie khách đã có hạn phía server, file dữ liệu mới, CI, quy tắc repo công khai và base `main`, worktree của agent)
+- Kiểm mẫu bản chấm mù câu hỏi theo khoảng (`data/eval/drafts/time-range-grades-2026-12-05-r2.md`, `-r3.md`, `-r3-vs-r2.md`; nên xem `tr-pg-1`, `tr-pg-4` và `tr-sql-1`)
+- Gộp PR #66 (sửa các chỗ cũ trong `CLAUDE.md`, thêm quy tắc Ollama; review độc lập: gộp được, chỗ sót đã sửa) và PR #67 (dòng chú thích dưới câu trả lời đúng theo khoảng / video / tài liệu / thư viện; review độc lập: nên gộp, 708 test qua)
 
 ## Việc tiếp theo (theo thứ tự)
 1. Đưa kết quả chấm 36 câu (bản nháp do agent, đúng 25/36) vào báo cáo sau khi chủ dự án kiểm mẫu; tổng hợp bằng `scripts/eval/summarize_answer_eval.py`

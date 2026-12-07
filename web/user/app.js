@@ -930,8 +930,26 @@ function feedbackButtons(serverTurnId, initialRating) {
   return buttons;
 }
 
-/** Hiển thị kết quả hỏi đáp của một lượt: câu trả lời, danh sách nguồn và mốc thời gian trên video. */
-function renderResult(result, root, turnId, { scroll = true } = {}) {
+/**
+ * Ghi chú dưới câu trả lời có nguồn, nói đúng câu trả lời dựa trên gì: bản tóm tắt từng phần (câu hỏi theo khoảng
+ * thời gian dài, nguồn có chữ "Tóm tắt tự động:" như ``time_range.SUMMARY_PREFIX`` phía server), các đoạn của
+ * video hay tài liệu đã chọn (``scope`` là nguồn của cuộc trò chuyện), hoặc các đoạn tìm trong cả thư viện.
+ */
+function coverageNoteText(sources, scope) {
+  const tail = " Hãy mở nguồn để đối chiếu.";
+  if (sources.some((source) => String(source.text || "").startsWith("Tóm tắt tự động:"))) {
+    return `Câu trả lời dựa trên bản tóm tắt tự động từng phần của khoảng thời gian bạn hỏi.${tail}`;
+  }
+  if (scope?.source_type === "video") return `Câu trả lời dựa trên các đoạn tìm được trong video đã chọn.${tail}`;
+  if (scope?.source_type === "document") return `Câu trả lời dựa trên các đoạn tìm được trong tài liệu đã chọn.${tail}`;
+  return `Câu trả lời dựa trên các đoạn liên quan nhất tìm được trong thư viện.${tail}`;
+}
+
+/**
+ * Hiển thị kết quả hỏi đáp của một lượt: câu trả lời, danh sách nguồn và mốc thời gian trên video. ``scope`` là
+ * nguồn của cuộc trò chuyện lúc hỏi (mặc định nguồn đang chọn), dùng cho ghi chú dưới câu trả lời.
+ */
+function renderResult(result, root, turnId, { scroll = true, scope = state.conversationSource } = {}) {
   const followThread = isThreadNearEnd();
   state.sources = Array.isArray(result.sources) ? result.sources : [];
   state.answersByTurn.set(String(turnId), result.answer || "Chưa có câu trả lời.");
@@ -947,7 +965,7 @@ function renderResult(result, root, turnId, { scroll = true } = {}) {
   } else if (result.no_sources === true || citationCount === 0) {
     root.append(make("p", "coverage-note", "Không tìm thấy nội dung này trong nguồn đang chọn"));
   } else if (result.found && state.sources.length) {
-    root.append(make("p", "coverage-note", "Câu trả lời dựa trên các đoạn gần nhất tìm được trong thư viện. Hãy mở nguồn để đối chiếu."));
+    root.append(make("p", "coverage-note", coverageNoteText(state.sources, scope)));
   }
   const actions = make("div", "answer-actions");
   const copy = make("button", "answer-action", "Sao chép");
@@ -1131,6 +1149,8 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
   if (segmentTime !== null && question && !question.startsWith("Tại ")) {
     question = `Tại ${formatTime(segmentTime)}: ${question}`;
   }
+  // Nguồn lúc gửi: người dùng có thể mở cuộc trò chuyện khác trong lúc chờ câu trả lời.
+  const askedScope = state.conversationSource;
   const sendSegmentTime = segmentTime !== null && state.conversationSource.source_type === "video"
     && state.conversationSource.source_id === state.segmentVideoId;
   state.segmentContext = null;
@@ -1182,7 +1202,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
     const resultNode = make("div", "result");
     turn.querySelector(".turn-content").replaceChildren(resultNode);
     turn.removeAttribute("data-pending");
-    renderResult(result, resultNode, turn.dataset.turnId);
+    renderResult(result, resultNode, turn.dataset.turnId, { scope: askedScope });
     if (result.history_saved === false) {
       setStatus(result.history_message || "Câu trả lời đã có, nhưng chưa lưu được lịch sử. Hãy thử lại sau.", "error");
     }

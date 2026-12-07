@@ -36,27 +36,75 @@ def _connect_raising(exc):
     return connect
 
 
+class _FakeUdp:
+    """Socket UDP giả: ``send_exc`` ném ở send() (kiểu DROP), ``recv_exc`` ném ở recv() (kiểu REJECT/ICMP)."""
+
+    def __init__(self, send_exc=None, recv_exc=None):
+        self.send_exc, self.recv_exc = send_exc, recv_exc
+
+    def settimeout(self, t):
+        pass
+
+    def connect(self, addr):
+        pass
+
+    def send(self, data):
+        assert data == b""  # không gửi dữ liệu
+        if self.send_exc:
+            raise self.send_exc
+
+    def recv(self, n):
+        if self.recv_exc:
+            raise self.recv_exc
+        raise TimeoutError()
+
+    def close(self):
+        pass
+
+
+def _udp(**kw):
+    return lambda family, kind: _FakeUdp(**kw)
+
+
 class TestEgress(unittest.TestCase):
-    def test_eperm_means_blocked(self):
-        self.assertEqual(egress_probe("10.0.0.1", 80, connect=_connect_raising(PermissionError(errno.EPERM, "x"))), "blocked")
-        self.assertEqual(egress_probe("10.0.0.1", 80, connect=_connect_raising(OSError(errno.EPERM, "x"))), "blocked")
+    def test_udp_send_eperm_is_blocked(self):
+        self.assertEqual(egress_probe("10.0.0.1", 80, sock_factory=_udp(send_exc=PermissionError(errno.EPERM, "x"))), "blocked")
 
-    def test_connected_or_refused_means_reachable(self):
-        self.assertEqual(egress_probe("10.0.0.1", 80, connect=lambda a, timeout=None: _FakeConn()), "reachable")
-        self.assertEqual(egress_probe("10.0.0.1", 80, connect=_connect_raising(ConnectionRefusedError())), "reachable")
+    def test_udp_admin_prohibited_is_blocked(self):
+        self.assertEqual(egress_probe("10.0.0.1", 80, sock_factory=_udp(recv_exc=OSError(errno.EHOSTUNREACH, "x"))), "blocked")
 
-    def test_timeout_is_unknown(self):
-        self.assertEqual(egress_probe("10.0.0.1", 80, connect=_connect_raising(TimeoutError())), "unknown")
+    def test_udp_sent_without_error_is_reachable(self):
+        self.assertEqual(egress_probe("10.0.0.1", 80, sock_factory=_udp()), "reachable")
+        self.assertEqual(egress_probe("10.0.0.1", 80, sock_factory=_udp(recv_exc=ConnectionRefusedError())), "reachable")
 
-    def test_report_ok_only_when_all_blocked(self):
+    def test_udp_no_route_falls_back_to_tcp(self):
+        udp = _udp(send_exc=OSError(errno.ENETUNREACH, "x"))
+        self.assertEqual(egress_probe("10.0.0.1", 80, sock_factory=udp, connect=_connect_raising(OSError(errno.EHOSTUNREACH, "x"))), "blocked")
+        self.assertEqual(egress_probe("10.0.0.1", 80, sock_factory=udp, connect=_connect_raising(TimeoutError())), "unknown")
+        self.assertEqual(egress_probe("10.0.0.1", 80, sock_factory=udp, connect=lambda a, timeout=None: _FakeConn()), "reachable")
+
+    def test_report_ok_only_when_all_protected_targets_blocked(self):
         lines = []
-        ok = egress_report(connect=_connect_raising(PermissionError(errno.EPERM, "x")), gateway="172.28.176.1", out=lines.append)
+        ok = egress_report(sock_factory=_udp(send_exc=PermissionError(errno.EPERM, "x")), gateway="172.28.176.1", out=lines.append)
         self.assertTrue(ok)
-        self.assertEqual(sum("BỊ CHẶN" in l for l in lines), 4)
+        self.assertEqual(sum("BỊ CHẶN" in l for l in lines), 5)  # 3 đích + gateway + localhost (cùng giả lập)
+        self.assertTrue(any("127.0.0.1" in l and "không được tường lửa bảo vệ" in l for l in lines))
+
+    def test_localhost_does_not_decide_the_result(self):
+        # mọi đích bảo vệ bị chặn, localhost ra được: vẫn OK
+        def factory(family, kind, _n=[0]):
+            _n[0] += 1
+            return _FakeUdp() if _n[0] == 5 else _FakeUdp(send_exc=PermissionError(errno.EPERM, "x"))
+        self.assertTrue(egress_report(sock_factory=factory, gateway="172.28.176.1", out=lambda _l: None))
+
+    def test_report_fails_when_reachable_or_unknown(self):
         lines = []
-        ok = egress_report(connect=lambda a, timeout=None: _FakeConn(), gateway="172.28.176.1", out=lines.append)
-        self.assertFalse(ok)
+        self.assertFalse(egress_report(sock_factory=_udp(), gateway="172.28.176.1", out=lines.append))
         self.assertTrue(any("CHƯA CHẶN" in l for l in lines))
+        lines = []
+        udp = _udp(send_exc=OSError(errno.ENETUNREACH, "x"))
+        self.assertFalse(egress_report(sock_factory=udp, connect=_connect_raising(TimeoutError()), gateway="172.28.176.1", out=lines.append))
+        self.assertFalse(any("VSKR_EGRESS_FIREWALL_CONFIRMED" in l for l in lines))
 
     def test_default_gateway_parses_proc_route(self):
         import tempfile, os

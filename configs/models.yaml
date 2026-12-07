@@ -43,19 +43,20 @@ asr:
   condition_on_previous_text: false
   segment_duration_s: 900   # nhận dạng từng phần 15 phút, mốc thời gian vẫn tính theo video gốc
   initial_prompt: ""         # để trống làm baseline; thử thuật ngữ chuyên ngành như một thí nghiệm riêng
-  # Thử nghiệm (2026-12-07): đưa thuật ngữ trên màn hình của chính video (screen_text.json + code_text) làm hotwords cho
+  # Mặc định bật (2026-12-08, chủ dự án chọn sau khi đo trên video PostgreSQL): đưa thuật ngữ trên màn hình của chính video (screen_text.json + code_text) làm hotwords cho
   # từng phần, theo hướng SlideSpeech (ICASSP 2024). ASR thường chép sai thuật ngữ tiếng Anh ("post web" thay PostgreSQL,
-  # "dv.io" thay DBeaver) trong khi chữ màn hình ghi đúng. Tắt cho tới khi đo; ingest chạy ASR TRƯỚC OCR nên video mới
-  # chưa có chữ màn hình lúc đó. Thử: vskr asr --video <id> --screen-hotwords --out-stem transcript.hotwords --force
-  screen_hotwords: false
+  # "dv.io" thay DBeaver) trong khi chữ màn hình ghi đúng. Ingest chạy OCR TRƯỚC ASR nên video mới có chữ màn hình lúc
+  # chép lời; video không có file hình, OCR tắt hoặc OCR lỗi thì ASR chạy như cũ (không hotwords). Tắt: false, hoặc
+  # vskr asr --no-screen-hotwords. Thử bản khác không ghi đè: vskr asr --video <id> --out-stem transcript.thu --force
+  screen_hotwords: true
   hotwords_max_terms: 50     # SlideSpeech dùng danh sách 50 từ khoá
   # faster-whisper cắt hotwords ở 223 token, và prompt chiếm chỗ của lời chép trong 448 token mỗi cửa sổ 30 giây. Đo
   # 2026-12-07 trên 3 video: lời chép một cửa sổ cần trung vị ~165, lớn nhất 262 token; 120 còn ~320 token cho lời chép.
   hotwords_max_tokens: 120
-  # Thử nghiệm (2026-12-07): hotwords làm Whisper trả đoạn dài hơn nhiều (trung vị 2,5 → 10 giây, có đoạn 51 giây) nên
+  # Mặc định bật (2026-12-08): hotwords làm Whisper trả đoạn dài hơn nhiều (trung vị 2,5 → 10 giây, có đoạn 51 giây) nên
   # mốc trích dẫn và câu hỏi theo khoảng thô hơn. Bật thì lấy mốc từng từ rồi chia lại đoạn: cắt ở cuối câu, câu vẫn dài
   # hơn split_max_s thì cắt ở dấu phẩy gần giữa hoặc chỗ ngắt hơi dài nhất (cách của WhisperX, stable-ts).
-  word_timestamps: false
+  word_timestamps: true
   split_max_s: 10            # tự chọn: bản không hotwords có 90% đoạn ≤ 7,3 giây
   unload_ollama_first: true  # trước khi chạy ASR, bảo Ollama nhả model khỏi VRAM (tránh OOM khi hai bên cùng dùng GPU 8GB)
 

@@ -61,8 +61,8 @@ flowchart TB
 ```mermaid
 flowchart LR
     subgraph g_visual["Bước có ảnh: lỗi chỉ thêm cảnh báo"]
-        s4["4 · Trích frame<br/>frames.py"]
-        s5["5 · OCR · GPU<br/>ocr.py"]
+        s3["3 · Trích frame<br/>frames.py"]
+        s4["4 · OCR · GPU<br/>ocr.py"]
         s6["6 · VLM · GPU<br/>vlm.py"]
         s7["7 · Dò slide<br/>slide_change.py"]
         s8["8 · OCR slide · GPU<br/>slide_ocr.py"]
@@ -71,7 +71,7 @@ flowchart LR
     end
     s1["1 · Tải video<br/>ingest.py"]
     s2["2 · Dò phân cảnh<br/>frames.py"]
-    s3["3 · ASR · GPU<br/>asr.py"]
+    s5["5 · ASR · GPU<br/>asr.py"]
     s11["11 · Lập chỉ mục<br/>retrieval/index.py"]
     s12["12 · Nạp lại service<br/>api/handlers/runtime.py"]
     d1["Tài liệu TXT, MD, RST, PDF, DOCX<br/>pipeline/documents.py"]
@@ -79,15 +79,15 @@ flowchart LR
     d1 --> s11
 ```
 
-`POST /api/ingest` đưa video vào hàng đợi; mỗi lúc chỉ chạy một job. Mỗi bước ghi kết quả ra file, bước sau đọc file của bước trước, nên chạy lại riêng một bước được (`vskr ingest` → `asr` → `frames` → `ocr` → `vlm` → `slides` → `slide_ocr` → `slide_classify` → `code_text` → `index`).
+`POST /api/ingest` đưa video vào hàng đợi; mỗi lúc chỉ chạy một job. Mỗi bước ghi kết quả ra file, bước sau đọc file của bước trước, nên chạy lại riêng một bước được (`vskr ingest` → `frames` → `ocr` → `asr` → `vlm` → `slides` → `slide_ocr` → `slide_classify` → `code_text` → `index`). OCR đứng trước ASR để ASR lấy chữ màn hình (`screen_text.json`) làm hotwords (`asr.screen_hotwords`); VLM, dò slide và các bước sau không đọc transcript. OCR tắt, OCR lỗi hoặc video chỉ có audio thì ASR vẫn chạy, không có hotwords (OCR tắt mà VLM bật thì frame được trích sau ASR, ngay trước VLM).
 
 | Bước | Công cụ | Ghi ra |
 |---|---|---|
 | 1 · Tải video | yt-dlp qua `safe_ytdlp`, kiểm tra URL bằng `url_safety` | `data/videos/ID/source.*`, `audio.wav`, `meta.json` |
 | 2 · Dò phân cảnh | PySceneDetect | `scenes.json` |
-| 3 · ASR | faster-whisper `large-v3-turbo`, mỗi phần 15 phút | `transcript.json`, `.srt`, `.txt` |
-| 4 · Trích frame | ffmpeg, chạy song song | `frames/`, `frames.json` |
-| 5 · OCR | EasyOCR `vi` + `en`, gộp dòng lặp lại giữa các frame | `screen_text.json`, `ocr_info.json` |
+| 3 · Trích frame | ffmpeg, chạy song song | `frames/`, `frames.json` |
+| 4 · OCR | EasyOCR `vi` + `en`, gộp dòng lặp lại giữa các frame | `screen_text.json`, `ocr_info.json` |
+| 5 · ASR | faster-whisper `large-v3-turbo`, mỗi phần 15 phút, hotwords từ `screen_text.json` và chia lại đoạn theo câu | `transcript.json`, `.srt`, `.txt` |
 | 6 · VLM | Qwen2.5-VL-3B 4-bit, chỉ mô tả frame ít chữ | `captions.json`, `vlm_info.json` |
 | 7 · Dò slide | OpenCV (`diff` hoặc `knn`, theo `slide_change.method`), chỉ CPU | `slide_states.<cách dò>.json` |
 | 8 · OCR slide | EasyOCR trên ảnh đại diện từng trạng thái, gộp bước dựng dần | `slide_text.<cách dò>.json`, `slide_groups.<cách dò>.json` |
@@ -190,7 +190,7 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 | `backend/src/vskr/config.py`, `util.py` | đọc cấu hình (`models.yaml`, `.env`, biến `VSKR__*`); hàm dùng chung |
 | `backend/src/vskr/service.py`, `qa.py` | giữ chỉ mục và bộ tìm kiếm; dựng prompt, gọi Ollama, tách trích dẫn |
 | `backend/src/vskr/evaluation.py`, `doctor.py` | chấm Recall@5, MRR; kiểm tra môi trường |
-| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm; ingest tự chạy khi `code_text.ingest: true`, hoặc chạy tay), asr, screen_terms (thuật ngữ trên màn hình làm hotwords cho ASR: thử nghiệm, `asr.screen_hotwords`), ocr, vlm, steps, documents |
+| `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm; ingest tự chạy khi `code_text.ingest: true`, hoặc chạy tay), asr, screen_terms (thuật ngữ trên màn hình làm hotwords cho ASR, `asr.screen_hotwords`, mặc định bật), ocr, vlm, steps, documents |
 | `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever, reranker (xếp hạng lại, mặc định tắt) |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |
 | `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py` (có `PUT /api/feedback`), `admin.py`; `limits.py`; logic trong `handlers/` |

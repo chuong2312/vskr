@@ -1,4 +1,4 @@
-"""Hàng đợi nạp học liệu: tải video hoặc tài liệu, chạy ASR, OCR/VLM rồi dựng lại chỉ mục.
+"""Hàng đợi nạp học liệu: tải video hoặc tài liệu, trích frame và OCR, chạy ASR, VLM rồi dựng lại chỉ mục.
 
 Mỗi job đi qua: giữ chỗ (``_reserve_job_slot``) → xếp hàng (``_queue_job``) → chạy trên luồng
 riêng (``_process_ingest_job``). Bước OCR/VLM lỗi chỉ thành cảnh báo; video vẫn được lập chỉ mục
@@ -129,7 +129,8 @@ def restore_jobs():
 def _process_ingest_job(job_id, source):
     """Chạy một tác vụ trên luồng xử lý, rồi dựng lại chỉ mục.
 
-    Tài liệu: đọc và chia mục. Video: tải hoặc ghi nhận file, dò cảnh, ASR, OCR/VLM, rồi các bước slide/code. Hạn mức theo
+    Tài liệu: đọc và chia mục. Video: tải hoặc ghi nhận file, dò cảnh, trích frame, OCR, ASR, VLM, rồi các bước
+    slide/code (không có file hình hoặc OCR tắt thì bỏ bước tương ứng). Hạn mức theo
     vai trò (``source["limits"]``) ghi đè mục ``ingest`` trong cấu hình của tác vụ; các bước dùng GPU
     chạy dưới ``_gpu_model_lock``.
     """
@@ -168,7 +169,10 @@ def _process_ingest_job(job_id, source):
             scene_result = detect_scenes_only(cfg, video_id)
             if scene_result.get("detection_status") == "fallback":
                 warnings.append("Không đọc được phân cảnh; đã tiếp tục lập chỉ mục bằng transcript.")
-            _update_job(job_id, video_id=video_id, title=meta.get("title"), phase="asr", message="Đang nhận dạng lời nói…")
+            _update_job(job_id, video_id=video_id, title=meta.get("title"))
+            # OCR chạy trước ASR để ASR lấy được thuật ngữ trên màn hình làm hotwords (asr.screen_hotwords).
+            frames_ready = _run_frame_ocr_steps(cfg, job_id, video_id, warnings)
+            _update_job(job_id, phase="asr", message="Đang nhận dạng lời nói…")
 
             from ...pipeline import asr
 
@@ -185,7 +189,7 @@ def _process_ingest_job(job_id, source):
             vdir = video_dir(cfg, video_id)
             if not (vdir / "transcript.json").is_file():
                 raise RuntimeError("ASR chưa tạo transcript; kiểm tra file audio và cấu hình ASR.")
-            _run_visual_steps(cfg, job_id, video_id, warnings)
+            _run_vlm_step(cfg, job_id, video_id, warnings, frames_ready)
             _run_slide_steps(cfg, job_id, video_id, warnings)
 
         _update_job(job_id, phase="index", message="Đang chia đoạn và lập chỉ mục…")
@@ -214,47 +218,70 @@ def _process_ingest_job(job_id, source):
         audit.write_event("ingest.complete", target_id=job_id, kind=source.get("kind"), result="error")
 
 
-def _run_visual_steps(cfg, job_id, video_id, warnings):
-    """Trích khung hình, rồi OCR, rồi VLM (bước nào bật thì chạy); bước nào lỗi chỉ thêm cảnh báo.
+def _has_video_file(cfg, video_id):
+    """Video có file hình (không chỉ audio) thì mới có bước nhìn màn hình."""
+    return bool(read_json(video_dir(cfg, video_id) / "meta.json").get("has_video_file"))
 
-    Chữ trên màn hình và mô tả hình giúp tìm kiếm tốt hơn, nhưng bài giảng vẫn dùng được nhờ lời giảng,
-    nên các bước này không được làm hỏng tác vụ. VLM chạy sau OCR vì nó dùng tỉ lệ chữ của từng khung
-    hình (do OCR đo) để chỉ mô tả khung hình thiên về hình ảnh.
-    """
-    ocr_on = bool(cfg.get("ocr", {}).get("enabled"))
-    vlm_on = bool(cfg.get("vlm", {}).get("enabled"))
-    if not (ocr_on or vlm_on):
-        return
-    meta = read_json(video_dir(cfg, video_id) / "meta.json")
-    if not meta.get("has_video_file"):
-        return
-    from ...pipeline.steps import run_step
 
+def _extract_frames(cfg, job_id, video_id, warnings):
+    """Trích frame; lỗi thì thêm cảnh báo và trả ``False`` (các bước cần frame bị bỏ)."""
     try:
         _update_job(job_id, phase="frames", message="Đang trích frame từ video…")
         from ...pipeline.frames import run as extract_frames
 
         extract_frames(cfg, video_id)
+        return True
     except Exception as exc:
         logging.warning("Frame extraction failed for %s; indexing transcript only (%s: %s)",
                         video_id, type(exc).__name__, exc)
         warnings.append("Không trích được frame; đã lập chỉ mục bằng transcript.")
+        return False
+
+
+def _run_frame_ocr_steps(cfg, job_id, video_id, warnings):
+    """Trích frame rồi OCR, chạy TRƯỚC ASR để ASR dùng chữ màn hình làm hotwords.
+
+    Trả ``True`` nếu frame đã trích xong, ``False`` nếu trích lỗi, ``None`` nếu bước này không chạy (OCR tắt
+    hoặc video không có file hình); khi ``None`` thì ``_run_vlm_step`` tự trích frame nếu VLM bật. OCR lỗi chỉ
+    thêm cảnh báo: ASR vẫn chạy, chỉ không có hotwords. Chữ màn hình giúp tìm kiếm tốt hơn nhưng bài giảng vẫn
+    dùng được nhờ lời giảng, nên bước này không được làm hỏng tác vụ.
+    """
+    if not cfg.get("ocr", {}).get("enabled") or not _has_video_file(cfg, video_id):
+        return None
+    if not _extract_frames(cfg, job_id, video_id, warnings):
+        return False
+    from ...pipeline.steps import run_step
+
+    try:
+        _update_job(job_id, phase="ocr", message="Đang đọc chữ trên màn hình (OCR)…")
+        with _gpu_model_lock:
+            run_step(cfg, "ocr", [video_id])
+    except Exception as exc:
+        logging.warning("OCR step failed for %s (%s: %s)", video_id, type(exc).__name__, exc)
+        warnings.append("Không đọc được chữ trên màn hình (OCR); đã lập chỉ mục bằng transcript.")
+    return True
+
+
+def _run_vlm_step(cfg, job_id, video_id, warnings, frames_ready):
+    """Mô tả sơ đồ/hình minh họa (VLM) sau ASR; lỗi chỉ thêm cảnh báo.
+
+    VLM không đọc transcript nên đứng sau ASR chỉ để giữ VRAM tuần tự. Nó cần frame và dùng tỉ lệ chữ của từng
+    khung hình (do OCR đo) để chỉ mô tả khung thiên về hình ảnh, nên chạy sau OCR. ``frames_ready`` là kết quả
+    của ``_run_frame_ocr_steps``: ``False`` thì bỏ qua, ``None`` thì trích frame tại đây.
+    """
+    if not cfg.get("vlm", {}).get("enabled") or frames_ready is False or not _has_video_file(cfg, video_id):
         return
-    steps = []
-    if ocr_on:
-        steps.append(("ocr", "Đang đọc chữ trên màn hình (OCR)…",
-                      "Không đọc được chữ trên màn hình (OCR); đã lập chỉ mục bằng transcript."))
-    if vlm_on:
-        steps.append(("vlm", "Đang mô tả sơ đồ/hình minh họa (VLM)…",
-                      "Không mô tả được hình minh họa (VLM); phần còn lại vẫn được lập chỉ mục."))
-    for step, running, failed in steps:
-        try:
-            _update_job(job_id, phase=step, message=running)
-            with _gpu_model_lock:
-                run_step(cfg, step, [video_id])
-        except Exception as exc:
-            logging.warning("%s step failed for %s (%s: %s)", step.upper(), video_id, type(exc).__name__, exc)
-            warnings.append(failed)
+    if frames_ready is None and not _extract_frames(cfg, job_id, video_id, warnings):
+        return
+    from ...pipeline.steps import run_step
+
+    try:
+        _update_job(job_id, phase="vlm", message="Đang mô tả sơ đồ/hình minh họa (VLM)…")
+        with _gpu_model_lock:
+            run_step(cfg, "vlm", [video_id])
+    except Exception as exc:
+        logging.warning("VLM step failed for %s (%s: %s)", video_id, type(exc).__name__, exc)
+        warnings.append("Không mô tả được hình minh họa (VLM); phần còn lại vẫn được lập chỉ mục.")
 
 
 def _run_slide_steps(cfg, job_id, video_id, warnings):

@@ -10,6 +10,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("doctor", help="kiểm tra môi trường")
     p.add_argument("--gpu-test", action="store_true", help="chạy thử faster-whisper thật trên GPU (tải model tiny ~75MB)")
+    p.add_argument("--egress", action="store_true", help="chỉ kiểm tường lửa egress: thử mở TCP tới đích nội bộ, không gửi dữ liệu")
     p = sub.add_parser("ingest", help="tải video/âm thanh từ URL được yt-dlp hỗ trợ")
     p.add_argument("urls", nargs="+")
     p.add_argument("--audio-only", action="store_true", help="chỉ tải audio, bỏ phát hiện phân cảnh")
@@ -86,7 +87,7 @@ def main():
     if args.cmd == "doctor":
         from . import doctor
 
-        doctor.main(cfg, gpu_test=args.gpu_test)
+        doctor.main(cfg, gpu_test=args.gpu_test, egress=args.egress)
     elif args.cmd == "ingest":
         from .pipeline.ingest import ingest
 

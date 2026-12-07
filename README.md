@@ -196,6 +196,33 @@ Sao lưu thư mục `data/` định kỳ để giữ video, audio, transcript, c
 
 Admin session được lưu trong `data/admin_sessions.sqlite3` (chỉ lưu băm token), hết sau 8 giờ tuyệt đối hoặc 60 phút không hoạt động, và còn dùng được sau khi restart server. Trạng thái job nằm trong `data/jobs.sqlite3`; job đang chờ/chạy lúc restart được đánh dấu lỗi để bấm Thử lại. URL ingest có kiểm tra/pin địa chỉ và từ chối downloader giao thức không an toàn; guest URL ingest mặc định tắt cho đến khi operator bật cấu hình và xác nhận egress firewall.
 
+### Tường lửa egress (chống SSRF khi nạp video bằng URL)
+
+Mã đã ghim IP và kiểm chuyển hướng, nhưng vẫn cần tường lửa chặn kết nối ra mạng nội bộ trước khi cho khách nạp URL. Script `scripts/ops/egress-firewall.sh` dựng luật trong bảng riêng (nftables `inet vskr_egress`, hoặc chain `VSKR_EGRESS` nếu chỉ có iptables):
+
+- Chặn kết nối ra tới `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` (gồm metadata `169.254.169.254`), `100.64.0.0/10`, `0.0.0.0/8`, `127.0.0.0/8`, `224.0.0.0/4`, `240.0.0.0/4` và IPv6 `fc00::/7`, `fe80::/10`, `::ffff:0:0/96`, `ff00::/8`.
+- Cho phép mọi lưu lượng trên `lo` (server, Ollama ở `localhost:11434`), gói của kết nối đã thiết lập (trình duyệt Windows vẫn vào được server), và DNS (udp/tcp 53) tới đúng nameserver trong `/etc/resolv.conf`. Ngoại lệ thêm bằng `--allow <IP|CIDR>` hoặc `VSKR_EGRESS_ALLOW="ip1 ip2"`.
+
+Trình tự (cần `nft` hoặc `iptables`; nếu chưa có: `sudo apt install nftables`):
+
+```bash
+bash scripts/ops/egress-firewall.sh plan            # chỉ in luật, không cần root
+sudo bash scripts/ops/egress-firewall.sh apply      # áp luật (chạy lại không nhân đôi)
+sudo bash scripts/ops/egress-firewall.sh status     # xem luật đang có
+source scripts/activate-venv.sh && vskr doctor --egress   # xác minh: mọi đích phải "BỊ CHẶN"
+# chỉ khi doctor báo OK mới đặt VSKR_EGRESS_FIREWALL_CONFIRMED=true trong .env
+sudo bash scripts/ops/egress-firewall.sh remove     # gỡ hẳn
+```
+
+Ảnh hưởng: luật chặn mọi chương trình trong WSL (không riêng VSKR) ra mạng LAN/nội bộ, kể cả gateway của WSL ngoài DNS; muốn mở một máy thì dùng `--allow`. Luật nằm trong nhân và mất sau khi khởi động lại WSL; script không tự sửa file hệ thống. Muốn tự áp khi khởi động, chủ máy tự thêm vào `/etc/wsl.conf` (cần `sudo`):
+
+```ini
+[boot]
+command = bash /home/<tên>/vskr/scripts/ops/egress-firewall.sh apply
+```
+
+(WSL chạy lệnh này bằng root khi distro khởi động; `wsl --shutdown` rồi mở lại để có hiệu lực.) `vskr doctor --egress` chỉ thử mở TCP 2 giây tới `169.254.169.254`, `10.0.0.1`, `192.168.0.1` và gateway mặc định, không gửi dữ liệu; luật DROP làm `connect()` báo ngay `EPERM` nên mới kết luận "bị chặn", còn hết giờ chỉ là "chưa rõ".
+
 Để giảm tải GPU nếu Whisper float16 thiếu VRAM, đặt `asr.compute_type` thành `int8_float16`. Để chạy ASR bằng CPU, đặt `asr.device: cpu` và `asr.compute_type: int8`; tốc độ sẽ chậm hơn.
 
 ## Dữ liệu và lưu trữ

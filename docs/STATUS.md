@@ -203,7 +203,7 @@ Mục 7–10 lấy từ nhánh cũ `feat/vskr-hardening` (2026-11-14). Phần c�
 - `fitz` → `pymupdf`; dọn cache uv (~20 GB) và thu gọn ổ ảo WSL
 
 ## Ghi chú
-- Ollama chạy bằng `ollama serve` (WSL không có systemd), nên đóng terminal là tắt Ollama. Ngày 2026-11-20 đã bật lại ở chế độ tách khỏi terminal; log ở `~/.ollama/logs/serve.log`. Ollama phải chạy thì hệ thống mới trả lời được câu hỏi (trang web và `vskr ask`), nên luôn để chạy. Bản đang chạy từ 2026-12-07 do agent bật lúc đo, đã tách khỏi terminal; chủ dự án giữ chạy
+- Ollama phải chạy thì hệ thống mới trả lời được câu hỏi (trang web và `vskr ask`). Từ 2026-12-08 chủ dự án chạy `ollama serve` trong một terminal VS Code để xem log và quản lý (chủ dự án chọn); đóng terminal đó hoặc VS Code là tắt Ollama. Agent không tự bật Ollama chạy nền; cần Ollama để đo thì nhờ chủ dự án bật. Kiểm Ollama đang chạy: `curl -s localhost:11434/api/version`. Trước đó (2026-11-20 → 12-07) Ollama chạy nền tách khỏi terminal, log ở `~/.ollama/logs/serve.log`
 - Server cần "Tải lại chỉ mục" (trang admin) hoặc khởi động lại sau mỗi lần chạy `vskr index`
 - Ngày 2026-11-21 WSL khởi động lại, Ollama và server đều tắt; bật lại theo thứ tự: `ollama serve` rồi `vskr serve`
 - Backup: ~/vskr-backup-2026-11-19 · Ổ C: còn 28 GB (đầy 95%) ngày 2026-11-28, kiểm `df -h /mnt/c` trước khi tải model

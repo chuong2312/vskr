@@ -15,6 +15,8 @@ VSKR (Video Semantic Knowledge Retrieval) turns lecture videos and documents int
 - Say "chưa chắc" instead of guessing; back claims with `file:line` evidence.
 - Start of session: read `docs/STATUS.md` (section "Đang làm dở" holds the current task, its approved scope and who waits on whom) and the matching step in `docs/ROADMAP.md`. Don't re-derive decisions recorded in `docs/DECISIONS.md`.
 - End of session: summarize and update `docs/STATUS.md`.
+- The owner merges PRs; open every PR against `main`.
+- The repo is public: no student names or IDs, emails or other personal data in commits, PRs, docs or test data.
 
 ## Environment & commands
 Runs directly in `.venv` (Python 3.12, WSL2). There's no Docker. Always activate with the script, because it sets `PYTHONPATH=backend/src`, `HF_HOME=cache/huggingface` and the cuBLAS/cuDNN paths for faster-whisper:
@@ -29,9 +31,9 @@ Runs directly in `.venv` (Python 3.12, WSL2). There's no Docker. Always activate
   - all: `python -m unittest discover -s tests -t .`
   - one: `python -m unittest tests.access.test_access_control` or `tests.access.test_auth.TestX.test_y`
   - Without a local `.env`, set `VSKR_COOKIE_SECURE=false` or 2 project tests in `test_public_api` fail.
-  - In a git worktree, point `PYTHONPATH` at that worktree's `backend/src`; the activate script points at `~/vskr`.
+  - In a git worktree, point `PYTHONPATH` at that worktree's `backend/src`; the activate script points at `~/vskr`. Agent worktrees (`isolation: worktree`) live under `.claude/worktrees/`, git-ignored with the rest of `.claude/`. Relative paths in models.yaml (`paths.data_dir`, the step venvs `<step>.python`) resolve against the worktree's own root, which has no data and no `.venv-vlm`; override them with `VSKR__PATHS__DATA_DIR` / `VSKR__<STEP>__PYTHON` (e.g. `VSKR__CODE_TEXT__PYTHON=~/vskr/.venv-vlm/bin/python`) when needed.
   - Node: `node tests/web/test_admin_url_safety.cjs`; `node --check web/admin/admin.js` after editing frontend JS.
-- There's no linter or formatter config.
+- CI (`.github/workflows/tests.yml`) runs the Python suite and the two Node checks on every push and PR, in a core venv built from `core.lock.txt` with CPU torch plus `docs.txt` and ffmpeg; it sets `VSKR_COOKIE_SECURE=false` and `PYTHONPATH=backend/src`. There's no linter or formatter config.
 
 External runtime deps: Ollama at `localhost:11434` (QA + typed-relation extraction; index still builds without it), FFmpeg, yt-dlp, NVIDIA GPU (RTX 4060 Laptop, 8 GB VRAM) for ASR/OCR/VLM.
 
@@ -65,17 +67,17 @@ Package: `backend/src/vskr/`, grouped by stage: `pipeline/` (ingest, frames, ASR
 - **API:** `api/__init__.py` builds the FastAPI `app` from `public.router` (learner/guest pages + `/api/*`), `admin.auth_pages` and `admin.router`, plus pure-ASGI middleware: `UploadBodyLimitMiddleware` (role-based body limits per upload path) and `SecurityHeadersMiddleware` (CSP etc.).
 - **api/handlers/** holds the business logic: `runtime` (shared service, locks, job state, status), `jobs` (ingest queue, visual steps, index rebuild), `library` (catalog, deletion, file access, visibility), `ask`, `evaluation`, `graph`. Shared mutable state lives only in `runtime`, and imports run one way (runtime ← jobs ← library; runtime ← ask, evaluation, graph). Routes call through the module (`handlers.jobs.start_ingest(...)`), so a test patches the module that looks the name up, e.g. `mock.patch.object(handlers.jobs, "load_config")`. Jobs run in-memory (`_jobs` + a single-worker `ThreadPoolExecutor`, so jobs run serially to protect the 8 GB VRAM), under `_gpu_model_lock`, `_index_build_lock` and service ref-counting (`_acquire_service`/`_replace_service`). Job state lives in `data/jobs.sqlite3` (`api/handlers/job_store.py`, written on every state change; `_jobs` is the cache) and admin sessions in `data/admin_sessions.sqlite3` (SHA-256 of the token only), so both survive a restart. At startup (`handlers.jobs.restore_jobs`) queued/running jobs become `error` with a Vietnamese message and are never resumed; the owner presses retry. Admin login-failure counters still live in RAM. The server imports some modules lazily, so editing code under a running server can load half-edited modules; use a git worktree for changes while the owner tests.
 - **Auth, three identities:**
-  - Admin: `access/auth.py`, in-RAM sessions, CSRF, login throttling.
-  - Learner: `access/accounts.py`, SQLite at `data/accounts.sqlite3`, which stores accounts, sessions and conversation history; self-registration is rate-limited per IP.
-  - Guest: identified by a cookie, with lower quotas (`limits.guest` vs `limits.user` in models.yaml).
+  - Admin: `access/auth.py`, sessions in `data/admin_sessions.sqlite3` (changing the admin password invalidates them), CSRF, login throttling (failure counters in RAM).
+  - Learner: `access/accounts.py`, SQLite at `data/accounts.sqlite3`, which stores accounts, sessions, conversation history, answer feedback (`PUT /api/feedback`) and guest identities; self-registration is rate-limited per IP.
+  - Guest: identified by a cookie, with lower quotas (`limits.guest` vs `limits.user` in models.yaml). The server expires a guest identity 30 days after its cookie was last refreshed (`guest_identities`, `accounts.GUEST_COOKIE_MAX_AGE`).
 - **Visibility:** `visibility.is_visible` is the single rule for the catalog, file access and retrieval. New content is `private` (owner only); an owner can propose `pending`, and an admin approves it to `public`. Legacy items without an owner are public. Learners and guests are always restricted to hybrid vector+BM25; a client-supplied mode is ignored outside `/api/admin/ask`.
 - **Access matrix:** `docs/ACCESS_MATRIX.md` lists the permission for every route. Classify any new `/api/*` route there, and enforce the permission on the server.
 - **Frontend:** plain HTML/CSS/JS with no build step. `web/user` is the learner PWA (`sw.js` caches static assets only, never the API), `web/admin` is the admin bundle (served only after admin auth through routes, not a public static mount), and `web/shared` holds `api.js` and `tokens.css`.
-- **Answer grading:** the owner grades, or an independent agent grades **blind** (it must not know which system produced which answer) and the owner spot-checks a sample (DECISIONS 2026-12-04). The author of a change never grades it. `scripts/eval/compare_context_packing.py` built the last A/B comparison.
+- **Answer grading:** the owner grades, or an independent agent grades **blind** (it must not know which system produced which answer) and the owner spot-checks a sample (DECISIONS 2026-12-04). The author of a change never grades it. `scripts/eval/compare_context_packing.py` built the `prefix`/`extract` context-packing A/B comparison.
 - **Evaluation:** `evaluation.py` runs retrieval only (Recall@5, MRR), with questions from `data/eval/questions.jsonl`. It holds the 36 questions the owner approved (23 spoken, 10 screen, 3 figure); the admin deleted the older set, per `audit.jsonl`. `scripts/eval/eval_variants.py` compares index variants (transcript only, with OCR, with OCR and VLM).
 
 ## Data
-`data/` holds videos, transcripts, frames/OCR/caption artifacts, the index, documents, eval data, `audit.jsonl` and the accounts DB. `cache/` holds HF (incl. the ~7.5 GB VLM model) and yt-dlp caches. Both are git-ignored and local (only `data/eval/*.schema.json` and `questions.jsonl` are tracked). Don't delete them. The C: drive hosting WSL has limited free space; check `df -h /mnt/c` before large downloads.
+`data/` holds videos, transcripts, frames/OCR/caption artifacts, the index, documents, eval data, `audit.jsonl` (rotated to `.1`…`.<audit.keep>` once it reaches `audit.max_bytes`) and three SQLite DBs: `accounts.sqlite3`, `jobs.sqlite3`, `admin_sessions.sqlite3`. `cache/` holds HF (incl. the ~7.5 GB VLM model) and yt-dlp caches. Both are git-ignored and local (only `data/eval/*.schema.json` and `questions.jsonl` are tracked). Don't delete them. The C: drive hosting WSL has limited free space; check `df -h /mnt/c` before large downloads.
 
 ## Tests
 Tests mirror the package: `tests/pipeline/`, `retrieval/`, `access/`, `api/`, plus `web/` and `scripts/`; cross-stage tests (integration, risk probes, data isolation, evaluation) stay at the top of `tests/`. A test in a subfolder finds the repo root with `Path(__file__).parents[2]`.
@@ -85,4 +87,4 @@ Tests don't use Starlette's TestClient. Use `tests/asgi_client.ASGITestClient(ap
 `tests/__init__.py` points `VSKR__PATHS__DATA_DIR` at a temp dir for the whole suite. This is needed because `accounts`/`audit` call `load_config()` themselves and once rewrote the real `data/` from a test. It also points `llm.base_url` at a dead port, so index-building tests never call a running Ollama (relation extraction is on in models.yaml). `tests/test_data_isolation.py` fails if either breaks. Never build data paths as `ROOT / "data"`; use `data_dir(cfg)`.
 
 ## Security notes
-`docs/SECURITY-REVIEW.md` tracks open findings. yt-dlp downloads are IP-pinned, redirects are re-checked and network FFmpeg/HLS downloaders are refused (`pipeline/safe_ytdlp.py`); egress firewalling is still required before exposing URL ingest to untrusted users. Guest cookie tokens have no server-side expiry yet. Keep SSRF/visibility/CSRF checks server-side when touching these paths.
+`docs/SECURITY-REVIEW.md` tracks open findings. yt-dlp downloads are IP-pinned, redirects are re-checked and network FFmpeg/HLS downloaders are refused (`pipeline/safe_ytdlp.py`); egress firewalling is still required before exposing URL ingest to untrusted users. Keep SSRF/visibility/CSRF checks server-side when touching these paths.

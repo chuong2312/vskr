@@ -163,6 +163,7 @@ chunk:
     bottom_band: 0.1         # ...hoặc 10% phía dưới màn hình (watermark, thanh trạng thái)
     min_frames: 20           # video ít frame hơn thì không lọc theo tần suất
     drop_long_numbers: true  # bỏ dòng có dãy ≥9 chữ số (mã số sinh viên trong khung chat)
+    collapse_repeats: false  # gộp cụm 1..8 từ lặp liên tiếp trong chữ màn hình (kiểu Gopher; bật cần chạy lại vskr index)
 
 embedding:
   model: intfloat/multilingual-e5-small
@@ -177,6 +178,7 @@ retrieval:
   top_k: 5
   candidate_k: 20
   rrf_k: 60
+  bm25_subtokens: false      # tách thêm định danh kỹ thuật tại dấu _ và ranh giới chữ–số (giữ từ gốc; vd pgAdmin4 -> pgadmin4, pgadmin, 4)
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng
@@ -220,8 +222,9 @@ llm:
   temperature: 0.1
   num_ctx: 4096
   # Cách thu gọn nguồn khi vượt num_ctx. extract: mỗi nguồn được một phần ngang nhau, nguồn dài
-  # giữ các mẩu chứa từ của câu hỏi (chỗ lược ghi "…"). prefix: cách cũ, cắt đuôi và có thể bỏ hẳn
-  # các nguồn cuối (đo 2026-11-22: 17/36 câu đánh giá bị bỏ ít nhất 1 nguồn).
+  # giữ các mẩu chứa từ của câu hỏi (chỗ lược ghi "…"). extract_mmr: giống extract nhưng cắt mục
+  # chữ màn hình dài (>30 từ) và chọn mẩu theo MMR để giảm lặp dòng console/màn hình. prefix: cách
+  # cũ, cắt đuôi và có thể bỏ hẳn các nguồn cuối (đo 2026-11-22: 17/36 câu đánh giá bị bỏ ít nhất 1 nguồn).
   context_packing: extract
   keep_alive: 30s              # nhả RAM/VRAM sớm sau khi trả lời
   timeout_s: 300

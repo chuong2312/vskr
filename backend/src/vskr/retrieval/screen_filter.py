@@ -29,7 +29,47 @@ DEFAULTS = {
     "min_frames": 20,
     "drop_long_numbers": True,
     "persistent_ratio": None,
+    "collapse_repeats": False,
 }
+
+
+def collapse_repeated_ngrams(text, max_n=8):
+    """Gộp các cụm 1..``max_n`` từ lặp liên tiếp nhau về 1 lần (kiểu lọc lặp n-gram của Gopher, Rae et al. 2021).
+
+    Giữ nguyên cấu trúc dòng và chỉ ghép lại bằng dấu cách khi dòng có cụm lặp bị gộp, để xử lý
+    nhiễu lặp kiểu ``"Aa Aa Aa ..."`` của OCR/chép code hoặc cụm lặp ở đuôi mô tả VLM.
+    """
+    if not text or not text.strip() or max_n < 1:
+        return text
+    out_lines = []
+    for line in text.split("\n"):
+        words = line.split()
+        if len(words) < 2:
+            out_lines.append(line)
+            continue
+        line_changed = False
+        changed = True
+        while changed:
+            changed = False
+            upper_n = min(max_n, len(words) // 2)
+            for n in range(1, upper_n + 1):
+                collapsed = []
+                i = 0
+                while i < len(words):
+                    if i + 2 * n <= len(words) and words[i:i + n] == words[i + n:i + 2 * n]:
+                        ngram = words[i:i + n]
+                        collapsed.extend(ngram)
+                        i += n
+                        while i + n <= len(words) and words[i:i + n] == ngram:
+                            i += n
+                        changed = True
+                        line_changed = True
+                    else:
+                        collapsed.append(words[i])
+                        i += 1
+                words = collapsed
+        out_lines.append(" ".join(words) if line_changed else line)
+    return "\n".join(out_lines)
 
 
 def _tokens(text):
@@ -90,6 +130,10 @@ def filter_screen_text(rows, frame_times, height, options=None):
                 if persistent and sum(ratio.get(t, 0.0) >= persistent for t in tokens) / len(tokens) >= opts["frequent_share"]:
                     stats["persistent"] += 1
                     continue
+        if opts.get("collapse_repeats"):
+            collapsed = collapse_repeated_ngrams(row["text"])
+            if collapsed != row["text"]:
+                row = {**row, "text": collapsed}
         kept.append(row)
     stats["kept"] = len(kept)
     return kept, stats

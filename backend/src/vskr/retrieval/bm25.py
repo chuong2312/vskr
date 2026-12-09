@@ -5,11 +5,28 @@ import unicodedata
 from collections import Counter
 
 _TOKEN = re.compile(r"\w+", re.UNICODE)
+_SUBTOKEN = re.compile(r"[^\W\d_]+|\d+", re.UNICODE)
 
 
-def tokenize(text):
-    """Tách văn bản thành các từ (âm tiết) viết thường, sau khi chuẩn hoá Unicode NFC."""
-    return _TOKEN.findall(unicodedata.normalize("NFC", text).lower())
+def tokenize(text, *, subtokens=False):
+    """Tách văn bản thành các từ (âm tiết) viết thường, sau khi chuẩn hoá Unicode NFC.
+
+    Khi ``subtokens=True``, giữ từ gốc và tách thêm định danh kỹ thuật tại dấu ``_`` và
+    ranh giới chữ–số / số–chữ (kiểu Lucene ``word_delimiter_graph``: ``split_on_numerics`` và
+    ``preserve_original``, ví dụ ``pgAdmin4`` -> ``pgadmin4``, ``pgadmin``, ``4``;
+    ``wecommit_dev`` -> ``wecommit_dev``, ``wecommit``, ``dev``). Không tách trùng thừa khi từ
+    không có ``_`` hay ranh giới chữ–số.
+    """
+    tokens = _TOKEN.findall(unicodedata.normalize("NFC", text).lower())
+    if not subtokens:
+        return tokens
+    out = []
+    for token in tokens:
+        out.append(token)
+        parts = _SUBTOKEN.findall(token)
+        if parts and (len(parts) > 1 or parts[0] != token):
+            out.extend(parts)
+    return out
 
 
 class BM25:

@@ -1,12 +1,15 @@
 """Chia lời giảng (ASR) thành đoạn: cửa sổ trượt, theo cảnh hoặc theo slide. Nguồn phụ (OCR, mô tả hình...) gắn theo thời gian."""
+from .screen_filter import collapse_repeated_ngrams
 
 
-def make_chunks(video_id, segments, window_s=50.0, overlap_s=10.0, min_chars=20, extras=None):
+def make_chunks(video_id, segments, window_s=50.0, overlap_s=10.0, min_chars=20, extras=None,
+                collapse_repeats=False):
     """segments: [{start,end,text}], extras: [{start,end,text,type}] (tùy chọn).
 
     Trả về [{chunk_id, video_id, start, end, text, source_types}].
     Chunk gồm các đoạn ASR liên tiếp có tổng độ dài <= window_s (ít nhất 1 đoạn).
     Chunk kế tiếp bắt đầu ở đoạn đầu tiên có start >= start_chunk + (window - overlap).
+    Khi ``collapse_repeats=True``, gộp cụm 1..8 từ lặp liên tiếp trong chữ màn hình (OCR/VLM/code).
     """
     if overlap_s >= window_s:
         raise ValueError("overlap_s phải nhỏ hơn window_s")
@@ -27,6 +30,8 @@ def make_chunks(video_id, segments, window_s=50.0, overlap_s=10.0, min_chars=20,
             seen = []
             for e in extras:
                 t = e["text"].strip()
+                if collapse_repeats and t:
+                    t = collapse_repeated_ngrams(t)
                 if t and e["end"] > start and e["start"] < end and t not in seen:
                     seen.append(t)
                     if e.get("type", "screen") not in types:
@@ -54,7 +59,7 @@ def make_chunks(video_id, segments, window_s=50.0, overlap_s=10.0, min_chars=20,
 
 
 def make_scene_chunks(video_id, segments, scene_starts, window_s=50.0, overlap_s=10.0,
-                      min_chars=20, extras=None):
+                      min_chars=20, extras=None, collapse_repeats=False):
     """Chia lời giảng thành các đoạn có mốc thời gian, khớp với ranh giới cảnh đã dò được.
 
     Cảnh dài được chia tiếp bằng cửa sổ trượt như bình thường. Lời giảng không gần ranh giới cảnh nào
@@ -73,7 +78,7 @@ def make_scene_chunks(video_id, segments, scene_starts, window_s=50.0, overlap_s
         if not group:
             continue
         scene_chunks = make_chunks(
-            video_id, group, window_s, overlap_s, min_chars, extras
+            video_id, group, window_s, overlap_s, min_chars, extras, collapse_repeats=collapse_repeats
         )
         for chunk in scene_chunks:
             chunk["chunk_id"] = f"{video_id}:scene:{len(out):04d}"
@@ -90,7 +95,7 @@ def _speech_chars(segments):
 
 
 def make_slide_chunks(video_id, segments, slides, window_s=50.0, overlap_s=10.0, min_chars=20, extras=None,
-                      unit="group"):
+                      unit="group", collapse_repeats=False):
     """Chia lời giảng theo slide: mỗi slide không trống là một khoảng từ đầu slide tới đầu slide kế tiếp.
 
     ``slides`` là danh sách ``{id, start, blank, screen_kind?}``: nhóm trong ``slide_groups.<method>.json``
@@ -134,7 +139,8 @@ def make_slide_chunks(video_id, segments, slides, window_s=50.0, overlap_s=10.0,
         slide_id = f"{video_id}:{unit}:{int(slide['id']):04d}"
         # Slide cuối kéo tới hết video: lấy mốc hết lời giảng thay cho vô cực (JSON không ghi được vô cực).
         end = span["end"] if span["end"] != float("inf") else max(float(s["end"]) for s in span["segments"])
-        for chunk in make_chunks(video_id, span["segments"], window_s, overlap_s, min_chars, extras):
+        for chunk in make_chunks(video_id, span["segments"], window_s, overlap_s, min_chars, extras,
+                                 collapse_repeats=collapse_repeats):
             chunk.update({
                 "chunk_id": f"{video_id}:slide:{len(out):04d}",
                 "slide_id": slide_id, "slide_start": span["start"], "slide_end": end,

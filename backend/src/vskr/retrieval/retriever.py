@@ -86,6 +86,9 @@ class Retriever:
         self._semantic_terms_cache[cache_key] = semantic_terms
         return semantic_terms
 
+    def _bm25_subtokens(self):
+        return bool(self.cfg.get("bm25_subtokens", False))
+
     def _get_reranker(self):
         return self._reranker or shared_reranker(self.cfg["rerank"])
 
@@ -174,7 +177,7 @@ class Retriever:
         q = self.embedder.encode_query(query)
         vec = idx.vectors @ q
         vr = sorted(cands, key=lambda i: -float(vec[i]))
-        bm = np.array(idx.bm25.scores(tokenize(query), allowed_docs=allowed_mask))
+        bm = np.array(idx.bm25.scores(tokenize(query, subtokens=self._bm25_subtokens()), allowed_docs=allowed_mask))
         br = [i for i in sorted(cands, key=lambda i: -float(bm[i])) if bm[i] > 0]
         scores = dict(rrf_fuse([vr, br], k=self.cfg.get("rrf_k", 60)))
         ranked = sorted((i for i in cands if i != anchor), key=lambda i: -scores.get(i, 0.0))
@@ -229,13 +232,13 @@ class Retriever:
                      if np.isfinite(vec_scores[i])]
             pairs = [(int(i), float(vec_scores[i])) for i in order]
         elif mode == "bm25":
-            s = np.array(idx.bm25.scores(tokenize(query), allowed_docs=allowed_mask))
+            s = np.array(idx.bm25.scores(tokenize(query, subtokens=self._bm25_subtokens()), allowed_docs=allowed_mask))
             order = [int(i) for i in np.argsort(-s)[:top_k] if s[i] > 0]
             pairs = [(i, float(s[i])) for i in order]
         elif mode in ("hybrid", "hybrid_graph"):
             vr = [int(i) for i in np.argsort(-vec_scores)[:cand]
                   if np.isfinite(vec_scores[i])]
-            s = np.array(idx.bm25.scores(tokenize(query), allowed_docs=allowed_mask))
+            s = np.array(idx.bm25.scores(tokenize(query, subtokens=self._bm25_subtokens()), allowed_docs=allowed_mask))
             br = [int(i) for i in np.argsort(-s)[:cand] if s[i] > 0]
             rankings = [vr, br]
             if mode == "hybrid_graph":

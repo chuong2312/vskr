@@ -333,8 +333,13 @@ async function init() {
     $("#player").innerHTML = `<div class="player-msg">Chưa tải được danh sách video: ${esc(e.message)}<br>Hãy kiểm tra máy chủ đang chạy rồi tải lại trang.</div>`;
     return;
   }
-  if (!videos.length) { $("#player").innerHTML = `<div class="player-msg">Chưa có video nào.</div>`; return; }
+  if (!videos.length) {
+    renderAskVideoOptions();
+    $("#player").innerHTML = `<div class="player-msg">Chưa có video nào.</div>`;
+    return;
+  }
   current = videos[0];
+  renderAskVideoOptions();
   renderTabs();
   drawTimeline();
   setupPlayer();
@@ -456,8 +461,23 @@ function renderResult(d) {
     html += `<button class="small-action" type="button" data-eval-from-qa>Dùng câu hỏi này để kiểm tra tìm nguồn</button><p class="hint">Nguồn tìm được sẽ điền sẵn. Hãy đối chiếu và sửa cho đúng trước khi lưu.</p>`;
   }
   const modeLabels = { hybrid_graph: "Kết hợp ý nghĩa + từ khóa + liên kết", hybrid: "Kết hợp ý nghĩa + từ khóa", vector: "Tìm theo ý nghĩa", bm25: "Tìm từ khóa", graph: "Tìm qua sơ đồ liên kết" };
-  html += `<div class="timing">Thời gian tìm nguồn: ${d.timing.retrieve_s}s · Soạn câu trả lời: ${d.timing.llm_s}s · Cách tìm: ${modeLabels[d.mode] || esc(d.mode)}</div>`;
   box.innerHTML = html;
+  const timingDiv = document.createElement("div");
+  timingDiv.className = "timing";
+  const timingParts = [
+    `Thời gian tìm nguồn: ${d.timing?.retrieve_s ?? 0}s`,
+    `Soạn câu trả lời: ${d.timing?.llm_s ?? 0}s`,
+    `Cách tìm: ${modeLabels[d.mode] || d.mode || "—"}`,
+  ];
+  if (d.timing?.windows) {
+    timingParts.push(`Số phần tóm tắt: ${d.timing.windows}`);
+    if (d.timing.calls != null) timingParts.push(`Số lần gọi LLM: ${d.timing.calls}`);
+    if (d.timing.map_s != null || d.timing.reduce_s != null) {
+      timingParts.push(`map ${d.timing.map_s ?? 0}s / reduce ${d.timing.reduce_s ?? 0}s`);
+    }
+  }
+  timingDiv.textContent = timingParts.join(" · ");
+  box.appendChild(timingDiv);
   drawTimeline();
 }
 
@@ -491,6 +511,44 @@ $("#result").addEventListener("click", (e) => {
   if (more) { const p = more.previousElementSibling; p.classList.toggle("open"); more.textContent = p.classList.contains("open") ? "Thu gọn" : "Xem đầy đủ"; }
 });
 
+/** Bật hoặc khoá ô nhập mốc thời gian theo video đang chọn trong khung Thử hỏi. */
+function syncAskTimeInputs() {
+  const videoSelect = $("#ask-video");
+  const fromInput = $("#ask-time-from");
+  const toInput = $("#ask-time-to");
+  if (!videoSelect || !fromInput || !toInput) return;
+  const hasVideo = Boolean(videoSelect.value);
+  fromInput.disabled = !hasVideo;
+  toInput.disabled = !hasVideo;
+  if (!hasVideo) {
+    fromInput.value = "";
+    toInput.value = "";
+  }
+}
+
+/** Cập nhật danh sách chọn video cho khung Thử hỏi bằng DOM API an toàn, giữ lại lựa chọn hiện tại nếu còn. */
+function renderAskVideoOptions() {
+  const select = $("#ask-video");
+  if (!select) return;
+  const previous = select.value;
+  select.replaceChildren();
+  const defaultOption = document.createElement("option");
+  defaultOption.value = "";
+  defaultOption.textContent = "Tất cả học liệu";
+  select.appendChild(defaultOption);
+  for (const video of videos) {
+    const option = document.createElement("option");
+    option.value = video.video_id;
+    option.textContent = video.title || video.video_id;
+    select.appendChild(option);
+  }
+  select.value = videos.some((video) => video.video_id === previous) ? previous : "";
+  syncAskTimeInputs();
+}
+
+$("#ask-video")?.addEventListener("change", syncAskTimeInputs);
+syncAskTimeInputs();
+
 async function refreshVideos(selectVideoId = null) {
   const r = await adminFetch("/api/library");
   if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
@@ -498,6 +556,7 @@ async function refreshVideos(selectVideoId = null) {
     video_id: item.id, title: item.title, duration: item.duration,
     source_type: item.source_type, file_url: item.file_url, url: item.url,
   }));
+  renderAskVideoOptions();
   if (!videos.length) {
     current = null;
     $("#player").innerHTML = `<div class="player-msg">Chưa có video trong thư viện.</div>`;
@@ -671,25 +730,100 @@ document.querySelector(".library-tabs").addEventListener("keydown", (event) => {
   tabs[nextIndex].focus();
   tabs[nextIndex].click();
 });
+/** Đổi chuỗi mm:ss, h:mm:ss hoặc số giây (>= 0) sang số giây; trả null nếu rỗng, NaN nếu sai định dạng. */
+function parseAskTimeInput(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const seconds = Number(text);
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : Number.NaN;
+  }
+  const hms = text.match(/^(\d{1,3}):(\d{2}):(\d{2})(?:\.(\d+))?$/);
+  if (hms) {
+    const hours = Number(hms[1]);
+    const minutes = Number(hms[2]);
+    const secInt = Number(hms[3]);
+    const secFrac = hms[4] ? Number(`0.${hms[4]}`) : 0;
+    if (minutes >= 60 || secInt >= 60) return Number.NaN;
+    return hours * 3600 + minutes * 60 + secInt + secFrac;
+  }
+  const ms = text.match(/^(\d{1,3}):(\d{2})(?:\.(\d+))?$/);
+  if (ms) {
+    const minutes = Number(ms[1]);
+    const secInt = Number(ms[2]);
+    const secFrac = ms[3] ? Number(`0.${ms[3]}`) : 0;
+    if (secInt >= 60) return Number.NaN;
+    return minutes * 60 + secInt + secFrac;
+  }
+  return Number.NaN;
+}
+
 $("#form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const q = $("#q").value.trim();
   if (!q) return;
+  const box = $("#result");
+  const showFormError = (message) => {
+    box.style.display = "block";
+    const errorNode = document.createElement("p");
+    errorNode.className = "err";
+    errorNode.textContent = message;
+    box.replaceChildren(errorNode);
+  };
+  const videoId = ($("#ask-video")?.value || "").trim() || null;
+  let timeFrom = null;
+  let timeTo = null;
+  if (videoId) {
+    timeFrom = parseAskTimeInput($("#ask-time-from")?.value);
+    if (Number.isNaN(timeFrom)) {
+      showFormError("Mốc thời gian bắt đầu không hợp lệ. Hãy nhập dạng mm:ss, h:mm:ss hoặc số giây (≥ 0).");
+      return;
+    }
+    timeTo = parseAskTimeInput($("#ask-time-to")?.value);
+    if (Number.isNaN(timeTo)) {
+      showFormError("Mốc thời gian kết thúc không hợp lệ. Hãy nhập dạng mm:ss, h:mm:ss hoặc số giây (≥ 0).");
+      return;
+    }
+    if (timeTo !== null && timeFrom === null) {
+      showFormError("Vui lòng nhập mốc bắt đầu khi đã nhập mốc kết thúc.");
+      return;
+    }
+    if (timeFrom !== null && timeTo !== null && timeTo < timeFrom) {
+      showFormError("Mốc thời gian kết thúc không được nhỏ hơn mốc bắt đầu.");
+      return;
+    }
+  }
   lastQuestion = q;
   const btn = $("#go");
   btn.disabled = true; btn.textContent = "Đang tìm nguồn và soạn câu trả lời…";
-  const box = $("#result");
   box.style.display = "block";
-  box.innerHTML = `<p class="hint">Đang tìm trong video và soạn câu trả lời…</p>`;
+  const loadingNode = document.createElement("p");
+  loadingNode.className = "hint";
+  loadingNode.textContent = "Đang tìm trong video và soạn câu trả lời…";
+  box.replaceChildren(loadingNode);
   const busyWatch = setInterval(async () => {
     try {
       const status = await (await adminFetch("/api/admin/status")).json();
       const gpuStep = { asr: "Nhận dạng lời nói (ASR)", ocr: "Đọc chữ trên màn hình (OCR)", vlm: "Mô tả hình minh họa (VLM)" }[status.phase];
-      if (status.gpu_busy) box.innerHTML = `<p class="hint">${gpuStep ? `${gpuStep} đang dùng bộ xử lý đồ họa (GPU); câu hỏi đang chờ tới lượt tạo câu trả lời. Bước tìm nguồn vẫn chạy bình thường.` : "Mô hình ngôn ngữ (LLM) đang bận; đang chờ để tạo câu trả lời…"}</p>`;
+      if (status.gpu_busy) {
+        const busyNode = document.createElement("p");
+        busyNode.className = "hint";
+        busyNode.textContent = gpuStep
+          ? `${gpuStep} đang dùng bộ xử lý đồ họa (GPU); câu hỏi đang chờ tới lượt tạo câu trả lời. Bước tìm nguồn vẫn chạy bình thường.`
+          : "Mô hình ngôn ngữ (LLM) đang bận; đang chờ để tạo câu trả lời…";
+        box.replaceChildren(busyNode);
+      }
     } catch { /* Giữ trạng thái chờ hiện tại nếu tạm thời không đọc được trạng thái. */ }
   }, 900);
   try {
-    const r = await adminFetch("/api/admin/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: q, mode: $("#mode").value || null }) });
+    const payload = {
+      question: q,
+      mode: $("#mode").value || null,
+      video_id: videoId,
+      time_from: timeFrom,
+      time_to: timeTo,
+    };
+    const r = await adminFetch("/api/admin/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || r.statusText);
     renderResult(d);
@@ -698,7 +832,17 @@ $("#form").addEventListener("submit", async (e) => {
     const graphMissing = detail.includes("Chỉ mục chưa có Đồ thị");
     const message = graphMissing ? "Chưa có sơ đồ liên kết trong dữ liệu đã chuẩn bị." : detail;
     const hint = graphMissing ? "Hãy chạy lại lệnh vskr index để chuẩn bị dữ liệu, rồi thử lại." : "";
-    box.innerHTML = `<p class="err">Không trả lời được: ${esc(message)}</p>${hint ? `<p class="hint">${esc(hint)}</p>` : ""}`;
+    const errNode = document.createElement("p");
+    errNode.className = "err";
+    errNode.textContent = `Không trả lời được: ${message}`;
+    if (hint) {
+      const hintNode = document.createElement("p");
+      hintNode.className = "hint";
+      hintNode.textContent = hint;
+      box.replaceChildren(errNode, hintNode);
+    } else {
+      box.replaceChildren(errNode);
+    }
   } finally {
     clearInterval(busyWatch);
     btn.disabled = false; btn.textContent = "Hỏi bài";

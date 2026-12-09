@@ -92,6 +92,14 @@
       <form id="form">
         <label for="q" class="hint">Câu hỏi</label>
         <textarea id="q" required placeholder="Ví dụ: Bài giảng giải thích khái niệm này như thế nào?"></textarea>
+        <label for="ask-video" class="hint">Phạm vi học liệu</label>
+        <select id="ask-video">
+          <option value="" selected>Tất cả học liệu</option>
+        </select>
+        <div class="ingest-fields">
+          <label for="ask-time-from">Từ mốc thời gian (tuỳ chọn)<input id="ask-time-from" class="field" type="text" placeholder="Từ (mm:ss)" disabled></label>
+          <label for="ask-time-to">Đến mốc thời gian (tuỳ chọn)<input id="ask-time-to" class="field" type="text" placeholder="Đến (mm:ss)" disabled></label>
+        </div>
         <div class="row"><button class="primary" id="go" type="submit">Hỏi bài</button></div>
         <details class="query-settings">
           <summary>Đổi cách tìm (mặc định: kết hợp)</summary>

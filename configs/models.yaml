@@ -199,6 +199,7 @@ retrieval:
   # trả lời bằng qwen3.5:9b phủ 38/47 ý, 13 ý sai, tổng 352 giây; toàn 4b phủ 33,5/47, 18 ý sai, 356 giây.
   time_map_model: gemma4:e4b
   time_summary_cache_size: 256  # map_reduce: số bản tóm tắt giữ trong RAM của Service để "Tạo lại" không tóm tắt lại
+  overview_spread: false     # true: câu hỏi tổng quan 1 video (không có mốc) lấy top_k đoạn rải đều từ đầu đến cuối; tắt mặc định để không đổi kết quả đo hiện tại
   min_vector_score: null     # ví dụ 0.80; để null cho đến khi bạn tự đo phân bố điểm
   # Xếp hạng lại bằng cross-encoder (mặc định tắt). Bật thì lấy `candidates` đoạn sau khi hợp nhất
   # (đã lọc theo quyền xem), chấm lại theo (câu hỏi, đoạn) rồi trả về top_k. Model nạp lười, chạy

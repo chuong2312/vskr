@@ -11,7 +11,7 @@ from .retrieval.embedder import Embedder
 from . import time_range
 from .qa import answer_question, build_time_note
 from .retrieval.retriever import Retriever
-from .retrieval.time_query import code_screen_ranges, parse_time_query
+from .retrieval.time_query import code_screen_ranges, is_overview_query, parse_time_query
 from .util import fmt_time, source_link
 from .access.visibility import is_visible
 
@@ -147,13 +147,26 @@ class Service:
         """
         return {**self.cfg["llm"], "request_num_ctx": int(self.cfg["retrieval"]["time_map_num_ctx"])}
 
+    def _overview_hits(self, video_id, allowed_sources):
+        """Lấy tối đa ``top_k`` đoạn rải đều theo thời gian của ``video_id`` (đã lọc quyền xem) cho câu hỏi tổng quan."""
+        top_k = max(1, int(self.cfg["retrieval"].get("top_k", 5)))
+        all_hits = self.retriever.range_chunks(video_id, float("-inf"), float("inf"), allowed_sources=allowed_sources)
+        non_empty = [h for h in all_hits if str(h["chunk"].get("text") or "").strip()]
+        pool = non_empty or all_hits
+        if len(pool) <= top_k:
+            return pool
+        last = len(pool) - 1
+        if top_k == 1:
+            return [pool[last // 2]]
+        return [pool[round(n * last / (top_k - 1))] for n in range(top_k)]
+
     def _answer_by_summaries(self, question, video_id, windows, start, end, code_ranges):
         """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU.
 
         Map và gộp tầng dùng ``retrieval.time_map_model``, reduce dùng ``llm.model``.
 
-        Trả ``(hits, res, timing)``; ``res`` là ``None`` khi mọi phần đều trả về rỗng (người gọi quay về cách ``sample``).
-        Phần nào rỗng thì ghi chú gửi LLM nói rõ khoảng đó không có bản tóm tắt.
+        Trả ``(hits, res, timing, leaf_summaries)``; ``res`` là ``None`` khi mọi phần đều trả về rỗng
+        (người gọi quay về cách ``sample``). Phần nào rỗng thì ghi chú gửi LLM nói rõ khoảng đó không có bản tóm tắt.
         """
         lcfg, rcfg = self._range_llm_cfg(), self.cfg["retrieval"]
         # Tóm tắt và gộp tầng (nhiều lần gọi) dùng model nhanh retrieval.time_map_model; lần trả lời cuối (một lần) dùng
@@ -161,11 +174,12 @@ class Service:
         map_lcfg = {**lcfg, "model": rcfg["time_map_model"]}
         stats = time_range.Stats()
         summaries = time_range.summarize_windows(windows, map_lcfg, rcfg, self.summary_cache, stats)
+        leaf_summaries = list(summaries)
         timing = {"windows": stats.windows, "calls": stats.calls, "cached": stats.cached, "merge_levels": 0,
                   "map_s": round(stats.map_s, 2), "reduce_s": 0.0}
         if not summaries:
             logging.warning("Mọi phần của khoảng %s–%s trả về bản tóm tắt rỗng, quay về cách sample", start, end)
-            return [], None, timing
+            return [], None, timing, []
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         # Gộp tầng và trả lời chỉ đọc bản tóm tắt (văn xuôi, đo 3,3–3,8 ký tự/token) nên tính ngân sách theo
         # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx) để ít phải gộp tầng (đo 2026-12-05: 13 bản vừa luôn,
@@ -189,7 +203,7 @@ class Service:
                             start, end, len(summaries))
             res = time_range.summaries_answer(summaries)
             timing["fallback"] = "summaries"
-        return hits, res, timing
+        return hits, res, timing, leaf_summaries
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
@@ -240,7 +254,19 @@ class Service:
         answer_lcfg = self.cfg["llm"]
         plan = None
         if window is None:
-            hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
+            if (
+                time_video_id is not None
+                and self.cfg["retrieval"].get("overview_spread", False)
+                and is_overview_query(question)
+            ):
+                hits = self._overview_hits(time_video_id, allowed_sources)
+                note = (
+                    "GHI CHÚ CỦA HỆ THỐNG (không phải nguồn, không trích dẫn, không chép mốc thời gian vào câu trả lời; "
+                    "vẫn kèm số nguồn [n]): Các nguồn ở trên là các đoạn trích rải đều từ đầu đến cuối bài giảng "
+                    "(không liệt kê hết mọi đoạn). Hãy tổng hợp ý chính theo mạch bài giảng dựa trên các nguồn."
+                )
+            else:
+                hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
         else:
             start, end, rank_query = window
             ranges = []
@@ -269,11 +295,15 @@ class Service:
         if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
             raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")
         extra_timing = {}
+        leaf_summaries = []
         try:
             res = None
             if plan is not None:
-                hits, res, extra_timing = self._answer_by_summaries(question, time_video_id, plan, start, end, ranges)
+                hits, res, extra_timing, leaf_summaries = self._answer_by_summaries(
+                    question, time_video_id, plan, start, end, ranges
+                )
                 if res is None:
+                    leaf_summaries = []
                     # Mọi phần tóm tắt rỗng: dùng cách sample thay vì báo "không có trong nguồn".
                     hits = retriever.search_time(rank_query, time_video_id, start, end,
                                                  allowed_sources=allowed_sources)
@@ -320,7 +350,30 @@ class Service:
                     "matched_concepts": hits[n - 1].get("matched_concepts", []),
                 }
             )
-        return {
+        part_summaries = []
+        if leaf_summaries and not res.get("no_sources", not res["found"]):
+            m = self.meta.get(time_video_id, {})
+            is_upload = m.get("source_type") == "upload"
+            for n, summary in enumerate(leaf_summaries, start=1):
+                part_summaries.append(
+                    {
+                        "n": n,
+                        "source_type": "video",
+                        "video_id": time_video_id,
+                        "youtube_id": m.get("youtube_id"),
+                        "title": m.get("title"),
+                        "start": summary.start,
+                        "end": summary.end,
+                        "label": f"{fmt_time(summary.start)}-{fmt_time(summary.end)}",
+                        "text": summary.text,
+                        "link": (
+                            f"/api/videos/{time_video_id}/file#t={int(summary.start)}"
+                            if is_upload
+                            else source_link(m.get("url"), time_video_id, summary.start)
+                        ),
+                    }
+                )
+        payload = {
             "answer": res["answer"],
             "found": res["found"],
             "cited": res["cited"],
@@ -331,3 +384,6 @@ class Service:
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
             "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing},
         }
+        if part_summaries:
+            payload["part_summaries"] = part_summaries
+        return payload

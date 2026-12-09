@@ -986,6 +986,38 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
   if (state.signedIn && result.turn_id) {
     root.append(make("p", "feedback-note", "Đánh giá kèm câu hỏi có thể được quản trị viên xem (không kèm tên) để cải thiện hệ thống."));
   }
+  if (Array.isArray(result.part_summaries) && result.part_summaries.length > 0) {
+    const partList = make("div", "source-list part-timeline-list");
+    for (const part of result.part_summaries) {
+      const card = make("article", "source-card part-timeline-card");
+      const heading = make("div", "source-heading");
+      heading.append(make("span", "source-number", `Phần ${part.n}`));
+      if (part.title) heading.append(make("span", "source-title", part.title));
+      heading.append(make("span", "source-time", part.label || formatTime(part.start)));
+      card.append(heading);
+      appendSourceText(card, part.text || "");
+      const partActions = make("div", "source-actions");
+      const play = make("button", "small-button", `Phát từ ${formatTime(part.start)}`);
+      play.type = "button";
+      play.addEventListener("click", () => openSource({ ...part, source_type: "video" }, turnId));
+      partActions.append(play);
+      if (part.link && /^https:\/\//i.test(part.link)) {
+        const link = make("a", "source-link", "Mở video nguồn ↗");
+        link.href = part.link;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        partActions.append(link);
+      }
+      card.append(partActions);
+      partList.append(card);
+    }
+    const partDetails = make("details", "source-details part-timeline-details");
+    partDetails.append(
+      make("summary", "source-summary", `Diễn biến từng phần (${result.part_summaries.length})`),
+      partList,
+    );
+    root.append(partDetails);
+  }
   if (state.sources.length) {
     const cards = make("div", "source-list");
     for (const source of state.sources) {

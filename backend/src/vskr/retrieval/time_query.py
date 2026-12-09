@@ -135,3 +135,64 @@ def code_screen_ranges(cfg, video_id, start, end, max_ranges):
 def format_ranges(ranges):
     """``[(2322, 2350)]`` thành ``"38:42–39:10"``, các khoảng cách nhau bằng dấu phẩy."""
     return ", ".join(f"{fmt_time(a)}–{fmt_time(b)}" for a, b in ranges)
+
+
+_OVERVIEW_PATTERNS = (
+    # Yêu cầu tóm tắt toàn bài giảng / video / từng phần (không khớp các câu hỏi chi tiết như "tóm tắt hàm sigmoid").
+    re.compile(
+        r"\btóm\s+tắt(?:\s+lại)?(?:\s+toàn\s+bộ)?\s+(?:nội\s+dung(?:\s+chính)?|bài(?:\s*(?:giảng|học|này))?|video(?:\s+này)?|các\s+phần|từng\s+phần)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"^\s*tóm\s+tắt(?:\s+(?:giúp|cho)(?:\s+(?:tôi|mình|em))?)?\s*[.?!]*$", re.IGNORECASE),
+    # Tổng quan / từ khoá tiếng Anh về tóm tắt tổng thể bài giảng.
+    re.compile(r"\btổng\s+quan\b|\b(?:overview|summari[sz]e|summary)\b", re.IGNORECASE),
+    # Ý chính, nội dung chính, khái niệm quan trọng nhất, chương/phần chính.
+    re.compile(
+        r"\b(?:ý|nội\s+dung|chủ\s+đề|điểm|khái\s+niệm|kiến\s+thức|mục)\s+"
+        r"(?:chính|trọng\s+tâm|cốt\s+lõi|chủ\s+yếu|tổng\s+quát|quan\s+trọng(?:\s+nhất)?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:khái\s+niệm|kiến\s+thức|phần|chủ\s+đề|điều)\s+quan\s+trọng\s+nhất\b", re.IGNORECASE),
+    re.compile(r"\b(?:các\s+|những\s+)?(?:chương|phần|mục)\s+(?:chính|lớn)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:bố\s+cục|cấu\s+trúc|dàn\s+ý)\s+(?:của\s+)?(?:bài(?:\s*(?:giảng|học|này))?|video(?:\s+này)?)\b",
+        re.IGNORECASE,
+    ),
+    # Bài giảng / video nói về gì, gồm những phần nào, học được gì.
+    re.compile(
+        r"\b(?:bài(?:\s*(?:giảng|học|này))|video(?:\s+này)?|buổi\s+học)\s+"
+        r"(?:nói|giảng|dạy|trình\s+bày|đề\s+cập|xoay\s+quanh|hướng\s+dẫn|bàn|giới\s+thiệu)\s+"
+        r"(?:về\s+)?(?:gì|những\s+gì|cái\s+gì|nội\s+dung\s+gì)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:bài(?:\s*(?:giảng|học|này))|video(?:\s+này)?)\s+(?:có|gồm)\s+"
+        r"(?:những\s+)?(?:nội\s+dung|phần|chương|mục|ý)\s+(?:nào|gì)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:học|rút\s+ra|nắm)\s+được\s+(?:gì|những\s+gì)\s+(?:từ|qua|trong)\s+"
+        r"(?:bài(?:\s*(?:giảng|học|này))?|video(?:\s+này)?)\b",
+        re.IGNORECASE,
+    ),
+    # Câu hỏi tổng quan tiếng Anh.
+    re.compile(
+        r"\bwhat\s+(?:is|does)\s+(?:this\s+)?(?:lecture|video|lesson|talk)\s+(?:about|cover)\b"
+        r"|\b(?:main|key)\s+(?:topics?|points?|ideas?|concepts?|takeaways?)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def is_overview_query(question):
+    """``True`` nếu ``question`` là câu hỏi tổng quan toàn bài giảng (tiếng Việt/Anh) và không có mốc thời gian.
+
+    Không nhận nhầm các câu hỏi định nghĩa hoặc thao tác cụ thể như "Hàm sigmoid là gì?", "psql là gì?",
+    "cách tạo tablespace".
+    """
+    if not isinstance(question, str):
+        return False
+    normalized = " ".join(question.split())
+    if not normalized or parse_time_query(normalized) is not None:
+        return False
+    return any(pattern.search(normalized) for pattern in _OVERVIEW_PATTERNS)

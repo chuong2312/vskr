@@ -5,11 +5,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from tests.test_integration import FakeEmbedder
-from vskr.config import load_config, video_dir
+from vskr import qa, time_range
+from vskr.config import ROOT, load_config, video_dir
 from vskr.retrieval import index as index_mod
+from vskr.retrieval.time_query import is_overview_query
 from vskr.service import Service
-from vskr.util import write_json
+from vskr.util import fmt_time, source_link, write_json
 
 DURATION = 2000
 
@@ -176,6 +180,176 @@ class TestTimeQueries(unittest.TestCase):
         by_time.assert_not_called()
         self.assertIsNone(result["time_window"])
         self.assertNotIn("GHI CHÚ CỦA HỆ THỐNG", prompt)
+
+
+class TestPartSummariesAndOverview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.cfg = load_config()
+        cls.cfg["paths"]["data_dir"] = str(cls.tmp)
+        cls.cfg["chunk"]["min_chars"] = 5
+        cls.cfg["chunk"]["use_code_text"] = False
+        cls.cfg["knowledge_graph"]["extract_relations"] = False
+        vdir = video_dir(cls.cfg, "pub")
+        write_json(vdir / "meta.json", {
+            "video_id": "pub", "youtube_id": "yt_pub", "title": "Bài giảng CSDL",
+            "duration": DURATION, "url": "https://youtu.be/yt_pub", "visibility": "public",
+        })
+        write_json(vdir / "transcript.json", {"segments": [
+            {"start": t, "end": t + 10, "text": f"pub giảng chủ đề số{t // 10} " + "cơ sở dữ liệu " * 12}
+            for t in range(0, DURATION, 10)]})
+        pdir = video_dir(cls.cfg, "priv")
+        write_json(pdir / "meta.json", {
+            "video_id": "priv", "title": "Riêng", "duration": DURATION, "url": "u",
+            "owner_id": "bob", "visibility": "private",
+        })
+        write_json(pdir / "transcript.json", {"segments": [
+            {"start": t, "end": t + 10, "text": f"priv giảng chủ đề số{t // 10}"}
+            for t in range(0, DURATION, 10)]})
+        index_mod.build(cls.cfg, FakeEmbedder())
+        with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
+            cls.service = Service(cls.cfg)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self._saved = {
+            "mode": self.cfg["retrieval"]["time_range_mode"],
+            "budget": self.cfg["retrieval"]["time_answer_budget_ctx"],
+            "overview": self.cfg["retrieval"].get("overview_spread", False),
+            "num_ctx": self.cfg["llm"]["num_ctx"],
+        }
+        self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
+
+    def tearDown(self):
+        self.cfg["retrieval"]["time_range_mode"] = self._saved["mode"]
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = self._saved["budget"]
+        self.cfg["retrieval"]["overview_spread"] = self._saved["overview"]
+        self.cfg["llm"]["num_ctx"] = self._saved["num_ctx"]
+
+    def test_map_reduce_returns_all_leaf_part_summaries_even_after_merge(self):
+        self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
+        self.cfg["llm"]["num_ctx"] = 2000
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = 2000
+        hits = self.service.retriever.range_chunks("pub", 300, 1800, allowed_sources={"pub"})
+        windows = time_range.plan_windows([h["chunk"] for h in hits], 2000)
+        self.assertGreater(len(windows), 4)
+        leaf_counter = {"n": 0}
+
+        def fake_llm(_lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                leaf_counter["n"] += 1
+                return f"Ý quan trọng phần {leaf_counter['n']}. " * 35  # đủ dài để kích hoạt gộp tầng
+            count = messages[1]["content"].count("<source id=")
+            return "Tổng hợp: " + " ".join(f"[{i}]" for i in range(1, count + 1))
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=fake_llm):
+            result = self.service.ask("Từ 05:00 đến 30:00 giảng viên làm gì?", mode="hybrid",
+                                      owner_id="alice", time_video_id="pub")
+        self.assertGreater(result["timing"]["merge_levels"], 0)
+        self.assertLess(len(result["sources"]), len(windows))
+        parts = result.get("part_summaries")
+        self.assertIsNotNone(parts)
+        self.assertEqual(len(parts), len(windows))
+        self.assertEqual([p["n"] for p in parts], list(range(1, len(windows) + 1)))
+        self.assertEqual([p["start"] for p in parts], [w.start for w in windows])
+        for w, part in zip(windows, parts):
+            self.assertEqual(part["source_type"], "video")
+            self.assertEqual(part["video_id"], "pub")
+            self.assertEqual(part["youtube_id"], "yt_pub")
+            self.assertEqual(part["title"], "Bài giảng CSDL")
+            self.assertEqual(part["end"], w.end)
+            self.assertEqual(part["label"], f"{fmt_time(w.start)}-{fmt_time(w.end)}")
+            self.assertTrue(part["text"].startswith("Ý quan trọng phần "))
+            self.assertEqual(part["link"], source_link("https://youtu.be/yt_pub", "pub", w.start))
+
+    def test_sample_fallback_does_not_emit_part_summaries(self):
+        self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
+        self.cfg["llm"]["num_ctx"] = 2000
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = 2000
+
+        def empty_map(_lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                return ""
+            return "Trả lời [1]"
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=empty_map):
+            result = self.service.ask("Từ 05:00 đến 20:00 giảng viên làm gì?", mode="hybrid",
+                                      owner_id="alice", time_video_id="pub")
+        self.assertEqual(result["timing"]["fallback"], "sample")
+        self.assertNotIn("part_summaries", result)
+
+    def test_is_overview_query_distinguishes_overview_from_specific_questions(self):
+        positives = [
+            "Tóm tắt bài giảng",
+            "Tóm tắt nội dung chính theo từng phần",
+            "Ý chính của bài giảng là gì?",
+            "Giải thích khái niệm quan trọng nhất",
+            "Bài giảng nói về gì?",
+            "Nội dung chính của video là gì?",
+            "Các chương chính trong video",
+            "Tổng quan bài học hôm nay",
+            "Give me an overview of the lecture",
+            "Video summary please",
+        ]
+        negatives = [
+            "",
+            "Hàm sigmoid là gì?",
+            "psql là gì?",
+            "cách tạo tablespace",
+            "Tại 05:00: tóm tắt bài giảng",
+            "Từ 05:00 đến 10:00 bài giảng nói về gì?",
+            "Giải thích khái niệm chuẩn hoá 3NF",
+        ]
+        for query in positives:
+            with self.subTest(positive=query):
+                self.assertTrue(is_overview_query(query))
+        for query in negatives:
+            with self.subTest(negative=query):
+                self.assertFalse(is_overview_query(query))
+
+    def test_overview_spread_defaults_off_and_spreads_evenly_when_enabled(self):
+        shipped = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
+        self.assertIs(shipped["retrieval"]["overview_spread"], False)
+
+        # Mặc định tắt: dùng đường tìm kiếm thường, không có ghi chú rải đều.
+        self.cfg["retrieval"]["overview_spread"] = False
+        with mock.patch("vskr.qa.call_ollama", return_value="Trả lời [1]") as llm:
+            off_result = self.service.ask("Tóm tắt nội dung chính của video", mode="hybrid",
+                                          owner_id="alice", time_video_id="pub")
+        off_prompt = llm.call_args.args[1][1]["content"]
+        self.assertNotIn("rải đều từ đầu đến cuối", off_prompt)
+        self.assertIsNone(off_result["time_window"])
+
+        # Bật overview_spread: lấy top_k đoạn rải đều từ đầu đến cuối video đang chọn.
+        self.cfg["retrieval"]["overview_spread"] = True
+        with mock.patch("vskr.qa.call_ollama", return_value="Tổng quan [1] [2] [3] [4] [5]") as llm:
+            on_result = self.service.ask("Tóm tắt nội dung chính của video", mode="hybrid",
+                                         owner_id="alice", time_video_id="pub")
+        on_prompt = llm.call_args.args[1][1]["content"]
+        self.assertIn("GHI CHÚ CỦA HỆ THỐNG", on_prompt)
+        self.assertIn("rải đều từ đầu đến cuối bài giảng", on_prompt)
+        self.assertIsNone(on_result["time_window"])
+        starts = [s["start"] for s in on_result["sources"]]
+        self.assertEqual(len(starts), self.cfg["retrieval"]["top_k"])
+        self.assertEqual(starts, sorted(starts))
+        self.assertLess(starts[0], 50)
+        self.assertGreater(starts[-1], DURATION - 100)
+
+        # Câu hỏi cụ thể vẫn đi đường tìm kiếm thường dù overview_spread bật.
+        with mock.patch("vskr.qa.call_ollama", return_value="Trả lời [1]") as llm:
+            self.service.ask("psql là gì?", mode="hybrid", owner_id="alice", time_video_id="pub")
+        self.assertNotIn("rải đều từ đầu đến cuối", llm.call_args.args[1][1]["content"])
+
+        # Không làm lộ video riêng tư của người khác.
+        with mock.patch("vskr.qa.call_ollama", return_value="Trả lời [1]") as llm:
+            priv_result = self.service.ask("Tóm tắt bài giảng", mode="hybrid",
+                                           owner_id="alice", time_video_id="priv")
+        self.assertTrue(priv_result["no_sources"])
+        self.assertFalse(llm.called)
 
 
 if __name__ == "__main__":

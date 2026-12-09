@@ -117,6 +117,9 @@ def _connect():
         turn_columns = {row["name"] for row in connection.execute("PRAGMA table_info(conversation_turns)")}
         if "notice" not in turn_columns:
             connection.execute("ALTER TABLE conversation_turns ADD COLUMN notice INTEGER")
+        # Danh sách diễn biến từng phần (JSON) của câu hỏi theo khoảng thời gian; nullable để DB cũ vẫn mở được.
+        if "part_summaries_json" not in turn_columns:
+            connection.execute("ALTER TABLE conversation_turns ADD COLUMN part_summaries_json TEXT")
         # Đánh giá 👍/👎 của người học cho từng lượt trả lời. Không lưu IP hay ghi chú; xoá theo lượt (và theo
         # hội thoại) nhờ ON DELETE CASCADE. Mỗi lượt chỉ giữ lựa chọn cuối cùng.
         connection.execute("""CREATE TABLE IF NOT EXISTS answer_feedback (
@@ -612,13 +615,15 @@ def save_exchange(user_id: str, conversation_id: str | None, question: str, resu
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        (conversation_id, user_id, title, now, now, source_id, source_type, scope_type, project_id))
         turn_id = uuid.uuid4().hex
+        part_summaries = result.get("part_summaries")
+        part_summaries_json = json.dumps(part_summaries, ensure_ascii=False) if part_summaries else None
         db.execute("""INSERT INTO conversation_turns
-                   (turn_id, conversation_id, question, answer, found, cited, sources_json, created_at, notice)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (turn_id, conversation_id, question, answer, found, cited, sources_json, created_at, notice, part_summaries_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                    (turn_id, conversation_id, question, result["answer"],
                     int(bool(result.get("found"))), int(bool(result.get("cited"))),
                     json.dumps(result.get("sources", []), ensure_ascii=False), now,
-                    1 if result.get("notice") else None))
+                    1 if result.get("notice") else None, part_summaries_json))
         db.execute("UPDATE conversations SET updated_at = ? WHERE conversation_id = ?", (now, conversation_id))
     return {"conversation_id": conversation_id, "turn_id": turn_id}
 
@@ -647,8 +652,8 @@ def get_conversation(user_id: str, conversation_id: str):
                                   (conversation_id, user_id)).fetchone()
         if not conversation:
             raise HTTPException(404, "Không tìm thấy cuộc trò chuyện.")
-        turns = db.execute("""SELECT t.turn_id, t.question, t.answer, t.found, t.cited, t.sources_json, t.created_at, t.notice,
-                                    f.rating
+        turns = db.execute("""SELECT t.turn_id, t.question, t.answer, t.found, t.cited, t.sources_json, t.created_at,
+                                    t.notice, t.part_summaries_json, f.rating
                             FROM conversation_turns t LEFT JOIN answer_feedback f USING(turn_id)
                             WHERE t.conversation_id = ? ORDER BY t.created_at, t.rowid""",
                            (conversation_id,)).fetchall()
@@ -656,7 +661,9 @@ def get_conversation(user_id: str, conversation_id: str):
             {"turn_id": row["turn_id"], "rating": row["rating"] or 0,
              "question": row["question"], "answer": row["answer"], "found": bool(row["found"]),
              "cited": bool(row["cited"]), "sources": json.loads(row["sources_json"]), "created_at": row["created_at"],
-             **({"notice": True} if row["notice"] else {})}
+             **({"notice": True} if row["notice"] else {}),
+             **({"part_summaries": json.loads(row["part_summaries_json"])}
+                if row["part_summaries_json"] is not None else {})}
             for row in turns
         ]}
 

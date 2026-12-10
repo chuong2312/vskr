@@ -1,4 +1,4 @@
-"""Đo độ chính xác của OCR so với chữ chép tay: tỉ lệ ký tự sai (CER) và phần sai chỉ do dấu tiếng Việt.
+r"""Đo độ chính xác của OCR so với chữ chép tay: tỉ lệ ký tự sai (CER) và phần sai chỉ do dấu tiếng Việt.
 
     python scripts/eval/eval_ocr_cer.py --truth data/eval/ocr/transcripts.json --mapping data/eval/ocr/mapping.json
     python scripts/eval/eval_ocr_cer.py --truth ... --mapping ... --pred ket-qua-ocr-khac.json --label senocr

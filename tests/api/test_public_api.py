@@ -33,6 +33,7 @@ class TestPublicCatalog(unittest.TestCase):
         cfg = {
             "ingest": {"max_upload_bytes": 1 << 30, "max_duration_s": 7200},
             "limits": {
+                "max_question_chars": 750,
                 "guest": {"max_upload_bytes": 50 * 1024 * 1024, "max_duration_s": 600, "max_active_jobs": 1},
                 "user": {"max_upload_bytes": 2 << 30, "max_duration_s": 3600, "max_active_jobs": 3},
             },
@@ -40,14 +41,14 @@ class TestPublicCatalog(unittest.TestCase):
         with mock.patch("vskr.api.public.load_config", return_value=cfg):
             guest = public.user_me_contract(SimpleNamespace(cookies={}))
             learner = public.user_me({"user_id": "u1", "username": "u1", "csrf_token": "token"})
-        self.assertEqual(guest["limits"], {"max_upload_mb": 50, "max_duration_min": 10, "max_active_jobs": 1})
-        self.assertEqual(learner["limits"], {"max_upload_mb": 2048, "max_duration_min": 60, "max_active_jobs": 3})
+        self.assertEqual(guest["limits"], {"max_upload_mb": 50, "max_duration_min": 10, "max_active_jobs": 1, "max_question_chars": 750})
+        self.assertEqual(learner["limits"], {"max_upload_mb": 2048, "max_duration_min": 60, "max_active_jobs": 3, "max_question_chars": 750})
 
     def test_default_ui_limits_match_the_previous_hard_coded_values(self):
         guest = public.user_me_contract(SimpleNamespace(cookies={}))
         learner = public.user_me({"user_id": "u1", "username": "u1", "csrf_token": "token"})
-        self.assertEqual(guest["limits"], {"max_upload_mb": 100, "max_duration_min": 15, "max_active_jobs": 1})
-        self.assertEqual(learner["limits"], {"max_upload_mb": 1024, "max_duration_min": 120, "max_active_jobs": 2})
+        self.assertEqual(guest["limits"], {"max_upload_mb": 100, "max_duration_min": 15, "max_active_jobs": 1, "max_question_chars": 500})
+        self.assertEqual(learner["limits"], {"max_upload_mb": 1024, "max_duration_min": 120, "max_active_jobs": 2, "max_question_chars": 500})
 
     def test_ingest_job_carries_role_specific_limits(self):
         queued_source = {}

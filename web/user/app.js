@@ -12,7 +12,7 @@ const state = {
   videos: [], documents: [], conversations: [], activeConversationId: null, currentVideo: null, sources: [], player: null,
   projects: [], currentProjectId: null,
   signedIn: false,
-  uploadLimits: null, jobs: [], jobPollTimer: null, jobPollInFlight: false, toastTimer: null,
+  uploadLimits: null, maxQuestionChars: 500, jobs: [], jobPollTimer: null, jobPollInFlight: false, toastTimer: null,
   sourcesByTurn: new Map(), answersByTurn: new Map(), activeTurnId: null, activeSourceKey: null, turnCounter: 0,
   youtubePromise: null, pendingJump: null, retryUntil: 0, retryInterval: null,
   retryPanel: null, retryButton: null, retryTurn: null,
@@ -1334,6 +1334,7 @@ function setAccountView(session, { preserveCurrentThread = false } = {}) {
   const lostSession = state.signedIn && !signedIn;
   state.signedIn = signedIn;
   state.uploadLimits = session?.limits || null;
+  applyQuestionLimit(session?.limits?.max_question_chars);
   updateProjectLabel();
   if (lostSession) {
     state.videos = [];
@@ -2148,13 +2149,24 @@ $("#document-dialog").addEventListener("click", (event) => {
   if (event.target === $("#document-dialog")) $("#document-dialog").close();
 });
 const questionInput = $("#question-input");
+function applyQuestionLimit(rawLimit) {
+  const parsed = Number.parseInt(rawLimit, 10);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    state.maxQuestionChars = parsed;
+    if (typeof questionInput !== "undefined" && questionInput) {
+      questionInput.maxLength = parsed;
+      updateQuestionInput();
+    }
+  }
+}
 function updateQuestionInput() {
   questionInput.style.height = "auto";
   const maxHeight = 144;
   questionInput.style.height = `${Math.min(questionInput.scrollHeight, maxHeight)}px`;
   questionInput.style.overflowY = questionInput.scrollHeight > maxHeight ? "auto" : "hidden";
   const count = questionInput.value.length;
-  $("#question-hint").textContent = `${count}/500 ký tự${count >= 500 ? " · Đã đạt giới hạn" : ""}`;
+  const maxChars = state.maxQuestionChars;
+  $("#question-hint").textContent = `${count}/${maxChars} ký tự${count >= maxChars ? " · Đã đạt giới hạn" : ""}`;
   $("#ask-button").disabled = !count || state.asking;
   const url = questionInput.value.match(/https?:\/\/[^\s<>"']+/i)?.[0].replace(/[),.!?]+$/, "");
   $("#pasted-link-card").hidden = !url;

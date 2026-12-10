@@ -6,6 +6,7 @@ Server dùng chung một ``Service`` đã nạp sẵn trong RAM (xem ``api.handl
 import logging
 import time
 
+from .config import data_dir
 from .retrieval import index as index_mod
 from .retrieval.embedder import Embedder
 from . import time_range
@@ -51,7 +52,15 @@ class Service:
         self.embedder = Embedder(cfg["embedding"])
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
         # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.
-        self.summary_cache = time_range.SummaryCache(cfg["retrieval"]["time_summary_cache_size"])
+        cache_size = cfg["retrieval"]["time_summary_cache_size"]
+        if cfg["retrieval"].get("time_summary_disk_cache", False):
+            self.summary_cache = time_range.SummaryCache(
+                cache_size,
+                db_path=data_dir(cfg) / "summary_cache.sqlite3",
+            )
+            self.summary_cache.prune_unknown_videos(set(self.meta))
+        else:
+            self.summary_cache = time_range.SummaryCache(cache_size)
         self.indexed_video_ids = {c.get("video_id") for c in self.index.chunks if c.get("video_id")}
         self.indexed_document_ids = {c.get("document_id") for c in self.index.chunks if c.get("document_id")}
 

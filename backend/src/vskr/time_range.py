@@ -15,11 +15,16 @@ Module này không tự lấy khoá GPU: ``Service.ask`` giữ khoá một lần
 """
 import hashlib
 import html
+import inspect
+import json
 import logging
+import os
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import qa
 from .util import fmt_time
@@ -108,29 +113,182 @@ def build_map_messages(start, end, bodies):
     return [{"role": "system", "content": MAP_SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
-class SummaryCache:
-    """LRU trong RAM cho các bản tóm tắt. Chỉ dùng cho phần đã được lọc quyền xem (xem ``Service.ask``)."""
+def _cache_key(key) -> str:
+    """Băm SHA-256 ổn định của khoá bộ đệm để lưu trong SQLite."""
+    raw = json.dumps(key, ensure_ascii=False, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
-    def __init__(self, size):
+
+def _put_accepts_video_id(put_fn) -> bool:
+    """Kiểm tra ``cache.put`` có nhận tham số ``video_id`` hay ``**kwargs`` không (tương thích bộ đệm giả/cũ)."""
+    try:
+        params = inspect.signature(put_fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "video_id" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+class SummaryCache:
+    """LRU trong RAM cho các bản tóm tắt, tuỳ chọn lưu bền xuống SQLite. Chỉ dùng sau khi đã lọc quyền xem."""
+
+    def __init__(self, size, db_path=None, max_disk_entries=2048):
         self.size = int(size)
+        self.db_path = Path(db_path) if db_path is not None else None
+        self.max_disk_entries = int(max_disk_entries)
         self._items = OrderedDict()
+        self._key_videos = {}
         self._lock = threading.Lock()
+        if self.db_path is not None:
+            self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        assert self.db_path is not None
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.db_path.exists():
+            fd = os.open(self.db_path, os.O_CREAT | os.O_WRONLY, 0o600)
+            os.close(fd)
+            os.chmod(self.db_path, 0o600)
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS summary_cache ("
+                "cache_key TEXT PRIMARY KEY, "
+                "video_id TEXT, "
+                "summary TEXT NOT NULL, "
+                "updated_at INTEGER NOT NULL)"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_summary_cache_video_id ON summary_cache(video_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_summary_cache_updated_at ON summary_cache(updated_at)")
+        except Exception:
+            conn.close()
+            raise
+        return conn
+
+    def _init_db(self) -> None:
+        try:
+            conn = self._connect()
+            conn.close()
+        except (sqlite3.Error, OSError) as exc:
+            log.warning("Không khởi tạo được SQLite bộ đệm tóm tắt (%s), dùng RAM: %s", self.db_path, exc)
+
+    def _put_ram_locked(self, key, value, video_id=None) -> None:
+        if self.size <= 0:
+            return
+        self._items[key] = value
+        self._items.move_to_end(key)
+        if video_id is None:
+            self._key_videos.pop(key, None)
+        else:
+            self._key_videos[key] = video_id
+        while len(self._items) > self.size:
+            old_key, _ = self._items.popitem(last=False)
+            self._key_videos.pop(old_key, None)
+
+    def _db_get(self, key):
+        try:
+            conn = self._connect()
+            try:
+                return conn.execute(
+                    "SELECT summary, video_id FROM summary_cache WHERE cache_key = ?",
+                    (_cache_key(key),),
+                ).fetchone()
+            finally:
+                conn.close()
+        except (sqlite3.Error, OSError) as exc:
+            log.warning("Không đọc được SQLite bộ đệm tóm tắt (%s), dùng RAM: %s", self.db_path, exc)
+            return None
+
+    def _db_put(self, key, value, video_id=None) -> None:
+        try:
+            conn = self._connect()
+            try:
+                with conn:
+                    row = conn.execute("SELECT MAX(updated_at) FROM summary_cache").fetchone()
+                    max_ts = int(row[0]) if row and row[0] is not None else 0
+                    updated_at = max(time.time_ns(), max_ts + 1)
+                    conn.execute(
+                        "INSERT OR REPLACE INTO summary_cache (cache_key, video_id, summary, updated_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        (_cache_key(key), video_id, value, updated_at),
+                    )
+                    conn.execute(
+                        "DELETE FROM summary_cache WHERE cache_key IN ("
+                        "SELECT cache_key FROM summary_cache ORDER BY updated_at DESC LIMIT -1 OFFSET ?)",
+                        (self.max_disk_entries,),
+                    )
+            finally:
+                conn.close()
+        except (sqlite3.Error, OSError) as exc:
+            log.warning("Không ghi được SQLite bộ đệm tóm tắt (%s), dùng RAM: %s", self.db_path, exc)
 
     def get(self, key):
         with self._lock:
-            if key not in self._items:
+            if key in self._items:
+                self._items.move_to_end(key)
+                return self._items[key]
+            if self.db_path is None:
                 return None
-            self._items.move_to_end(key)
-            return self._items[key]
+            row = self._db_get(key)
+            if row is None:
+                return None
+            value, video_id = row
+            self._put_ram_locked(key, value, video_id)
+            return value
 
-    def put(self, key, value):
-        if self.size <= 0:
+    def put(self, key, value, video_id=None):
+        if self.size <= 0 and self.db_path is None:
             return
         with self._lock:
-            self._items[key] = value
-            self._items.move_to_end(key)
-            while len(self._items) > self.size:
-                self._items.popitem(last=False)
+            self._put_ram_locked(key, value, video_id)
+            if self.db_path is not None and self.max_disk_entries > 0:
+                self._db_put(key, value, video_id)
+
+    def invalidate_video(self, video_id) -> None:
+        """Xoá mọi bản tóm tắt gắn với ``video_id`` khỏi cả RAM lẫn SQLite."""
+        if not video_id:
+            return
+        with self._lock:
+            dead_keys = [k for k, vid in self._key_videos.items() if vid == video_id]
+            for k in dead_keys:
+                self._items.pop(k, None)
+                self._key_videos.pop(k, None)
+            if self.db_path is None:
+                return
+            try:
+                conn = self._connect()
+                try:
+                    with conn:
+                        conn.execute("DELETE FROM summary_cache WHERE video_id = ?", (video_id,))
+                finally:
+                    conn.close()
+            except (sqlite3.Error, OSError) as exc:
+                log.warning("Không xoá được video %s khỏi SQLite bộ đệm tóm tắt (%s): %s", video_id, self.db_path, exc)
+
+    def prune_unknown_videos(self, valid_ids) -> None:
+        """Xoá mọi bản tóm tắt của video không còn nằm trong ``valid_ids`` khỏi cả RAM lẫn SQLite."""
+        valid = set(valid_ids)
+        with self._lock:
+            dead_keys = [k for k, vid in self._key_videos.items() if vid is not None and vid not in valid]
+            for k in dead_keys:
+                self._items.pop(k, None)
+                self._key_videos.pop(k, None)
+            if self.db_path is None:
+                return
+            try:
+                conn = self._connect()
+                try:
+                    with conn:
+                        rows = conn.execute(
+                            "SELECT DISTINCT video_id FROM summary_cache WHERE video_id IS NOT NULL"
+                        ).fetchall()
+                        stale = [(vid,) for (vid,) in rows if vid not in valid]
+                        if stale:
+                            conn.executemany("DELETE FROM summary_cache WHERE video_id = ?", stale)
+                finally:
+                    conn.close()
+            except (sqlite3.Error, OSError) as exc:
+                log.warning("Không tỉa được video cũ trong SQLite bộ đệm tóm tắt (%s): %s", self.db_path, exc)
 
 
 @dataclass
@@ -140,6 +298,7 @@ class Summary:
     end: float
     text: str
     chunk_id: str
+    video_id: str | None = None
 
 
 class Stats:
@@ -156,7 +315,18 @@ class Stats:
         self.empty = []
 
 
-def _summarize(messages, lcfg, rcfg, key, cache, stats):
+def _cache_put(cache, key, text, video_id=None) -> None:
+    """Ghi bản tóm tắt vào bộ đệm, kèm ``video_id`` nếu bộ đệm hỗ trợ."""
+    if video_id is not None and _put_accepts_video_id(cache.put):
+        try:
+            cache.put(key, text, video_id=video_id)
+            return
+        except TypeError:
+            pass
+    cache.put(key, text)
+
+
+def _summarize(messages, lcfg, rcfg, key, cache, stats, video_id=None):
     """Tóm tắt một lần (hoặc lấy từ bộ đệm). Trả chuỗi đã ``strip_think``, có thể rỗng."""
     if cache is not None:
         hit = cache.get(key)
@@ -166,7 +336,7 @@ def _summarize(messages, lcfg, rcfg, key, cache, stats):
     stats.calls += 1
     text = qa.strip_think(qa.call_ollama({**lcfg, "num_predict": int(rcfg["time_map_num_predict"])}, messages))
     if text and cache is not None:
-        cache.put(key, text)
+        _cache_put(cache, key, text, video_id=video_id)
     return text
 
 
@@ -178,15 +348,18 @@ def summarize_windows(windows, lcfg, rcfg, cache, stats):
     out = []
     stats.windows = len(windows)
     for n, w in enumerate(windows, start=1):
+        video_id = w.chunks[0].get("video_id") if w.chunks else None
+        body_digest = hashlib.sha1("\n\n".join(w.bodies).encode("utf-8")).hexdigest()
         key = ("leaf", lcfg["model"], PROMPT_VERSION, int(lcfg["num_ctx"]), lcfg.get("request_num_ctx"),
-               tuple(c["chunk_id"] for c in w.chunks))
+               video_id, tuple(c["chunk_id"] for c in w.chunks), body_digest)
         t = time.time()
-        text = _summarize(build_map_messages(w.start, w.end, w.bodies), lcfg, rcfg, key, cache, stats)
+        text = _summarize(build_map_messages(w.start, w.end, w.bodies), lcfg, rcfg, key, cache, stats,
+                          video_id=video_id)
         spent = time.time() - t
         stats.map_s += spent
         log.info("tóm tắt phần %d/%d (%s–%s) mất %.1f s", n, len(windows), fmt_time(w.start), fmt_time(w.end), spent)
         if text:
-            out.append(Summary(w.start, w.end, text, w.chunks[0]["chunk_id"]))
+            out.append(Summary(w.start, w.end, text, w.chunks[0]["chunk_id"], video_id))
         else:
             stats.empty.append((w.start, w.end))
             log.warning("phần %d/%d (%s–%s) trả về rỗng, bỏ qua", n, len(windows), fmt_time(w.start), fmt_time(w.end))
@@ -220,17 +393,18 @@ def merge_until_fit(question, summaries, lcfg, rcfg, cache, stats, note):
             if len(group) == 1:  # bản lẻ cuối tầng: giữ nguyên
                 merged.append(first)
                 continue
+            video_id = first.video_id
             digest = hashlib.sha1("\n".join(s.text for s, _ in group).encode()).hexdigest()
-            key = ("merge", lcfg["model"], PROMPT_VERSION, num_ctx, lcfg.get("request_num_ctx"), digest)
+            key = ("merge", lcfg["model"], PROMPT_VERSION, num_ctx, lcfg.get("request_num_ctx"), video_id, digest)
             t = time.time()
             text = _summarize(build_map_messages(first.start, last.end, [b for _, b in group]), lcfg, rcfg, key,
-                              cache, stats)
+                              cache, stats, video_id=video_id)
             spent = time.time() - t
             stats.merge_s += spent
             log.info("gộp tầng %d, nhóm %d/%d (%s–%s) mất %.1f s", stats.levels, n, len(groups),
                      fmt_time(first.start), fmt_time(last.end), spent)
             if text:
-                merged.append(Summary(first.start, last.end, text, first.chunk_id))
+                merged.append(Summary(first.start, last.end, text, first.chunk_id, video_id))
             else:
                 group_empty.append((first.start, last.end))
                 log.warning("gộp tầng %d, nhóm %d/%d trả về rỗng, bỏ qua", stats.levels, n, len(groups))

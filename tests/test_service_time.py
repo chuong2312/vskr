@@ -1,5 +1,7 @@
 """Hỏi theo mốc thời gian: chọn đoạn theo thời gian, giữ lọc quyền xem, ghi chú gửi LLM."""
+import os
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,7 @@ import yaml
 
 from tests.test_integration import FakeEmbedder
 from vskr import qa, time_range
+from vskr.api import handlers
 from vskr.config import ROOT, load_config, video_dir
 from vskr.retrieval import index as index_mod
 from vskr.retrieval.time_query import is_overview_query
@@ -350,6 +353,188 @@ class TestPartSummariesAndOverview(unittest.TestCase):
                                            owner_id="alice", time_video_id="priv")
         self.assertTrue(priv_result["no_sources"])
         self.assertFalse(llm.called)
+
+
+class TestServicePersistentSummaryCache(unittest.TestCase):
+    """Kiểm thử tích hợp Service + delete_video với bộ đệm tóm tắt lưu bền SQLite."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = load_config()
+        self.cfg["paths"]["data_dir"] = str(self.tmp)
+        self.cfg["chunk"]["min_chars"] = 5
+        self.cfg["chunk"]["use_code_text"] = False
+        self.cfg["knowledge_graph"]["extract_relations"] = False
+        self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
+        self.cfg["llm"]["num_ctx"] = 2000
+        self.cfg["retrieval"]["time_answer_budget_ctx"] = 2000
+        self._write_video("pub", "cơ sở dữ liệu")
+        self._write_video("extra", "hệ điều hành")
+        index_mod.build(self.cfg, FakeEmbedder())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write_video(self, vid, phrase):
+        vdir = video_dir(self.cfg, vid)
+        write_json(vdir / "meta.json", {
+            "video_id": vid, "title": vid, "duration": DURATION, "url": "u", "visibility": "public",
+        })
+        write_json(vdir / "transcript.json", {"segments": [
+            {"start": t, "end": t + 10, "text": f"{vid} giảng chủ đề số{t // 10} " + f"{phrase} " * 12}
+            for t in range(0, DURATION, 10)
+        ]})
+
+    def _new_service(self):
+        with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
+            return Service(self.cfg)
+
+    def test_disk_cache_defaults_off_and_creates_no_sqlite_file(self):
+        self.cfg["retrieval"].pop("time_summary_disk_cache", None)
+        service = self._new_service()
+        db_file = self.tmp / "summary_cache.sqlite3"
+        self.assertFalse(db_file.exists())
+        with mock.patch("vskr.qa.call_ollama", return_value="Tóm tắt [1]"):
+            service.ask("Từ 05:00 đến 20:00 giảng viên làm gì?", mode="hybrid",
+                        owner_id="alice", time_video_id="pub")
+        self.assertFalse(db_file.exists())
+
+    def test_persists_across_two_services_and_prunes_removed_videos_on_init(self):
+        self.cfg["retrieval"]["time_summary_disk_cache"] = True
+        db_file = self.tmp / "summary_cache.sqlite3"
+
+        # Ghi sẵn một bản ghi của video không còn trong chỉ mục để kiểm tra prune khi khởi tạo Service.
+        seed_cache = time_range.SummaryCache(4, db_path=db_file)
+        seed_cache.put(("ghost", 1), "video cũ đã xoá", video_id="deleted_vid")
+
+        service1 = self._new_service()
+        self.assertIsNone(service1.summary_cache.get(("ghost", 1)))
+
+        map_calls_1 = []
+
+        def fake_llm_1(_lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                map_calls_1.append(1)
+                return "Ý chính phần bài giảng."
+            count = messages[1]["content"].count("<source id=")
+            return "Tổng hợp lần 1: " + " ".join(f"[{i}]" for i in range(1, count + 1))
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=fake_llm_1):
+            res1 = service1.ask("Từ 05:00 đến 20:00 giảng viên làm gì?", mode="hybrid",
+                                owner_id="alice", time_video_id="pub")
+        self.assertGreater(len(map_calls_1), 1)
+        self.assertEqual(res1["timing"]["cached"], 0)
+
+        # Tạo Service thứ hai (mô phỏng khởi động lại server): 0 lần gọi LLM tóm tắt, chỉ gọi 1 lần trả lời cuối.
+        service2 = self._new_service()
+        map_calls_2 = []
+
+        def fake_llm_2(_lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                map_calls_2.append(1)
+                return "Không nên gọi lại."
+            count = messages[1]["content"].count("<source id=")
+            return "Tổng hợp lần 2: " + " ".join(f"[{i}]" for i in range(1, count + 1))
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=fake_llm_2):
+            res2 = service2.ask("Từ 05:00 đến 20:00 giảng viên làm gì?", mode="hybrid",
+                                owner_id="alice", time_video_id="pub")
+        self.assertEqual(len(map_calls_2), 0)
+        self.assertEqual(res2["timing"]["cached"], res1["timing"]["windows"])
+        self.assertEqual(res2["timing"]["calls"], 1)
+
+        # Đổi nội dung transcript (cùng độ dài để giữ nguyên ranh giới đoạn) rồi lập lại chỉ mục: khoá SHA-1 đổi nên gọi lại LLM.
+        self._write_video("pub", "lập trình mạng")
+        index_mod.build(self.cfg, FakeEmbedder())
+        service3 = self._new_service()
+        map_calls_3 = []
+
+        def fake_llm_3(_lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                map_calls_3.append(1)
+                return "Ý chính nội dung mới."
+            return "Tổng hợp mới [1]"
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=fake_llm_3):
+            res3 = service3.ask("Từ 05:00 đến 20:00 giảng viên làm gì?", mode="hybrid",
+                                owner_id="alice", time_video_id="pub")
+        self.assertEqual(res3["timing"]["cached"], 0)
+        self.assertEqual(len(map_calls_3), res3["timing"]["windows"])
+        self.assertEqual(len(map_calls_3), res1["timing"]["windows"])
+
+    def test_service_survives_sqlite_directory_collision_using_ram_cache(self):
+        self.cfg["retrieval"]["time_summary_disk_cache"] = True
+        bad_path = self.tmp / "summary_cache.sqlite3"
+        bad_path.mkdir()
+
+        with self.assertLogs("vskr.time_range", level="WARNING"):
+            service = self._new_service()
+
+        map_calls = []
+
+        def fake_llm(_lcfg, messages):
+            if messages[0]["content"].startswith("Bạn tóm tắt"):
+                map_calls.append(1)
+                return "Tóm tắt trên RAM."
+            return "Trả lời [1]"
+
+        with self.assertLogs("vskr.time_range", level="WARNING"), \
+                mock.patch("vskr.qa.call_ollama", side_effect=fake_llm):
+            first = service.ask("Từ 05:00 đến 20:00 giảng viên làm gì?", mode="hybrid",
+                                owner_id="alice", time_video_id="pub")
+        first_map_count = len(map_calls)
+        self.assertGreater(first_map_count, 1)
+
+        # Lần hỏi thứ hai trên cùng Service vẫn dùng lại được từ RAM mà không cần gọi lại map LLM.
+        with mock.patch("vskr.qa.call_ollama", side_effect=fake_llm):
+            second = service.ask("Từ 05:00 đến 20:00 giảng viên làm gì?", mode="hybrid",
+                                 owner_id="alice", time_video_id="pub")
+        self.assertEqual(len(map_calls), first_map_count)
+        self.assertEqual(second["timing"]["cached"], first["timing"]["windows"])
+
+    def test_delete_video_invalidates_running_service_cache_and_offline_sqlite_file(self):
+        self.cfg["retrieval"]["time_summary_disk_cache"] = True
+        db_file = self.tmp / "summary_cache.sqlite3"
+        service = self._new_service()
+        service.summary_cache.put(("k", "pub"), "giữ lại", video_id="pub")
+        service.summary_cache.put(("k", "extra"), "xoá khi xoá video", video_id="extra")
+
+        saved_service = handlers.runtime.state.get("service")
+        env = {"VSKR__PATHS__DATA_DIR": str(self.tmp)}
+        try:
+            # Trường hợp 1: có service đang chạy trong runtime.state.
+            handlers.runtime.state["service"] = service
+            with mock.patch.dict(os.environ, env), mock.patch.object(handlers.library, "_rebuild_or_clear"):
+                res = handlers.library.delete_video("extra")
+            self.assertFalse(res["already_absent"])
+            self.assertIsNone(service.summary_cache.get(("k", "extra")))
+            self.assertEqual(service.summary_cache.get(("k", "pub")), "giữ lại")
+
+            # Trường hợp 2: không có service đang chạy nhưng file summary_cache.sqlite3 tồn tại trên đĩa.
+            self._write_video("extra2", "kiến trúc máy tính")
+            offline_cache = time_range.SummaryCache(4, db_path=db_file)
+            offline_cache.put(("k", "extra2"), "xoá offline", video_id="extra2")
+            handlers.runtime.state["service"] = None
+            with mock.patch.dict(os.environ, env), mock.patch.object(handlers.library, "_rebuild_or_clear"):
+                res2 = handlers.library.delete_video("extra2")
+            self.assertFalse(res2["already_absent"])
+            verify_cache = time_range.SummaryCache(4, db_path=db_file)
+            self.assertIsNone(verify_cache.get(("k", "extra2")))
+            self.assertEqual(verify_cache.get(("k", "pub")), "giữ lại")
+
+            # Trường hợp 3: lỗi khi xoá bộ đệm không được làm hỏng thao tác delete_video.
+            self._write_video("extra3", "lập trình mạng")
+            broken_service = mock.Mock()
+            broken_service.summary_cache.invalidate_video.side_effect = sqlite3.OperationalError("db locked")
+            handlers.runtime.state["service"] = broken_service
+            with self.assertLogs("vskr.api.handlers.library", level="WARNING"), \
+                    mock.patch.dict(os.environ, env), \
+                    mock.patch.object(handlers.library, "_rebuild_or_clear"):
+                res3 = handlers.library.delete_video("extra3")
+            self.assertEqual(res3["deleted"], "extra3")
+            self.assertFalse(res3["already_absent"])
+        finally:
+            handlers.runtime.state["service"] = saved_service
 
 
 if __name__ == "__main__":

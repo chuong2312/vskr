@@ -179,6 +179,11 @@ retrieval:
   candidate_k: 20
   rrf_k: 60
   bm25_subtokens: false      # tách thêm định danh kỹ thuật tại dấu _ và ranh giới chữ–số (giữ từ gốc; vd pgAdmin4 -> pgadmin4, pgadmin, 4)
+  fusion: rrf                # cách hợp nhất ở hybrid / hybrid_graph: rrf (mặc định) hoặc convex (tổ hợp lồi chuẩn hoá min-max)
+  convex_alpha: 0.6          # trọng số điểm vector khi fusion: convex (BM25 nhận 1 - convex_alpha)
+  graph_weight: 1.0          # trọng số bảng xếp hạng đồ thị ở chế độ hybrid_graph (dùng cho cả rrf và convex)
+  clean_graph_concepts: false # bỏ qua nút khái niệm khẩu ngữ hoặc quá phổ biến (>35% số nguồn) khi tìm trên đồ thị
+  time_summary_disk_cache: false # lưu bền bộ đệm bản tóm tắt map_reduce xuống đĩa để giữ qua lần khởi động lại
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng
@@ -205,13 +210,14 @@ retrieval:
   # Xếp hạng lại bằng cross-encoder (mặc định tắt). Bật thì lấy `candidates` đoạn sau khi hợp nhất
   # (đã lọc theo quyền xem), chấm lại theo (câu hỏi, đoạn) rồi trả về top_k. Model nạp lười, chạy
   # CPU, chỉ từ đĩa đúng revision đã ghim (Apache-2.0); lỗi thì giữ thứ tự cũ.
-  rerank: {enabled: false, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 20, max_length: 512, device: cpu}
+  rerank: {enabled: false, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 20, max_length: 512, device: cpu, quantize_int8: false, batch_size: 0, snippet_chars: 0, min_score: null}
 
 knowledge_graph:
   link_threshold: 0.72       # ngưỡng khởi đầu; cần điều chỉnh bằng dữ liệu và bộ câu hỏi thật
   max_links_per_section: 2
   extract_relations: true    # Ollama trích quan hệ kèm câu bằng chứng khi dựng graph
   max_relation_chunks: 24    # tối đa 12 đoạn video + 12 mục tài liệu gửi qua Ollama mỗi lần lập chỉ mục
+  clean_concepts: false      # lọc từ khẩu ngữ văn nói, thêm cụm 2 âm tiết tiếng Việt và giới hạn đồng xuất hiện khi dựng đồ thị
 
 llm:
   base_url: http://localhost:11434   # Ollama local; đổi bằng VSKR__LLM__BASE_URL nếu cần

@@ -11,7 +11,7 @@ import threading
 import numpy as np
 
 from .bm25 import tokenize
-from .fusion import rrf_fuse
+from .fusion import convex_fuse, rrf_fuse
 from .knowledge_graph import search_graph
 from .reranker import shared_reranker
 
@@ -104,11 +104,14 @@ class Retriever:
         if rerank is False or not rcfg.get("enabled"):
             return self._search(query, mode, top_k, experiment, allowed_sources)
         hits = self._search(query, mode, max(top_k, int(rcfg["candidates"])), experiment, allowed_sources)
-        if len(hits) > 1:
+        min_score = rcfg.get("min_score")
+        if len(hits) > 1 or (min_score is not None and len(hits) == 1):
             scores = self._get_reranker().score(query, [hit["chunk"]["text"] for hit in hits])
             if scores is not None and len(scores) == len(hits):
                 order = sorted(range(len(hits)), key=lambda i: -scores[i])
                 hits = [{**hits[i], "fused_score": hits[i]["score"], "score": scores[i]} for i in order]
+                if min_score is not None and hits[0]["score"] < float(min_score):
+                    return []
         return hits[:top_k]
 
     def _video_chunk_ids(self, video_id, allowed_mask):
@@ -198,11 +201,16 @@ class Retriever:
         idx = self.index
         allowed_mask = self._allowed_mask(allowed_sources)
         experiment = experiment or {}
+        clean_concepts = bool(
+            experiment["clean_concepts"] if "clean_concepts" in experiment
+            else self.cfg.get("clean_graph_concepts", False)
+        )
         graph_options = {
             "idf_weights": idx.bm25.idf if experiment.get("idf_weighting") else None,
             "ppr": bool(experiment.get("ppr")),
             "damping": float(experiment.get("damping", 0.5)),
             "seed_weight": float(experiment.get("seed_weight", 0.05)),
+            "clean_concepts": clean_concepts,
         }
         if mode == "graph":
             if not idx.graph.get("nodes"):
@@ -236,11 +244,15 @@ class Retriever:
             order = [int(i) for i in np.argsort(-s)[:top_k] if s[i] > 0]
             pairs = [(i, float(s[i])) for i in order]
         elif mode in ("hybrid", "hybrid_graph"):
+            fusion = str(self.cfg.get("fusion", "rrf") or "rrf").strip().lower()
+            if fusion not in ("rrf", "convex"):
+                raise ValueError(f"fusion không hợp lệ: {fusion}")
+            graph_weight = float(self.cfg.get("graph_weight", 1.0))
             vr = [int(i) for i in np.argsort(-vec_scores)[:cand]
                   if np.isfinite(vec_scores[i])]
             s = np.array(idx.bm25.scores(tokenize(query, subtokens=self._bm25_subtokens()), allowed_docs=allowed_mask))
             br = [int(i) for i in np.argsort(-s)[:cand] if s[i] > 0]
-            rankings = [vr, br]
+            graph_hits = []
             if mode == "hybrid_graph":
                 if experiment.get("semantic_expansion"):
                     graph_options["semantic_terms"] = self._semantic_graph_terms(vec_scores, query)
@@ -248,9 +260,24 @@ class Retriever:
                                           top_k=max(cand, top_k), **graph_options)
                 graph_hits = [hit for hit in graph_hits if allowed_mask is None or
                               (0 <= int(hit.get("idx", -1)) < len(allowed_mask) and allowed_mask[int(hit["idx"])])]
-                graph_ranking = [hit["idx"] for hit in graph_hits]
-                rankings.append(graph_ranking)
-            fused = rrf_fuse(rankings, k=self.cfg.get("rrf_k", 60))[:top_k]
+            if fusion == "convex":
+                alpha = float(self.cfg.get("convex_alpha", 0.6))
+                score_maps = [
+                    {i: float(vec_scores[i]) for i in vr},
+                    {i: float(s[i]) for i in br},
+                ]
+                weights = [alpha, 1.0 - alpha]
+                if mode == "hybrid_graph":
+                    score_maps.append({int(hit["idx"]): float(hit["score"]) for hit in graph_hits})
+                    weights.append(graph_weight)
+                fused = convex_fuse(score_maps, weights=weights)[:top_k]
+            else:
+                rankings = [vr, br]
+                weights = [1.0, 1.0]
+                if mode == "hybrid_graph":
+                    rankings.append([int(hit["idx"]) for hit in graph_hits])
+                    weights.append(graph_weight)
+                fused = rrf_fuse(rankings, k=self.cfg.get("rrf_k", 60), weights=weights)[:top_k]
             graph_meta = {hit["idx"]: hit for hit in graph_hits} if mode == "hybrid_graph" else {}
             pairs = [(i, sc, graph_meta.get(i)) for i, sc in fused]
         else:

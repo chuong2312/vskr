@@ -6,6 +6,7 @@ nhau, và quan hệ có kiểu (tuỳ chọn, do Ollama trích) cho phép tìm k
 from collections import Counter, defaultdict, deque
 import math
 import re
+import unicodedata
 
 from .bm25 import tokenize
 
@@ -18,6 +19,25 @@ _STOP_WORDS = set(
     "what how why when where which who video đoạn phần bài học ví dụ chúng ta "
     "mình bạn tôi họ ấy nhé thôi".split()
 )
+# Đại từ xưng hô, từ đệm văn nói và động từ/danh từ chung 1 âm tiết gây nhiễu bậc cao trong đồ thị bài giảng.
+_COLLOQUIAL_STOP_WORDS = set(
+    "anh em thầy cô thằng ông bà bác chú chị tao tớ cậu mọi người chỗ kiểu đống "
+    "thử xong luôn nhá nhỉ nha nè đấy thế vậy cực kỳ hết xem nói biết hiểu thấy "
+    "làm viết chạy bấm ấn chọn nhập điền mở phần bước cách loại dạng hiện tại "
+    "trước sau đầu cuối bên dưới trên ngoài rồi nhiều ít giờ lúc bây cần muốn "
+    "được có thể việc thứ cả tất rất quá hơi khá đi lấy thêm nhất sao hơn hay "
+    "khác giống đúng chỉ giúp bắt nữa nhưng gặp còn lần nhìn nghe mỗi từng nếu "
+    "càng dễ ngay nhau theo chút tí chắc hãy đừng nay bị vâng dạ ừ ờ ok aa "
+    "hả chứ chẳng nhiêu".split()
+)
+_ALL_STOP_WORDS = _STOP_WORDS | _COLLOQUIAL_STOP_WORDS
+# Âm tiết tiếng Việt không dấu hợp lệ (dùng để nhận diện cụm 2 âm tiết như "thanh ghi" mà không lẫn menu tiếng Anh).
+_VI_ASCII_SYLLABLE = re.compile(
+    r"^(?:ngh|ng|nh|gh|gi|kh|ph|qu|th|tr|ch|[bcdghklmnprstvx])?"
+    r"(?:[aeiou]{1,3}|uy[aeu]?|y[eu])"
+    r"(?:ng|nh|ch|[cmnpt])?$"
+)
+_CLAUSE_SPLIT = re.compile(r"[^\w\t ]+", re.UNICODE)
 _SOURCE_KINDS = ("document_section", "video_segment", "video_scene_segment")
 _RELATION_TYPES = {
     "DEPENDS_ON", "PART_OF", "CAUSES", "USES", "DEFINES", "IS_A",
@@ -25,13 +45,72 @@ _RELATION_TYPES = {
 }
 
 
-def keywords(text, limit=12):
-    """Các âm tiết hoặc từ kỹ thuật xuất hiện nhiều nhất trong văn bản, sau khi bỏ từ dừng."""
-    counts = Counter(
-        token for token in tokenize(text)
-        if len(token) >= 2 and token not in _STOP_WORDS and not token.isdigit()
-    )
-    return [token for token, _count in counts.most_common(limit)]
+def is_colloquial_term(text):
+    """Kiểm tra nhãn khái niệm rỗng hoặc chỉ gồm từ dừng / từ khẩu ngữ văn nói."""
+    raw = str(text or "").casefold().strip()
+    if not raw or raw in _ALL_STOP_WORDS:
+        return True
+    tokens = tokenize(raw)
+    return not tokens or all(token in _ALL_STOP_WORDS for token in tokens)
+
+
+def _is_vietnamese_syllable(token):
+    """Kiểm tra một từ đơn có phải âm tiết tiếng Việt (có dấu hoặc đúng cấu trúc vần tiếng Việt)."""
+    if len(token) < 2 or len(token) > 7 or not token.isalpha():
+        return False
+    return (not token.isascii()) or bool(_VI_ASCII_SYLLABLE.match(token))
+
+
+def keywords(text, limit=12, *, clean=False):
+    """Các âm tiết hoặc từ kỹ thuật xuất hiện nhiều nhất trong văn bản, sau khi bỏ từ dừng.
+
+    Khi ``clean=True``, loại thêm từ khẩu ngữ văn nói, ưu tiên định danh kỹ thuật (ASCII, có số
+    hoặc gạch dưới) và bổ sung cụm 2 âm tiết tiếng Việt liền kề không chứa từ dừng xuất hiện ≥2 lần.
+    """
+    if not clean:
+        counts = Counter(
+            token for token in tokenize(text)
+            if len(token) >= 2 and token not in _STOP_WORDS and not token.isdigit()
+        )
+        return [token for token, _count in counts.most_common(limit)]
+
+    tokens = tokenize(text)
+    counts = Counter()
+    first_pos = {}
+    for pos, token in enumerate(tokens):
+        if len(token) >= 2 and token not in _ALL_STOP_WORDS and not token.isdigit():
+            counts[token] += 1
+            first_pos.setdefault(token, pos)
+
+    norm_text = unicodedata.normalize("NFC", text).lower()
+    bigram_counts = Counter()
+    bigram_pos = {}
+    cursor = len(tokens)
+    for clause in _CLAUSE_SPLIT.split(norm_text):
+        clause_tokens = tokenize(clause)
+        for left, right in zip(clause_tokens, clause_tokens[1:]):
+            cursor += 1
+            if (left not in _ALL_STOP_WORDS and right not in _ALL_STOP_WORDS
+                    and _is_vietnamese_syllable(left) and _is_vietnamese_syllable(right)):
+                phrase = f"{left} {right}"
+                bigram_counts[phrase] += 1
+                bigram_pos.setdefault(phrase, cursor)
+
+    candidates = []
+    for token, count in counts.items():
+        if "_" in token or any(ch.isdigit() for ch in token):
+            priority = count * 2.5 + 1.5
+        elif token.isascii():
+            priority = count * 1.6 + 0.8
+        else:
+            priority = float(count)
+        candidates.append((token, priority, count, first_pos[token]))
+    for phrase, count in bigram_counts.items():
+        if count >= 2:
+            priority = count * 1.8 + 0.6
+            candidates.append((phrase, priority, count, bigram_pos[phrase]))
+    candidates.sort(key=lambda item: (-item[1], -item[2], item[3]))
+    return [term for term, _priority, _count, _pos in candidates[:limit]]
 
 
 def _add_edge(edges, source, target, relation, **metadata):
@@ -41,7 +120,7 @@ def _add_edge(edges, source, target, relation, **metadata):
     edge.update(metadata)
 
 
-def _link_modalities(chunks, vectors, threshold=0.78, max_links=2):
+def _link_modalities(chunks, vectors, threshold=0.78, max_links=2, clean_concepts=False):
     """Nối đoạn tài liệu với các đoạn video có nghĩa gần giống, kèm bằng chứng (từ chung, điểm tương đồng)."""
     if vectors is None or len(vectors) != len(chunks):
         return []
@@ -52,11 +131,11 @@ def _link_modalities(chunks, vectors, threshold=0.78, max_links=2):
         similarities = [(float(vectors[doc_i] @ vectors[video_i]), video_i) for video_i in videos]
         similarities.sort(reverse=True)
         accepted = 0
-        doc_terms = set(keywords(chunks[doc_i]["text"], 32))
+        doc_terms = set(keywords(chunks[doc_i]["text"], 32, clean=clean_concepts))
         for score, video_i in similarities:
             if score < threshold or accepted >= max_links:
                 break
-            video_terms = set(keywords(chunks[video_i]["text"], 32))
+            video_terms = set(keywords(chunks[video_i]["text"], 32, clean=clean_concepts))
             shared = sorted(doc_terms & video_terms)
             # Cần vừa giống nghĩa vừa có từ chung; nếu hai nguồn diễn đạt khác chữ thì phải giống nghĩa hơn hẳn.
             if not shared and score < min(0.95, threshold + 0.1):
@@ -73,12 +152,15 @@ def _link_modalities(chunks, vectors, threshold=0.78, max_links=2):
 
 
 def build_graph(chunks, max_keywords_per_segment=12, vectors=None,
-                link_threshold=0.78, max_links=2, relation_extractor=None):
+                link_threshold=0.78, max_links=2, relation_extractor=None,
+                clean_concepts=False):
     """Dựng nút cảnh/mục tài liệu, cạnh tới khái niệm, quan hệ có kiểu (nếu có) và liên kết giữa tài liệu với video."""
     nodes = {}
     edges = {}
     chunk_nodes = {}
     ordered_documents = defaultdict(list)
+    deferred_co_occurs = []
+    chunk_df = Counter()
     for chunk in chunks:
         source_types = chunk.get("source_types") or ["speech"]
         is_document = "doc" in source_types or chunk.get("source_type") == "doc"
@@ -109,7 +191,7 @@ def build_graph(chunks, max_keywords_per_segment=12, vectors=None,
             _add_edge(edges, source_node_id, scene_node_id, "PART_OF_SCENE")
         if is_document:
             ordered_documents[str(chunk.get("document_id"))].append((int(chunk.get("section") or 0), source_node_id))
-        terms = keywords(chunk["text"], max_keywords_per_segment)
+        terms = keywords(chunk["text"], max_keywords_per_segment, clean=clean_concepts)
         concept_ids = []
         for term in terms:
             concept_id = f"concept:{term}"
@@ -118,10 +200,15 @@ def build_graph(chunks, max_keywords_per_segment=12, vectors=None,
             _add_edge(edges, concept_id, source_node_id, "MENTIONS", evidence_chunk_id=source_id)
             if scene_node_id:
                 _add_edge(edges, concept_id, scene_node_id, "MENTIONS", evidence_chunk_id=source_id)
-        for i, left in enumerate(concept_ids):
-            for right in concept_ids[i + 1:]:
-                a, b = sorted((left, right))
-                _add_edge(edges, a, b, "CO_OCCURS", evidence_chunk_id=source_id)
+        if clean_concepts:
+            for concept_id in set(concept_ids):
+                chunk_df[concept_id] += 1
+            deferred_co_occurs.append((source_id, concept_ids))
+        else:
+            for i, left in enumerate(concept_ids):
+                for right in concept_ids[i + 1:]:
+                    a, b = sorted((left, right))
+                    _add_edge(edges, a, b, "CO_OCCURS", evidence_chunk_id=source_id)
 
         if relation_extractor:
             text_norm = re.sub(r"\s+", " ", chunk["text"]).casefold()
@@ -136,6 +223,8 @@ def build_graph(chunks, max_keywords_per_segment=12, vectors=None,
                 head_norm, tail_norm = head.casefold(), tail.casefold()
                 if head_norm not in text_norm or tail_norm not in text_norm:
                     continue
+                if clean_concepts and (is_colloquial_term(head_norm) or is_colloquial_term(tail_norm)):
+                    continue
                 head_id, tail_id = f"concept:{head_norm}", f"concept:{tail_norm}"
                 nodes.setdefault(head_id, {"id": head_id, "kind": "concept", "label": head})
                 nodes.setdefault(tail_id, {"id": tail_id, "kind": "concept", "label": tail})
@@ -144,12 +233,26 @@ def build_graph(chunks, max_keywords_per_segment=12, vectors=None,
                 _add_edge(edges, head_id, tail_id, label, evidence=evidence,
                           evidence_chunk_id=source_id, verified=True)
 
+    if clean_concepts:
+        n_chunks = len(chunks)
+        max_co_df = 0.35 * n_chunks
+        for source_id, concept_ids in deferred_co_occurs:
+            filtered = [
+                cid for cid in concept_ids
+                if not (n_chunks >= 10 and chunk_df[cid] > max_co_df)
+            ][:8]
+            for i, left in enumerate(filtered):
+                for right in filtered[i + 1:]:
+                    a, b = sorted((left, right))
+                    _add_edge(edges, a, b, "CO_OCCURS", evidence_chunk_id=source_id)
+
     for doc_id, sections in ordered_documents.items():
         sections.sort()
         for (_, previous), (_, current) in zip(sections, sections[1:]):
             _add_edge(edges, previous, current, "NEXT_SECTION")
 
-    for link in _link_modalities(chunks, vectors, threshold=link_threshold, max_links=max_links):
+    for link in _link_modalities(chunks, vectors, threshold=link_threshold, max_links=max_links,
+                                 clean_concepts=clean_concepts):
         doc_source = chunk_nodes[link["document_chunk"]]
         video_source = chunk_nodes[link["video_chunk"]]
         _add_edge(edges, doc_source, video_source, "VIDEO_DOCUMENT_MATCH",
@@ -158,9 +261,78 @@ def build_graph(chunks, max_keywords_per_segment=12, vectors=None,
     return {"version": 2, "nodes": list(nodes.values()), "edges": list(edges.values())}
 
 
+def preserve_verified_relations(graph, old_graph, chunks, *, clean_concepts=False):
+    """Giữ lại các cạnh quan hệ LLM ``verified=True`` hợp lệ từ đồ thị cũ khi lượt dựng mới không trích được quan hệ.
+
+    Chỉ giữ cạnh có ``evidence`` vẫn xuất hiện nguyên văn trong đoạn ``evidence_chunk_id`` mới và
+    ``head``/``tail`` hợp lệ (bỏ từ khẩu ngữ khi ``clean_concepts=True``).
+    """
+    if not isinstance(old_graph, dict) or not isinstance(graph, dict):
+        return graph
+    if any(edge.get("verified") and edge.get("evidence") for edge in graph.get("edges", [])):
+        return graph
+    old_verified = [
+        edge for edge in old_graph.get("edges", [])
+        if isinstance(edge, dict) and edge.get("verified") is True and edge.get("evidence")
+    ]
+    if not old_verified:
+        return graph
+
+    chunks_by_id = {str(chunk["chunk_id"]): chunk for chunk in chunks}
+    old_nodes = {
+        node["id"]: node for node in old_graph.get("nodes", [])
+        if isinstance(node, dict) and "id" in node
+    }
+    nodes = {node["id"]: dict(node) for node in graph.get("nodes", [])}
+    edges = {
+        (edge["from"], edge["to"], edge["type"]): dict(edge)
+        for edge in graph.get("edges", [])
+    }
+    preserved = 0
+    for edge in old_verified:
+        chunk_id = str(edge.get("evidence_chunk_id") or "")
+        source_node_id = f"source:{chunk_id}"
+        chunk = chunks_by_id.get(chunk_id)
+        if chunk is None or source_node_id not in nodes:
+            continue
+        label = str(edge.get("type") or "").strip().upper().replace(" ", "_")
+        if label not in _RELATION_TYPES:
+            continue
+        evidence = re.sub(r"\s+", " ", str(edge.get("evidence") or "")).strip()
+        text_norm = re.sub(r"\s+", " ", chunk["text"]).casefold()
+        if not evidence or evidence.casefold() not in text_norm:
+            continue
+        head_id = str(edge.get("from") or "")
+        tail_id = str(edge.get("to") or "")
+        if not head_id.startswith("concept:") or not tail_id.startswith("concept:"):
+            continue
+        head = str(old_nodes.get(head_id, {}).get("label") or head_id.removeprefix("concept:")).strip()
+        tail = str(old_nodes.get(tail_id, {}).get("label") or tail_id.removeprefix("concept:")).strip()
+        head_norm, tail_norm = head.casefold(), tail.casefold()
+        if (not head_norm or not tail_norm
+                or head_id != f"concept:{head_norm}" or tail_id != f"concept:{tail_norm}"):
+            continue
+        if head_norm not in text_norm or tail_norm not in text_norm:
+            continue
+        if clean_concepts and (is_colloquial_term(head_norm) or is_colloquial_term(tail_norm)):
+            continue
+        nodes.setdefault(head_id, {"id": head_id, "kind": "concept", "label": head})
+        nodes.setdefault(tail_id, {"id": tail_id, "kind": "concept", "label": tail})
+        _add_edge(edges, head_id, source_node_id, "MENTIONS")
+        _add_edge(edges, tail_id, source_node_id, "MENTIONS")
+        _add_edge(edges, head_id, tail_id, label, evidence=evidence,
+                  evidence_chunk_id=chunk_id, verified=True)
+        preserved += 1
+
+    if preserved:
+        graph["nodes"] = list(nodes.values())
+        graph["edges"] = list(edges.values())
+    return graph
+
+
 def search_graph(graph, chunks, question, top_k=5, expansion_weight=0.55, max_hops=3,
                 semantic_terms=None, idf_weights=None, ppr=False, damping=0.5,
-                seed_weight=0.05):
+                seed_weight=0.05, clean_concepts=False, max_df_ratio=0.35):
     """Đi từ các khái niệm trong câu hỏi qua quan hệ có kiểu và liên kết giữa tài liệu với video.
 
     Kết quả có cùng dạng với bộ tìm kiếm vector/BM25, nên phần sinh câu trả lời và trích dẫn mốc
@@ -170,9 +342,34 @@ def search_graph(graph, chunks, question, top_k=5, expansion_weight=0.55, max_ho
     tổng trọng số mọi khái niệm của câu hỏi. Trọng số khái niệm là IDF theo số đoạn nhắc tới nó
     (khái niệm hiếm nặng ký hơn); khái niệm chạm tới gián tiếp bị giảm theo expansion_weight mỗi bước.
     Nhờ vậy đoạn khớp nhiều khái niệm, hoặc khái niệm hiếm, đứng trước thay vì cùng điểm 1.0.
+
+    Khi ``clean_concepts=True``, bỏ qua nút khái niệm có nhãn khẩu ngữ hoặc xuất hiện ở quá
+    ``max_df_ratio * n_sources`` nguồn (khi ``n_sources >= 10``), áp dụng được ngay trên đồ thị cũ.
     """
-    nodes = {node["id"]: node for node in graph.get("nodes", [])}
-    query_terms = list(dict.fromkeys(keywords(question, limit=32)))
+    all_nodes = {node["id"]: node for node in graph.get("nodes", [])}
+    n_sources = sum(1 for node in all_nodes.values() if node.get("kind") in _SOURCE_KINDS)
+    mention_counts = Counter()
+    for edge in graph.get("edges", []):
+        left, right = edge.get("from"), edge.get("to")
+        if (edge.get("type") == "MENTIONS" and left in all_nodes and right in all_nodes
+                and all_nodes[right].get("kind") in _SOURCE_KINDS):
+            mention_counts[left] += 1
+
+    if clean_concepts:
+        max_mentions = float(max_df_ratio) * n_sources
+        nodes = {}
+        for node_id, node in all_nodes.items():
+            if node.get("kind") == "concept":
+                label = str(node.get("label", "") or node_id.removeprefix("concept:"))
+                if is_colloquial_term(label):
+                    continue
+                if n_sources >= 10 and mention_counts.get(node_id, 0) > max_mentions:
+                    continue
+            nodes[node_id] = node
+    else:
+        nodes = all_nodes
+
+    query_terms = list(dict.fromkeys(keywords(question, limit=32, clean=clean_concepts)))
     query_tokens = set(tokenize(question))
     padded_question = f" {' '.join(tokenize(question))} "
     anchor_weights = {
@@ -194,7 +391,6 @@ def search_graph(graph, chunks, question, top_k=5, expansion_weight=0.55, max_ho
         return []
 
     adjacency = defaultdict(list)
-    mention_counts = Counter()
     for edge in graph.get("edges", []):
         left, right = edge.get("from"), edge.get("to")
         if left in nodes and right in nodes:
@@ -202,9 +398,6 @@ def search_graph(graph, chunks, question, top_k=5, expansion_weight=0.55, max_ho
             # Tìm qua đồ thị là đi tìm bằng chứng, nên duyệt quan hệ theo cả hai chiều; chiều gốc vẫn được giữ
             # trong đồ thị.
             adjacency[right].append((left, edge))
-            if edge.get("type") == "MENTIONS" and nodes[right].get("kind") in _SOURCE_KINDS:
-                mention_counts[left] += 1
-    n_sources = sum(1 for node in nodes.values() if node.get("kind") in _SOURCE_KINDS)
 
     def concept_idf(concept_id):
         """IDF của một khái niệm theo số nguồn nhắc tới nó: khái niệm càng hiếm càng nặng ký."""

@@ -1,6 +1,14 @@
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
-from vskr.retrieval.knowledge_graph import build_graph, search_graph
+import numpy as np
+
+from vskr.config import load_config, video_dir
+from vskr.retrieval import index as index_mod
+from vskr.retrieval.knowledge_graph import build_graph, keywords, search_graph
+from vskr.util import write_json
 
 
 class TestKnowledgeGraph(unittest.TestCase):
@@ -107,6 +115,143 @@ class TestGraphRanking(unittest.TestCase):
         # Cụm từ chỉ khớp khi đứng liền nhau và đủ cả từ, không khớp một phần.
         partial = search_graph(graph, chunks, "dockerx compose", top_k=2)
         self.assertNotIn("docker compose", {t for hit in partial for t in hit["matched_concepts"]})
+
+
+class _DummyEmbedder:
+    """Bộ nhúng giả kích thước cố định để kiểm thử lập chỉ mục offline."""
+    def encode_passages(self, texts):
+        vecs = np.ones((len(texts), 4), dtype=np.float32)
+        vecs /= np.linalg.norm(vecs, axis=1, keepdims=True)
+        return vecs
+
+
+class TestCleanKnowledgeGraph(unittest.TestCase):
+    """Kiểm thử lọc từ khẩu ngữ, cụm 2 âm tiết, giới hạn CO_OCCURS và bảo toàn quan hệ verified."""
+
+    def test_clean_keywords_filters_colloquial_prioritizes_tech_and_adds_bigrams(self):
+        text = (
+            "Anh em xem nhé, thầy mở file pg_hba.conf rồi cấu hình thanh ghi và bộ nhớ. "
+            "Thanh ghi phối hợp cùng bộ nhớ trong pgAdmin4 luôn nhé anh em."
+        )
+        legacy = keywords(text, limit=8, clean=False)
+        self.assertIn("anh", legacy)
+        self.assertIn("em", legacy)
+
+        cleaned = keywords(text, limit=8, clean=True)
+        for noisy in ("anh", "em", "thầy", "xem", "mở", "rồi", "luôn"):
+            self.assertNotIn(noisy, cleaned)
+        self.assertIn("pg_hba", cleaned)
+        self.assertIn("pgadmin4", cleaned)
+        self.assertIn("thanh ghi", cleaned)
+        self.assertIn("bộ nhớ", cleaned)
+
+    def test_clean_build_graph_caps_co_occurs_drops_high_df_and_rejects_colloquial_relations(self):
+        extra_terms = "alpha_1 beta_2 gamma_3 delta_4 eps_5 zeta_6 eta_7 theta_8 iota_9 kappa_10"
+        chunks = _video_chunks(
+            f"anh em học postgres tablespace {extra_terms}",
+            *[f"anh em dùng postgres ở bài {i} với dữ liệu mẫu" for i in range(1, 10)],
+        )
+
+        def extractor(chunk):
+            if chunk["chunk_id"] != "v:0000":
+                return []
+            return [
+                {"head": "anh", "relation": "USES", "tail": "postgres",
+                 "evidence": "anh em học postgres"},
+                {"head": "postgres", "relation": "USES", "tail": "tablespace",
+                 "evidence": "học postgres tablespace"},
+            ]
+
+        graph = build_graph(chunks, max_keywords_per_segment=12, relation_extractor=extractor, clean_concepts=True)
+        node_ids = {node["id"] for node in graph["nodes"]}
+        self.assertNotIn("concept:anh", node_ids)
+        self.assertNotIn("concept:em", node_ids)
+
+        co_chunk0 = [
+            edge for edge in graph["edges"]
+            if edge["type"] == "CO_OCCURS" and edge.get("evidence_chunk_id") == "v:0000"
+        ]
+        # Tối đa 8 khái niệm đồng xuất hiện mỗi đoạn -> tối đa C(8, 2) = 28 cạnh, và bỏ postgres (10/10 > 35%).
+        self.assertLessEqual(len(co_chunk0), 28)
+        self.assertFalse(any("concept:postgres" in (e["from"], e["to"]) for e in co_chunk0))
+
+        verified = [(e["from"], e["to"], e["type"]) for e in graph["edges"] if e.get("verified")]
+        self.assertIn(("concept:postgres", "concept:tablespace", "USES"), verified)
+        self.assertFalse(any("concept:anh" in pair[:2] for pair in verified))
+
+    def test_search_graph_clean_concepts_filters_legacy_graph_without_rebuild(self):
+        chunks = _video_chunks(
+            "anh em cấu hình pg_wal để ghi nhật ký giao dịch",
+            *["anh em xem database chung ở đoạn phụ" for _ in range(9)],
+        )
+        # Dựng đồ thị kiểu cũ: nút concept:em và concept:database xuất hiện ở 10/10 đoạn (100% > 35%).
+        legacy_graph = build_graph(chunks, clean_concepts=False)
+
+        noisy_hits = search_graph(legacy_graph, chunks, "anh em cho hỏi pg_wal trong database dùng làm gì",
+                                  top_k=10, clean_concepts=False)
+        self.assertEqual(len(noisy_hits), 10)
+
+        clean_hits = search_graph(legacy_graph, chunks, "anh em cho hỏi pg_wal trong database dùng làm gì",
+                                  top_k=10, clean_concepts=True, max_df_ratio=0.35)
+        self.assertEqual([h["chunk"]["chunk_id"] for h in clean_hits], ["v:0000"])
+        self.assertEqual(clean_hits[0]["matched_concepts"], ["pg_wal"])
+
+    def test_index_build_preserves_valid_verified_relations_when_extractor_empty(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        cfg = load_config()
+        cfg["paths"]["data_dir"] = str(tmp)
+        cfg["chunk"]["min_chars"] = 5
+        cfg["chunk"]["use_code_text"] = False
+        cfg["knowledge_graph"]["extract_relations"] = False
+
+        v1 = video_dir(cfg, "v1")
+        write_json(v1 / "meta.json", {"video_id": "v1", "title": "PG", "duration": 90, "url": "u"})
+        write_json(v1 / "transcript.json", {"segments": [
+            {"start": 0, "end": 40, "text": "Anh em thấy PostgreSQL dùng thư mục pg_wal để ghi nhật ký."},
+            {"start": 50, "end": 85, "text": "Tablespace giúp tách ổ đĩa vật lý cho bảng lớn."},
+        ]})
+        write_json(v1 / "scenes.json", {"scene_starts": [0, 50]})
+
+        index_mod.build(cfg, _DummyEmbedder())
+        loaded_first = index_mod.load(cfg)
+        chunk0_id = loaded_first.chunks[0]["chunk_id"]
+        chunk1_id = loaded_first.chunks[1]["chunk_id"]
+
+        # Giả lập đồ thị cũ có 3 cạnh verified: 1 hợp lệ, 1 khẩu ngữ ("em"), 1 bằng chứng không còn khớp.
+        old_graph = dict(loaded_first.graph)
+        old_graph["nodes"] = list(old_graph["nodes"]) + [
+            {"id": "concept:postgresql", "kind": "concept", "label": "PostgreSQL"},
+            {"id": "concept:pg_wal", "kind": "concept", "label": "pg_wal"},
+            {"id": "concept:em", "kind": "concept", "label": "em"},
+            {"id": "concept:tablespace", "kind": "concept", "label": "Tablespace"},
+            {"id": "concept:raid", "kind": "concept", "label": "raid"},
+        ]
+        old_graph["edges"] = list(old_graph["edges"]) + [
+            {
+                "from": "concept:postgresql", "to": "concept:pg_wal", "type": "USES", "weight": 1,
+                "evidence": "PostgreSQL dùng thư mục pg_wal", "evidence_chunk_id": chunk0_id, "verified": True,
+            },
+            {
+                "from": "concept:em", "to": "concept:pg_wal", "type": "USES", "weight": 1,
+                "evidence": "Anh em thấy PostgreSQL dùng thư mục pg_wal", "evidence_chunk_id": chunk0_id, "verified": True,
+            },
+            {
+                "from": "concept:tablespace", "to": "concept:raid", "type": "USES", "weight": 1,
+                "evidence": "câu bằng chứng cũ không còn trong đoạn", "evidence_chunk_id": chunk1_id, "verified": True,
+            },
+        ]
+        write_json(Path(tmp) / "index" / "knowledge_graph.json", old_graph)
+
+        cfg["knowledge_graph"]["clean_concepts"] = True
+        index_mod.build(cfg, _DummyEmbedder())
+        rebuilt = index_mod.load(cfg)
+        verified_edges = [
+            (e["from"], e["to"], e["type"])
+            for e in rebuilt.graph["edges"]
+            if e.get("verified") and e.get("evidence")
+        ]
+        self.assertEqual(verified_edges, [("concept:postgresql", "concept:pg_wal", "USES")])
 
 
 if __name__ == "__main__":

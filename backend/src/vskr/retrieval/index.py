@@ -9,7 +9,7 @@ import numpy as np
 from .bm25 import BM25, tokenize
 from .chunker import make_chunks, make_scene_chunks, make_slide_chunks
 from ..config import data_dir, index_dir, video_dir, videos_dir
-from .knowledge_graph import build_graph
+from .knowledge_graph import build_graph, preserve_verified_relations
 from .screen_filter import load_screen_text
 from ..util import read_json, write_json
 
@@ -328,14 +328,25 @@ def build(cfg, embedder, progress=None, output_dir=None):
         progress("graph", "Đang dựng đồ thị khái niệm…")
     idir = Path(output_dir) if output_dir is not None else index_dir(cfg)
     idir.mkdir(parents=True, exist_ok=True)
+    old_graph_path = idir / "knowledge_graph.json"
+    old_graph = None
+    if old_graph_path.is_file():
+        try:
+            old_graph = read_json(old_graph_path)
+        except (OSError, ValueError):
+            old_graph = None
     kg_cfg = cfg.get("knowledge_graph", {})
+    clean_concepts = bool(kg_cfg.get("clean_concepts", False))
     graph = build_graph(
         chunks,
         vectors=vectors,
         link_threshold=float(kg_cfg.get("link_threshold", 0.78)),
         max_links=int(kg_cfg.get("max_links_per_section", 2)),
         relation_extractor=_relation_extractor(cfg),
+        clean_concepts=clean_concepts,
     )
+    if old_graph is not None:
+        graph = preserve_verified_relations(graph, old_graph, chunks, clean_concepts=clean_concepts)
     np.save(idir / "vectors.npy", vectors)
     write_json(idir / "chunks.json", chunks)
     write_json(idir / "knowledge_graph.json", graph)

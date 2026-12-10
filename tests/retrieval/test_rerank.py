@@ -137,6 +137,84 @@ class TestRerank(unittest.TestCase):
             second = reranker_mod.shared_reranker({**cfg, "revision": "r2"})
             self.assertIsNot(second, first)
             self.assertEqual(len(reranker_mod._shared), 1)
+            for extra in ({"quantize_int8": True}, {"batch_size": 4}, {"snippet_chars": 900}):
+                changed = reranker_mod.shared_reranker({**cfg, "revision": "r2", **extra})
+                self.assertIsNot(changed, second)
+                second = changed
+
+    def test_batch_size_sorts_by_length_and_restores_original_order(self):
+        texts = [
+            "đoạn rất dài số không " * 8,
+            "ngắn 1",
+            "đoạn vừa phải số hai " * 3,
+            "ngắn 3",
+            "đoạn cực dài số bốn " * 12,
+        ]
+        expected = {t: float(i * 10 + 1) for i, t in enumerate(texts)}
+        model = FakeModel(expected)
+        reranker = Reranker({"model": "m", "revision": "r", "max_length": 256, "batch_size": 2})
+        reranker._model = model
+        scores = reranker.score("câu hỏi", texts)
+        self.assertEqual(scores, [1.0, 11.0, 21.0, 31.0, 41.0])
+        self.assertEqual([len(call) for call in model.calls], [2, 2, 1])
+        flat_lengths = [len(t) for call in model.calls for t in call]
+        self.assertEqual(flat_lengths, sorted(flat_lengths))
+
+    def test_snippet_chars_keeps_opening_and_matching_tail_screen_tags(self):
+        filler = " ".join(f"lời_giảng_{i}" for i in range(250))
+        screen = " | ".join(["Menu File Edit"] * 30 + ["postgresql.auto.conf shared_buffers = 128MB"] + ["Footer"] * 20)
+        code = "[Mã trên màn hình] CREATE INDEX idx_nv_ten ON nhan_vien(ten);"
+        long_text = f"Mở đầu bài giảng về cấu hình cơ sở dữ liệu. {filler}\n[Trên màn hình] {screen}\n{code}"
+
+        captured = []
+
+        class RecordingModel:
+            def predict(self, pairs, show_progress_bar=False):
+                captured.extend(t for _, t in pairs)
+                return [2.5 for _ in pairs]
+
+        reranker = Reranker({"model": "m", "revision": "r", "max_length": 256, "snippet_chars": 600})
+        reranker._model = RecordingModel()
+        scores = reranker.score("Tham số trong postgresql.auto.conf và lệnh CREATE INDEX hoạt động thế nào?", [long_text])
+        self.assertEqual(scores, [2.5])
+        self.assertEqual(len(captured), 1)
+        snippet = captured[0]
+        self.assertLessEqual(len(snippet), 600)
+        self.assertTrue(snippet.startswith("Mở đầu bài giảng"))
+        self.assertIn("[Trên màn hình]", snippet)
+        self.assertIn("postgresql.auto.conf", snippet)
+        self.assertIn("[Mã trên màn hình]", snippet)
+        self.assertIn("CREATE INDEX", snippet)
+        self.assertLess(snippet.index("Mở đầu bài giảng"), snippet.index("[Trên màn hình]"))
+        self.assertLess(snippet.index("[Trên màn hình]"), snippet.index("[Mã trên màn hình]"))
+
+    def test_quantize_int8_applies_dynamic_quantization_and_falls_back_on_error(self):
+        import torch
+
+        inner_orig = SimpleNamespace(name="fp32")
+        inner_quant = SimpleNamespace(name="int8")
+        holder = SimpleNamespace(model=inner_orig)
+        fake_ce = SimpleNamespace(
+            model=inner_orig,
+            _first_module=lambda: holder,
+        )
+        rcfg = {"model": "m", "revision": "r", "max_length": 256, "device": "cpu", "quantize_int8": True}
+        reranker = Reranker(rcfg)
+        with mock.patch("sentence_transformers.CrossEncoder", return_value=fake_ce), \
+                mock.patch("torch.ao.quantization.quantize_dynamic", return_value=inner_quant) as qdyn:
+            loaded = reranker._load()
+        self.assertIs(loaded, fake_ce)
+        qdyn.assert_called_once_with(inner_orig, {torch.nn.Linear}, dtype=torch.qint8)
+        self.assertIs(holder.model, inner_quant)
+
+        # Nếu lượng tử hoá lỗi thì giữ nguyên model gốc, không làm hỏng lượt nạp.
+        holder_err = SimpleNamespace(model=inner_orig)
+        fake_ce_err = SimpleNamespace(model=inner_orig, _first_module=lambda: holder_err)
+        with mock.patch("sentence_transformers.CrossEncoder", return_value=fake_ce_err), \
+                mock.patch("torch.ao.quantization.quantize_dynamic", side_effect=RuntimeError("không hỗ trợ")):
+            loaded_err = Reranker(rcfg)._load()
+        self.assertIs(loaded_err, fake_ce_err)
+        self.assertIs(holder_err.model, inner_orig)
 
     def test_new_retriever_uses_the_shared_reranker(self):
         rcfg = {"enabled": True, "model": "m", "revision": "r", "candidates": 4, "max_length": 512}

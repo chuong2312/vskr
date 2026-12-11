@@ -132,11 +132,23 @@ class TestFramesReuseScenes(unittest.TestCase):
 
 
 class TestIngestVisualSteps(unittest.TestCase):
+    """Bước hình quanh ASR: frames + OCR chạy trước ASR, VLM chạy sau (giả lập, không cần GPU)."""
+
     def _cfg(self, temp_dir, ocr=True, vlm=False, has_video=True):
         vdir = Path(temp_dir) / "videos" / "vid1"
         vdir.mkdir(parents=True)
         (vdir / "meta.json").write_text(json.dumps({"has_video_file": has_video}), encoding="utf-8")
         return {"paths": {"data_dir": temp_dir}, "ocr": {"enabled": ocr}, "vlm": {"enabled": vlm}}
+
+    def _recording_step(self, calls, fail=None):
+        from vskr.api import handlers
+
+        def fake(_cfg, step, ids):
+            calls.append((step, ids, handlers.runtime._gpu_model_lock.locked()))
+            if step == fail:
+                raise steps.StepUnavailable("no venv")
+
+        return mock.patch("vskr.pipeline.steps.run_step", side_effect=fake)
 
     def test_disabled_steps_do_nothing(self):
         from vskr.api import handlers
@@ -145,7 +157,8 @@ class TestIngestVisualSteps(unittest.TestCase):
             cfg = self._cfg(temp_dir, ocr=False, vlm=False)
             warnings = []
             with mock.patch("vskr.pipeline.frames.run") as extract, mock.patch("vskr.pipeline.steps.run_step") as run_step:
-                handlers.jobs._run_visual_steps(cfg, "job1", "vid1", warnings)
+                self.assertIsNone(handlers.jobs._run_frame_ocr_steps(cfg, "job1", "vid1", warnings))
+                handlers.jobs._run_vlm_step(cfg, "job1", "vid1", warnings, None)
         extract.assert_not_called()
         run_step.assert_not_called()
         self.assertEqual(warnings, [])
@@ -155,38 +168,50 @@ class TestIngestVisualSteps(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             cfg = self._cfg(temp_dir, vlm=True, has_video=False)
-            with mock.patch("vskr.pipeline.frames.run") as extract:
-                handlers.jobs._run_visual_steps(cfg, "job1", "vid1", [])
+            with mock.patch("vskr.pipeline.frames.run") as extract, mock.patch("vskr.pipeline.steps.run_step") as run_step:
+                self.assertIsNone(handlers.jobs._run_frame_ocr_steps(cfg, "job1", "vid1", []))
+                handlers.jobs._run_vlm_step(cfg, "job1", "vid1", [], None)
         extract.assert_not_called()
+        run_step.assert_not_called()
 
-    def test_frames_then_ocr_then_vlm_each_under_gpu_lock(self):
+    def test_frames_and_ocr_before_asr_then_vlm_each_under_gpu_lock(self):
         from vskr.api import handlers
 
         with tempfile.TemporaryDirectory() as temp_dir:
             cfg = self._cfg(temp_dir, vlm=True)
             calls = []
-            with mock.patch("vskr.pipeline.frames.run") as extract, \
-                 mock.patch("vskr.pipeline.steps.run_step",
-                            side_effect=lambda _cfg, step, ids: calls.append((step, ids, handlers.runtime._gpu_model_lock.locked()))):
-                handlers.jobs._run_visual_steps(cfg, "job1", "vid1", [])
-        extract.assert_called_once_with(cfg, "vid1")
+            with mock.patch("vskr.pipeline.frames.run") as extract, self._recording_step(calls):
+                ready = handlers.jobs._run_frame_ocr_steps(cfg, "job1", "vid1", [])
+                self.assertEqual(calls, [("ocr", ["vid1"], True)])
+                handlers.jobs._run_vlm_step(cfg, "job1", "vid1", [], ready)
+        self.assertIs(ready, True)
+        extract.assert_called_once_with(cfg, "vid1")  # VLM không trích frame lần nữa
         self.assertEqual(calls, [("ocr", ["vid1"], True), ("vlm", ["vid1"], True)])
+
+    def test_ocr_off_vlm_on_extracts_frames_just_before_vlm(self):
+        from vskr.api import handlers
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cfg = self._cfg(temp_dir, ocr=False, vlm=True)
+            order = []
+            with mock.patch("vskr.pipeline.frames.run", side_effect=lambda *_: order.append("frames")), \
+                 mock.patch("vskr.pipeline.steps.run_step", side_effect=lambda _c, step, _i: order.append(step)):
+                ready = handlers.jobs._run_frame_ocr_steps(cfg, "job1", "vid1", [])
+                self.assertEqual(order, [])
+                handlers.jobs._run_vlm_step(cfg, "job1", "vid1", [], ready)
+        self.assertEqual(order, ["frames", "vlm"])
 
     def test_ocr_failure_warns_and_vlm_still_runs(self):
         from vskr.api import handlers
 
-        def fake(_cfg, step, _ids):
-            if step == "ocr":
-                raise steps.StepUnavailable("no venv")
-
         with tempfile.TemporaryDirectory() as temp_dir:
             cfg = self._cfg(temp_dir, vlm=True)
-            warnings = []
-            with mock.patch("vskr.pipeline.frames.run"), \
-                 mock.patch("vskr.pipeline.steps.run_step", side_effect=fake) as run_step, \
+            warnings, calls = [], []
+            with mock.patch("vskr.pipeline.frames.run"), self._recording_step(calls, fail="ocr"), \
                  self.assertLogs(level="WARNING"):
-                handlers.jobs._run_visual_steps(cfg, "job1", "vid1", warnings)
-        self.assertEqual([c.args[1] for c in run_step.call_args_list], ["ocr", "vlm"])
+                ready = handlers.jobs._run_frame_ocr_steps(cfg, "job1", "vid1", warnings)
+                handlers.jobs._run_vlm_step(cfg, "job1", "vid1", warnings, ready)
+        self.assertEqual([c[0] for c in calls], ["ocr", "vlm"])
         self.assertEqual(len(warnings), 1)
         self.assertIn("OCR", warnings[0])
         self.assertFalse(handlers.runtime._gpu_model_lock.locked())
@@ -200,9 +225,112 @@ class TestIngestVisualSteps(unittest.TestCase):
             with mock.patch("vskr.pipeline.frames.run", side_effect=RuntimeError("ffmpeg")), \
                  mock.patch("vskr.pipeline.steps.run_step") as run_step, \
                  self.assertLogs(level="WARNING"):
-                handlers.jobs._run_visual_steps(cfg, "job1", "vid1", warnings)
+                ready = handlers.jobs._run_frame_ocr_steps(cfg, "job1", "vid1", warnings)
+                handlers.jobs._run_vlm_step(cfg, "job1", "vid1", warnings, ready)
+        self.assertIs(ready, False)
         run_step.assert_not_called()
         self.assertEqual(len(warnings), 1)
+
+    def test_vlm_failure_only_warns(self):
+        from vskr.api import handlers
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cfg = self._cfg(temp_dir, ocr=False, vlm=True)
+            warnings = []
+            with mock.patch("vskr.pipeline.frames.run"), self._recording_step([], fail="vlm"), \
+                 self.assertLogs(level="WARNING"):
+                handlers.jobs._run_vlm_step(cfg, "job1", "vid1", warnings, None)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("VLM", warnings[0])
+
+
+class TestIngestJobOrder(unittest.TestCase):
+    """Thứ tự cả job: quét cảnh, frame, OCR, ASR, VLM, slide, chỉ mục."""
+
+    def _run_job(self, temp_dir, ocr=True, vlm=True, has_video=True, fail_step=None, frames_error=None):
+        from vskr.access import audit
+        from vskr.api import handlers
+        from vskr.api.handlers import job_store
+
+        cfg = {
+            "paths": {"data_dir": temp_dir},
+            "ocr": {"enabled": ocr}, "vlm": {"enabled": vlm},
+            "code_text": {"ingest": False},
+        }
+        calls, phases = [], []
+
+        def fake_step(_cfg, step, _ids):
+            calls.append(step)
+            if step == fail_step:
+                raise steps.StepUnavailable("no venv")
+
+        def fake_frames(_cfg, _vid):
+            calls.append("frames")
+            if frames_error:
+                raise frames_error
+
+        def fake_asr(_cfg, video_ids, progress=None):
+            calls.append("asr")
+            (Path(temp_dir) / "videos" / video_ids[0] / "transcript.json").write_text("[]", encoding="utf-8")
+
+        def fake_update(job_id, **changes):
+            if "phase" in changes:
+                phases.append(changes["phase"])
+
+        def fake_init_service(force=False):
+            handlers.runtime.state["service"] = object()
+
+        meta = {"video_id": "vid1", "title": "Bài 1", "has_video_file": has_video}
+        source = {"kind": "file", "path": str(Path(temp_dir) / "up.mp4"), "video_id": "vid1", "title": "Bài 1"}
+        job = {}
+        with mock.patch.object(handlers.jobs, "load_config", return_value=cfg), \
+                mock.patch.object(handlers.jobs, "ingest_file", return_value=dict(meta)), \
+                mock.patch("vskr.pipeline.frames.detect_scenes_only",
+                           side_effect=lambda *_: calls.append("scenes") or {"detection_status": "ok"}), \
+                mock.patch("vskr.pipeline.frames.run", side_effect=fake_frames), \
+                mock.patch("vskr.pipeline.steps.run_step", side_effect=fake_step), \
+                mock.patch("vskr.pipeline.asr.run", side_effect=fake_asr), \
+                mock.patch.object(handlers.jobs, "_rebuild_index", side_effect=lambda *a, **k: calls.append("index")), \
+                mock.patch.object(handlers.jobs, "_init_service", side_effect=fake_init_service), \
+                mock.patch.object(handlers.jobs, "_update_job", side_effect=fake_update), \
+                mock.patch.object(audit, "write_event"), mock.patch.object(job_store, "save_job"), \
+                mock.patch.dict(handlers.runtime.state, {"service": None, "error": None}), \
+                mock.patch.dict(handlers.runtime._jobs, {"job1": {"job_id": "job1", "status": "queued"}}), \
+                self.assertLogs(level="WARNING") if (fail_step or frames_error) else contextlib.nullcontext():
+            Path(temp_dir, "videos", "vid1").mkdir(parents=True)
+            handlers.jobs._process_ingest_job("job1", source)
+        return calls, phases
+
+    def test_ocr_runs_before_asr_and_vlm_after(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls, phases = self._run_job(temp_dir)
+        self.assertEqual(calls, ["scenes", "frames", "ocr", "asr", "vlm", "index"])
+        self.assertEqual(phases, ["ingest", "scenes", "frames", "ocr", "asr", "vlm", "index", "reload", "done"])
+
+    def test_ocr_failure_still_runs_asr(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls, _ = self._run_job(temp_dir, fail_step="ocr")
+        self.assertEqual(calls, ["scenes", "frames", "ocr", "asr", "vlm", "index"])
+
+    def test_frame_failure_still_runs_asr_but_not_vlm(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls, _ = self._run_job(temp_dir, frames_error=RuntimeError("ffmpeg"))
+        self.assertEqual(calls, ["scenes", "frames", "asr", "index"])
+
+    def test_ocr_off_keeps_old_order(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls, _ = self._run_job(temp_dir, ocr=False)
+        self.assertEqual(calls, ["scenes", "asr", "frames", "vlm", "index"])
+
+    def test_everything_off_only_asr(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls, _ = self._run_job(temp_dir, ocr=False, vlm=False)
+        self.assertEqual(calls, ["scenes", "asr", "index"])
+
+    def test_audio_only_has_no_visual_steps(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls, _ = self._run_job(temp_dir, has_video=False)
+        self.assertEqual(calls, ["scenes", "asr", "index"])
 
 
 class TestOcrFrameStats(unittest.TestCase):

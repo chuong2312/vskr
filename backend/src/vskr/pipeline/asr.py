@@ -1,9 +1,9 @@
 """ASR bằng faster-whisper. Nạp model một lần cho tất cả video rồi giải phóng.
 
-Thử nghiệm ``asr.screen_hotwords``: lấy thuật ngữ trên màn hình của chính video (``screen_terms``) làm ``hotwords`` cho
+``asr.screen_hotwords`` (mặc định bật): lấy thuật ngữ trên màn hình của chính video (``screen_terms``) làm ``hotwords`` cho
 từng phần âm thanh. Kết quả có thể ghi ra ``transcript.<tên>.json`` để so với bản chép lời đang dùng mà không ghi đè.
 
-Thử nghiệm ``asr.word_timestamps``: lấy mốc từng từ rồi chia lại đoạn theo câu (``split_words``), vì hotwords làm Whisper
+``asr.word_timestamps`` (mặc định bật): lấy mốc từng từ rồi chia lại đoạn theo câu (``split_words``), vì hotwords làm Whisper
 trả đoạn dài hơn nhiều (đo 2026-12-07: trung vị 2,5 → 10 giây, có đoạn 51 giây) nên mốc trích dẫn thô hơn.
 """
 import gc
@@ -162,7 +162,7 @@ def show_hotwords(cfg, video_ids):
     """In thuật ngữ sẽ dùng làm ``hotwords`` cho từng phần của mỗi video; không nạp model, không ghi file."""
     a = cfg["asr"]
     if not a["screen_hotwords"]:
-        print("[asr] asr.screen_hotwords đang tắt: chạy thật cần thêm --screen-hotwords")
+        print("[asr] asr.screen_hotwords đang tắt: chạy thật cần bật cấu hình hoặc thêm --screen-hotwords")
     count_tokens = _token_counter(a["model"])
     part_duration = max(60, int(a.get("segment_duration_s", 900)))
     for vid in video_ids:

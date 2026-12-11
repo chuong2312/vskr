@@ -176,11 +176,12 @@ class TestCli(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         return err.getvalue()
 
-    def test_screen_hotwords_needs_an_explicit_out_stem(self):
-        # Thoát trước khi gọi asr.run (SystemExit mã 2), nên transcript.json không bị ghi đè.
-        self.assertIn("--screen-hotwords cần --out-stem", self._main_fails("--screen-hotwords", "--force"))
-        run, _ = self._main("--screen-hotwords", "--out-stem", "transcript", "--force")
+    def test_flags_do_not_need_out_stem_now_that_config_defaults_on(self):
+        # Chạy thường ghi transcript.json theo cấu hình; cờ chỉ ép bật/tắt, không còn bắt buộc --out-stem.
+        run, _ = self._main("--screen-hotwords", "--word-timestamps", "--force")
         self.assertEqual(run.call_args.kwargs["out_stem"], "transcript")
+        self.assertIs(run.call_args.kwargs["screen_hotwords"], True)
+        self.assertIs(run.call_args.kwargs["word_timestamps"], True)
 
     def test_bad_out_stem_is_a_short_error(self):
         self.assertIn("tên file kết quả phải là transcript", self._main_fails("--out-stem", "meta"))
@@ -202,10 +203,18 @@ class TestCli(unittest.TestCase):
         run, _ = self._main("--word-timestamps", "--out-stem", "transcript.words", "--force")
         self.assertIs(run.call_args.kwargs["word_timestamps"], True)
 
-    def test_word_timestamps_also_needs_an_explicit_out_stem(self):
-        self.assertIn("--word-timestamps cần --out-stem", self._main_fails("--word-timestamps", "--force"))
-        self.assertIn("--screen-hotwords --word-timestamps cần --out-stem",
-                      self._main_fails("--screen-hotwords", "--word-timestamps", "--force"))
+    def test_no_flags_force_features_off(self):
+        run, _ = self._main("--no-screen-hotwords", "--no-word-timestamps")
+        self.assertIs(run.call_args.kwargs["screen_hotwords"], False)
+        self.assertIs(run.call_args.kwargs["word_timestamps"], False)
+
+    def test_default_config_turns_both_features_on(self):
+        from vskr.config import ROOT
+        import yaml
+
+        a = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))["asr"]
+        self.assertIs(a["screen_hotwords"], True)
+        self.assertIs(a["word_timestamps"], True)
 
     def test_show_hotwords_does_not_run_asr(self):
         run, show = self._main("--show-hotwords")

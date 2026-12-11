@@ -262,15 +262,20 @@ def build_graph(chunks, max_keywords_per_segment=12, vectors=None,
 
 
 def preserve_verified_relations(graph, old_graph, chunks, *, clean_concepts=False):
-    """Giữ lại các cạnh quan hệ LLM ``verified=True`` hợp lệ từ đồ thị cũ khi lượt dựng mới không trích được quan hệ.
+    """Giữ lại các cạnh quan hệ LLM ``verified=True`` hợp lệ từ đồ thị cũ cho những đoạn chưa trích mới.
 
+    Chỉ áp dụng cho ``evidence_chunk_id`` chưa có cạnh ``verified`` mới trong ``graph`` (nhờ vậy nếu
+    Ollama trích được vài đoạn đầu rồi lỗi giữa chừng thì các đoạn còn lại vẫn giữ được cạnh cũ hợp lệ).
     Chỉ giữ cạnh có ``evidence`` vẫn xuất hiện nguyên văn trong đoạn ``evidence_chunk_id`` mới và
     ``head``/``tail`` hợp lệ (bỏ từ khẩu ngữ khi ``clean_concepts=True``).
     """
     if not isinstance(old_graph, dict) or not isinstance(graph, dict):
         return graph
-    if any(edge.get("verified") and edge.get("evidence") for edge in graph.get("edges", [])):
-        return graph
+    covered_chunks = {
+        str(edge.get("evidence_chunk_id"))
+        for edge in graph.get("edges", [])
+        if edge.get("verified") and edge.get("evidence") and edge.get("evidence_chunk_id")
+    }
     old_verified = [
         edge for edge in old_graph.get("edges", [])
         if isinstance(edge, dict) and edge.get("verified") is True and edge.get("evidence")
@@ -291,6 +296,8 @@ def preserve_verified_relations(graph, old_graph, chunks, *, clean_concepts=Fals
     preserved = 0
     for edge in old_verified:
         chunk_id = str(edge.get("evidence_chunk_id") or "")
+        if not chunk_id or chunk_id in covered_chunks:
+            continue
         source_node_id = f"source:{chunk_id}"
         chunk = chunks_by_id.get(chunk_id)
         if chunk is None or source_node_id not in nodes:

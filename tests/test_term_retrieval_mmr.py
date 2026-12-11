@@ -152,10 +152,10 @@ class TestBM25Subtokens(unittest.TestCase):
 
 
 class TestCollapseRepeats(unittest.TestCase):
-    """Lọc lặp n-gram kiểu Gopher trong screen_filter, chunker và tương thích chunk_signature."""
+    """Lọc lặp n-gram vòng cho chữ VLM/code_text và giữ nguyên chữ hợp lệ cũng như tương thích chunk_signature."""
 
-    def test_collapse_repeated_ngrams_handles_single_and_multiword_repeats(self):
-        aa = "pgAdmin4 Object Explorer " + " ".join(["Aa"] * 50) + " Save As"
+    def test_collapse_repeated_ngrams_handles_loops_and_preserves_valid_short_repeats(self):
+        aa = "pgAdmin4 Object Explorer " + " ".join(["Aa"] * 5) + " Save As"
         self.assertEqual(collapse_repeated_ngrams(aa), "pgAdmin4 Object Explorer Aa Save As")
 
         vlm = "Sơ đồ gồm quản lý dữ liệu, " + " ".join(["quản lý các đối tượng trong database,"] * 5)
@@ -163,25 +163,40 @@ class TestCollapseRepeats(unittest.TestCase):
         self.assertEqual(collapsed.count("quản lý các đối tượng trong database,"), 1)
         self.assertIn("Sơ đồ gồm quản lý dữ liệu,", collapsed)
 
-        normal = "Dòng 1 giữ nguyên.\nDòng 2   cũng   giữ nguyên."
-        self.assertEqual(collapse_repeated_ngrams(normal), normal)
+        # Phép thử P3: các chuỗi CSS, từ láy tiếng Việt và dãy số hợp lệ phải giữ nguyên 100%.
+        for valid in (
+            "margin: 0 0 0 0;",
+            "Dữ liệu được nạp dần dần vào bộ đệm",
+            "Kết quả: 1 1 2 3 5 8",
+            "Dòng 1 giữ nguyên.\nDòng 2   cũng   giữ nguyên.",
+        ):
+            self.assertEqual(collapse_repeated_ngrams(valid), valid)
 
-    def test_filter_screen_text_and_chunkers_apply_collapse_repeats_only_when_enabled(self):
-        rows = [{"text": "Header " + " ".join(["Aa"] * 20), "start": 10.0, "end": 20.0, "type": "ocr"}]
-        kept_off, _ = filter_screen_text(rows, [10.0], 720, {"collapse_repeats": False})
-        kept_on, _ = filter_screen_text(rows, [10.0], 720, {"collapse_repeats": True})
-        self.assertEqual(kept_off[0]["text"], rows[0]["text"])
-        self.assertEqual(kept_on[0]["text"], "Header Aa")
-        self.assertIn("Aa Aa", rows[0]["text"])  # không sửa dict đầu vào
+        # Lặp vòng số hoặc ký hiệu hàng chục lần của VLM vẫn được gộp.
+        self.assertEqual(collapse_repeated_ngrams("0 " * 20), "0")
+        self.assertEqual(collapse_repeated_ngrams("| " * 20), "|")
+
+    def test_filter_screen_text_and_chunkers_apply_collapse_repeats_only_to_code_and_caption(self):
+        ocr_row = {"text": "Slide " + " ".join(["Aa"] * 10), "start": 10.0, "end": 20.0, "type": "ocr"}
+        code_row = {"text": "Header " + " ".join(["Aa"] * 10), "start": 10.0, "end": 20.0, "type": "code"}
+        kept_off, _ = filter_screen_text([ocr_row, code_row], [10.0], 720, {"collapse_repeats": False})
+        kept_on, _ = filter_screen_text([ocr_row, code_row], [10.0], 720, {"collapse_repeats": True})
+        self.assertEqual(kept_off[1]["text"], code_row["text"])
+        # Dòng OCR của slide không bị gộp; dòng code/VLM được gộp.
+        self.assertEqual(kept_on[0]["text"], ocr_row["text"])
+        self.assertEqual(kept_on[1]["text"], "Header Aa")
+        self.assertIn("Aa Aa", code_row["text"])  # không sửa dict đầu vào
 
         segs = [{"start": 0, "end": 25, "text": "nội dung bài giảng cơ sở dữ liệu"}]
         extras = [
+            {"start": 4, "end": 9, "text": "Slide " + " ".join(["Bb"] * 6), "type": "ocr"},
             {"start": 5, "end": 10, "text": "VLM " + " ".join(["lặp cụm từ"] * 4), "type": "caption"},
             {"start": 6, "end": 12, "text": "Code " + " ".join(["Aa"] * 15), "type": "code"},
         ]
         ch_off = make_chunks("v", segs, min_chars=5, extras=extras, collapse_repeats=False)
         ch_on = make_chunks("v", segs, min_chars=5, extras=extras, collapse_repeats=True)
         self.assertEqual(ch_off[0]["text"].count("Aa"), 15)
+        self.assertEqual(ch_on[0]["text"].count("Bb"), 6)  # chữ slide OCR giữ nguyên
         self.assertEqual(ch_on[0]["text"].count("Aa"), 1)
         self.assertEqual(ch_on[0]["text"].count("lặp cụm từ"), 1)
 

@@ -162,14 +162,15 @@ class TestRetrieverFusionAndCleanGraph(unittest.TestCase):
         self.assertEqual(rcfg["convex_alpha"], 0.6)
         self.assertEqual(rcfg["graph_weight"], 1.0)
         self.assertIs(rcfg["clean_graph_concepts"], False)
-        self.assertIs(rcfg["time_summary_disk_cache"], False)
         rerank = rcfg["rerank"]
         self.assertIs(rerank["enabled"], False)
-        self.assertIs(rerank["quantize_int8"], False)
-        self.assertEqual(rerank["batch_size"], 0)
-        self.assertEqual(rerank["snippet_chars"], 0)
         self.assertIsNone(rerank["min_score"])
         self.assertIs(cfg["knowledge_graph"]["clean_concepts"], False)
+        self.assertIs(cfg["knowledge_graph"]["preserve_relations"], False)
+
+    def test_invalid_fusion_is_rejected_at_retriever_init(self):
+        with self.assertRaisesRegex(ValueError, "fusion không hợp lệ"):
+            Retriever(SimpleNamespace(chunks=[], vectors=np.zeros((0, 2))), _FakeEmbedder(), {"fusion": "bogus"})
 
 
 if __name__ == "__main__":

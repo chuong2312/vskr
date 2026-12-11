@@ -345,7 +345,11 @@ def build(cfg, embedder, progress=None, output_dir=None):
         relation_extractor=_relation_extractor(cfg),
         clean_concepts=clean_concepts,
     )
-    if old_graph is not None:
+    preserve_relations = (
+        bool(kg_cfg.get("preserve_relations", False))
+        and bool(kg_cfg.get("extract_relations", True))
+    )
+    if old_graph is not None and preserve_relations:
         graph = preserve_verified_relations(graph, old_graph, chunks, clean_concepts=clean_concepts)
     np.save(idir / "vectors.npy", vectors)
     write_json(idir / "chunks.json", chunks)

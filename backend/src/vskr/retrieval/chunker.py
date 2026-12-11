@@ -9,7 +9,8 @@ def make_chunks(video_id, segments, window_s=50.0, overlap_s=10.0, min_chars=20,
     Trả về [{chunk_id, video_id, start, end, text, source_types}].
     Chunk gồm các đoạn ASR liên tiếp có tổng độ dài <= window_s (ít nhất 1 đoạn).
     Chunk kế tiếp bắt đầu ở đoạn đầu tiên có start >= start_chunk + (window - overlap).
-    Khi ``collapse_repeats=True``, gộp cụm 1..8 từ lặp liên tiếp trong chữ màn hình (OCR/VLM/code).
+    Khi ``collapse_repeats=True``, gộp cụm 1..8 từ bị lặp vòng liên tiếp trong chữ VLM/code_text
+    (không sửa dòng OCR của slide).
     """
     if overlap_s >= window_s:
         raise ValueError("overlap_s phải nhỏ hơn window_s")
@@ -30,7 +31,7 @@ def make_chunks(video_id, segments, window_s=50.0, overlap_s=10.0, min_chars=20,
             seen = []
             for e in extras:
                 t = e["text"].strip()
-                if collapse_repeats and t:
+                if collapse_repeats and t and e.get("type") in ("code", "caption"):
                     t = collapse_repeated_ngrams(t)
                 if t and e["end"] > start and e["start"] < end and t not in seen:
                     seen.append(t)

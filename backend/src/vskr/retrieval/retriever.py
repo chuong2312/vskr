@@ -23,6 +23,9 @@ ALLOWED_MASK_CACHE_SIZE = 512
 class Retriever:
     """Bộ tìm kiếm trên một chỉ mục đã nạp, dùng chung cho mọi câu hỏi."""
     def __init__(self, index, embedder, rcfg):
+        fusion = str(rcfg.get("fusion", "rrf") or "rrf").strip().lower()
+        if fusion not in ("rrf", "convex"):
+            raise ValueError(f"fusion không hợp lệ: {fusion}")
         self.index, self.embedder, self.cfg = index, embedder, rcfg
         self._semantic_terms_cache = {}
         self._allowed_mask_cache = OrderedDict()

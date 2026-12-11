@@ -243,15 +243,66 @@ class TestCleanKnowledgeGraph(unittest.TestCase):
         ]
         write_json(Path(tmp) / "index" / "knowledge_graph.json", old_graph)
 
+        # 1. Mặc định preserve_relations=False: không tự động chép lại cạnh cũ.
         cfg["knowledge_graph"]["clean_concepts"] = True
+        cfg["knowledge_graph"]["extract_relations"] = True
+        cfg["knowledge_graph"]["preserve_relations"] = False
+        with unittest.mock.patch.object(index_mod, "_relation_extractor", return_value=None):
+            index_mod.build(cfg, _DummyEmbedder())
+        rebuilt_default = index_mod.load(cfg)
+        self.assertEqual(
+            [e for e in rebuilt_default.graph["edges"] if e.get("verified") and e.get("evidence")],
+            [],
+        )
+
+        # 2. Đặt extract_relations=False thì dù preserve_relations=True vẫn không chép lại quan hệ LLM cũ.
+        write_json(Path(tmp) / "index" / "knowledge_graph.json", old_graph)
+        cfg["knowledge_graph"]["extract_relations"] = False
+        cfg["knowledge_graph"]["preserve_relations"] = True
         index_mod.build(cfg, _DummyEmbedder())
+        rebuilt_disabled = index_mod.load(cfg)
+        self.assertEqual(
+            [e for e in rebuilt_disabled.graph["edges"] if e.get("verified") and e.get("evidence")],
+            [],
+        )
+
+        # 3. Cả extract_relations=True và preserve_relations=True: giữ cạnh hợp lệ ở đoạn chưa trích mới,
+        # kể cả khi Ollama trích được đoạn khác rồi lỗi giữa chừng.
+        old_graph_partial = dict(old_graph)
+        old_graph_partial["nodes"] = list(old_graph["nodes"]) + [
+            {"id": "concept:ổ đĩa", "kind": "concept", "label": "ổ đĩa"},
+        ]
+        old_graph_partial["edges"] = list(old_graph["edges"]) + [
+            {
+                "from": "concept:tablespace", "to": "concept:ổ đĩa", "type": "USES", "weight": 1,
+                "evidence": "Tablespace giúp tách ổ đĩa", "evidence_chunk_id": chunk1_id, "verified": True,
+            },
+        ]
+        write_json(Path(tmp) / "index" / "knowledge_graph.json", old_graph_partial)
+        cfg["knowledge_graph"]["extract_relations"] = True
+        cfg["knowledge_graph"]["preserve_relations"] = True
+
+        def partial_extractor(chunk):
+            if chunk["chunk_id"] == chunk0_id:
+                return [{"head": "PostgreSQL", "relation": "USES", "tail": "pg_wal",
+                         "evidence": "PostgreSQL dùng thư mục pg_wal"}]
+            return []  # giả lập Ollama lỗi/timeout ở các đoạn còn lại
+
+        with unittest.mock.patch.object(index_mod, "_relation_extractor", return_value=partial_extractor):
+            index_mod.build(cfg, _DummyEmbedder())
         rebuilt = index_mod.load(cfg)
-        verified_edges = [
+        verified_edges = sorted(
             (e["from"], e["to"], e["type"])
             for e in rebuilt.graph["edges"]
             if e.get("verified") and e.get("evidence")
-        ]
-        self.assertEqual(verified_edges, [("concept:postgresql", "concept:pg_wal", "USES")])
+        )
+        self.assertEqual(
+            verified_edges,
+            [
+                ("concept:postgresql", "concept:pg_wal", "USES"),
+                ("concept:tablespace", "concept:ổ đĩa", "USES"),
+            ],
+        )
 
 
 if __name__ == "__main__":

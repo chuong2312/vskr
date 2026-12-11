@@ -79,17 +79,20 @@ class TestRerank(unittest.TestCase):
         self.assertNotIn("c2", [h["chunk"]["chunk_id"] for h in hits])
         self.assertNotIn("đáp án thật", model.calls[0])
 
-    def test_config_has_all_rerank_keys_and_is_off_by_default(self):
+    def test_config_has_all_rerank_keys_and_uses_the_measured_fast8_settings(self):
         cfg = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
         rerank = cfg["retrieval"]["rerank"]
-        self.assertFalse(rerank["enabled"])
+        # Bật với đúng cấu hình đã đo (STATUS 2026-12-12); đổi số nào thì phải đo lại.
+        self.assertIs(rerank["enabled"], True)
         for key in ("model", "revision", "candidates", "max_length", "quantize_int8", "batch_size", "snippet_tokens"):
             self.assertIn(key, rerank)
         self.assertEqual(rerank["model"], "BAAI/bge-reranker-v2-m3")
         self.assertEqual(len(rerank["revision"]), 40)
-        self.assertIs(rerank["quantize_int8"], False)
-        self.assertEqual(rerank["batch_size"], 0)
-        self.assertEqual(rerank["snippet_tokens"], 0)
+        self.assertEqual((rerank["candidates"], rerank["max_length"]), (8, 256))
+        self.assertIs(rerank["quantize_int8"], True)
+        self.assertEqual(rerank["batch_size"], 4)
+        self.assertEqual(rerank["snippet_tokens"], 256)
+        self.assertEqual(rerank["device"], "cpu")
 
     def test_rerank_false_keeps_original_order_and_skips_model(self):
         model = FakeModel({"đáp án thật": 5.0})

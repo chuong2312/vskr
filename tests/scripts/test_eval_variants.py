@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
+from unittest import mock
 from pathlib import Path
 
 from scripts.eval.eval_variants import RETRIEVAL_OVERRIDES, VARIANTS, apply_retrieval_overrides, apply_chunk_overrides, format_report, read_questions, run_variants
@@ -129,12 +130,19 @@ class TestEvalVariants(unittest.TestCase):
         self.assertEqual(self._top1(results["vlm_code"], "sc"), 0.0)  # bỏ EasyOCR: chữ chỉ có trong OCR không còn
         self.assertEqual(results["ocr_vlm_code"]["files_found"]["code_text.diff.json"], 1)
 
+    def test_base_variant_never_reranks_even_when_config_enables_it(self):
+        # models.yaml có thể bật xếp hạng lại cho người học; biến thể gốc vẫn phải là mốc không xếp hạng lại.
+        self.cfg["retrieval"]["rerank"]["enabled"] = True
+        with mock.patch("vskr.retrieval.retriever.shared_reranker", side_effect=AssertionError("không được nạp")) as shared:
+            results = self._run(["transcript"])
+        shared.assert_not_called()
+        self.assertEqual(self._top1(results["transcript"], "sp"), 1.0)
+
     def test_rerank_variant_only_overrides_retrieval_and_keeps_the_index_sources(self):
         self.assertEqual(VARIANTS["ocr_vlm_rerank"], VARIANTS["ocr_vlm"])
         merged = apply_retrieval_overrides(self.cfg["retrieval"], RETRIEVAL_OVERRIDES["ocr_vlm_rerank"])
         self.assertTrue(merged["rerank"]["enabled"])
         self.assertEqual(merged["rerank"]["revision"], self.cfg["retrieval"]["rerank"]["revision"])
-        self.assertFalse(self.cfg["retrieval"]["rerank"]["enabled"])
         self.assertNotIn("ocr_vlm", RETRIEVAL_OVERRIDES)
 
     def test_slide_variants_cover_every_detection_method(self):

@@ -20,9 +20,12 @@ MAX_QUESTION_CHARS = int(load_config()["limits"]["max_question_chars"])
 
 
 class AskRequest(BaseModel):
-    """Câu hỏi (tối đa ``limits.max_question_chars`` ký tự) và chế độ tìm kiếm tuỳ chọn."""
+    """Câu hỏi (tối đa ``limits.max_question_chars`` ký tự), chế độ tìm kiếm và phạm vi video/mốc thời gian tuỳ chọn."""
     question: str = Field(max_length=MAX_QUESTION_CHARS)
     mode: Optional[str] = None
+    video_id: Optional[str] = Field(default=None, max_length=256)
+    time_from: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    time_to: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 _CONTEXT_REFERENCE = re.compile(
@@ -62,8 +65,11 @@ def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=Fal
     """Trả lời một câu hỏi bằng service dùng chung.
 
     Từ chối sớm câu hỏi chỉ nhắc tới ngữ cảnh cũ. Người học và khách không được chọn chế độ
-    (``use_request_mode=False``). ``time_video_id``, ``time_from``, ``time_to`` chuyển thẳng cho ``Service.ask`` để hỏi
-    theo mốc thời gian của một video; ``guest`` báo người hỏi là khách (giới hạn khoảng thời gian thấp hơn). GPU bận quá ``GPU_LOCK_TIMEOUT_S`` giây thì trả 503 kèm Retry-After.
+    (``use_request_mode=False``). Khi ``use_request_mode=True`` (luồng quản trị), hàm kiểm tra thêm
+    ``req.video_id``, ``req.time_from`` và ``req.time_to`` để khoanh vùng đúng một video và khoảng thời gian.
+    ``time_video_id``, ``time_from``, ``time_to`` chuyển thẳng cho ``Service.ask`` để hỏi theo mốc thời gian của một
+    video; ``guest`` báo người hỏi là khách (giới hạn khoảng thời gian thấp hơn). GPU bận quá ``GPU_LOCK_TIMEOUT_S``
+    giây thì trả 503 kèm Retry-After.
     """
     q = req.question.strip()
     if not q:
@@ -71,6 +77,22 @@ def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=Fal
     mode = req.mode if use_request_mode else mode_override
     if mode not in (None, "vector", "bm25", "hybrid", "graph", "hybrid_graph"):
         raise HTTPException(400, "mode phải là vector, bm25, hybrid, graph hoặc hybrid_graph")
+    req_video_id = None
+    if use_request_mode:
+        req_video_id = (req.video_id or "").strip() or None
+        if (req.time_from is not None or req.time_to is not None) and req_video_id is None:
+            raise HTTPException(422, "Cần chọn một video khi hỏi theo mốc thời gian.")
+        if req.time_to is not None and req.time_from is None:
+            raise HTTPException(422, "time_to cần đi kèm time_from.")
+        if req.time_from is not None:
+            time_max_s = float(load_config()["retrieval"]["time_max_s"])
+            if req.time_from > time_max_s or (
+                req.time_to is not None and (req.time_to > time_max_s or req.time_to < req.time_from)
+            ):
+                raise HTTPException(
+                    422,
+                    f"Mốc thời gian không hợp lệ (0 đến {int(time_max_s)} giây, time_to không nhỏ hơn time_from).",
+                )
     if _is_contextless_followup(q):
         return {
             "answer": "Mình chưa thấy câu hỏi trước nên chưa biết bạn đang nhắc đến phần nào. Bạn hãy nêu rõ tên khái niệm hoặc nội dung cần hỏi, ví dụ: «Hàm sigmoid là gì?».",
@@ -89,10 +111,23 @@ def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=Fal
                 headers={"Retry-After": "10"},
             )
         try:
+            if use_request_mode and req_video_id is not None:
+                if req_video_id not in service.meta:
+                    raise HTTPException(404, "Không tìm thấy video.")
+                call_allowed_sources = {req_video_id}
+                call_time_video_id = req_video_id
+                call_time_from = req.time_from
+                call_time_to = req.time_to
+            else:
+                call_allowed_sources = allowed_sources
+                call_time_video_id = time_video_id
+                call_time_from = time_from
+                call_time_to = time_to
             return service.ask(q, mode=mode, llm_lock=_gpu_model_lock, lock_timeout=GPU_LOCK_TIMEOUT_S,
-                               owner_id=owner_id, shared_only=shared_only, allowed_sources=allowed_sources,
+                               owner_id=owner_id, shared_only=shared_only, allowed_sources=call_allowed_sources,
                                project_id=project_id, admin=admin,
-                               time_video_id=time_video_id, time_from=time_from, time_to=time_to, guest=guest)
+                               time_video_id=call_time_video_id, time_from=call_time_from, time_to=call_time_to,
+                               guest=guest)
         finally:
             _release_service(service)
     except HTTPException:

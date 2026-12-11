@@ -80,9 +80,9 @@ class TestRetrieverFusionAndCleanGraph(unittest.TestCase):
         self.assertEqual(hits[0]["chunk"]["chunk_id"], "c0")
         self.assertAlmostEqual(hits[0]["score"], 0.65)
 
-        bad_ret = Retriever(idx, _FakeEmbedder(), {"mode": "hybrid", "fusion": "unknown"})
-        with self.assertRaises(ValueError):
-            bad_ret.search("tài liệu")
+        # Giá trị fusion sai bị từ chối ngay khi khởi tạo, không đợi tới lần tìm kiếm đầu tiên.
+        with self.assertRaisesRegex(ValueError, "fusion"):
+            Retriever(idx, _FakeEmbedder(), {"mode": "hybrid", "fusion": "unknown"})
 
     def test_hybrid_graph_and_graph_modes_apply_clean_concepts_and_graph_weight(self):
         chunks = [

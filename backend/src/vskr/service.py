@@ -12,7 +12,7 @@ from .retrieval.embedder import Embedder
 from . import time_range
 from .qa import answer_question, build_time_note
 from .retrieval.retriever import Retriever
-from .retrieval.time_query import code_screen_ranges, is_overview_query, parse_time_query
+from .retrieval.time_query import code_screen_ranges, parse_time_query
 from .util import fmt_time, source_link
 from .access.visibility import is_visible
 
@@ -57,6 +57,7 @@ class Service:
             self.summary_cache = time_range.SummaryCache(
                 cache_size,
                 db_path=data_dir(cfg) / "summary_cache.sqlite3",
+                max_disk_entries=int(cfg["retrieval"].get("time_summary_disk_max_entries", 2048)),
             )
             self.summary_cache.prune_unknown_videos(set(self.meta))
         else:
@@ -156,19 +157,6 @@ class Service:
         """
         return {**self.cfg["llm"], "request_num_ctx": int(self.cfg["retrieval"]["time_map_num_ctx"])}
 
-    def _overview_hits(self, video_id, allowed_sources):
-        """Lấy tối đa ``top_k`` đoạn rải đều theo thời gian của ``video_id`` (đã lọc quyền xem) cho câu hỏi tổng quan."""
-        top_k = max(1, int(self.cfg["retrieval"].get("top_k", 5)))
-        all_hits = self.retriever.range_chunks(video_id, float("-inf"), float("inf"), allowed_sources=allowed_sources)
-        non_empty = [h for h in all_hits if str(h["chunk"].get("text") or "").strip()]
-        pool = non_empty or all_hits
-        if len(pool) <= top_k:
-            return pool
-        last = len(pool) - 1
-        if top_k == 1:
-            return [pool[last // 2]]
-        return [pool[round(n * last / (top_k - 1))] for n in range(top_k)]
-
     def _answer_by_summaries(self, question, video_id, windows, start, end, code_ranges):
         """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU.
 
@@ -263,19 +251,7 @@ class Service:
         answer_lcfg = self.cfg["llm"]
         plan = None
         if window is None:
-            if (
-                time_video_id is not None
-                and self.cfg["retrieval"].get("overview_spread", False)
-                and is_overview_query(question)
-            ):
-                hits = self._overview_hits(time_video_id, allowed_sources)
-                note = (
-                    "GHI CHÚ CỦA HỆ THỐNG (không phải nguồn, không trích dẫn, không chép mốc thời gian vào câu trả lời; "
-                    "vẫn kèm số nguồn [n]): Các nguồn ở trên là các đoạn trích rải đều từ đầu đến cuối bài giảng "
-                    "(không liệt kê hết mọi đoạn). Hãy tổng hợp ý chính theo mạch bài giảng dựa trên các nguồn."
-                )
-            else:
-                hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
+            hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
         else:
             start, end, rank_query = window
             ranges = []

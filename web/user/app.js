@@ -24,6 +24,7 @@ const state = {
 
 function sourceKey(source) {
   return JSON.stringify([
+    source.part_summary ? "part" : "source",
     String(source.n), source.source_type || "", source.video_id || "",
     source.document_id || "", String(source.section ?? ""),
   ]);
@@ -989,7 +990,11 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
   if (Array.isArray(result.part_summaries) && result.part_summaries.length > 0) {
     const partList = make("div", "source-list part-timeline-list");
     for (const part of result.part_summaries) {
+      const partSource = { ...part, source_type: "video", part_summary: true };
       const card = make("article", "source-card part-timeline-card");
+      card.dataset.turnId = String(turnId);
+      card.dataset.sourceNumber = String(part.n);
+      card.dataset.sourceKey = sourceKey(partSource);
       const heading = make("div", "source-heading");
       heading.append(make("span", "source-number", `Phần ${part.n}`));
       if (part.title) heading.append(make("span", "source-title", part.title));
@@ -999,7 +1004,7 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
       const partActions = make("div", "source-actions");
       const play = make("button", "small-button", `Phát từ ${formatTime(part.start)}`);
       play.type = "button";
-      play.addEventListener("click", () => openSource({ ...part, source_type: "video" }, turnId));
+      play.addEventListener("click", () => openSource(partSource, turnId));
       partActions.append(play);
       if (part.link && /^https:\/\//i.test(part.link)) {
         const link = make("a", "source-link", "Mở video nguồn ↗");
@@ -1011,9 +1016,15 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
       card.append(partActions);
       partList.append(card);
     }
+    const partNote = make(
+      "p",
+      "feedback-note part-timeline-note",
+      "Tóm tắt tự động từng phần bài giảng — có thể lược bớt chi tiết; bấm Phát từ để đối chiếu video gốc.",
+    );
     const partDetails = make("details", "source-details part-timeline-details");
     partDetails.append(
       make("summary", "source-summary", `Diễn biến từng phần (${result.part_summaries.length})`),
+      partNote,
       partList,
     );
     root.append(partDetails);

@@ -138,17 +138,25 @@ class SummaryCache:
         self._items = OrderedDict()
         self._key_videos = {}
         self._lock = threading.Lock()
+        self._db_ready = False
         if self.db_path is not None:
             self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _open_conn(self) -> sqlite3.Connection:
         assert self.db_path is not None
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.db_path.exists():
+        existed = self.db_path.exists()
+        if not existed:
+            self._db_ready = False
             fd = os.open(self.db_path, os.O_CREAT | os.O_WRONLY, 0o600)
             os.close(fd)
             os.chmod(self.db_path, 0o600)
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        return sqlite3.connect(self.db_path, timeout=10)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = self._open_conn()
+        if self._db_ready:
+            return conn
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(
@@ -160,6 +168,7 @@ class SummaryCache:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_summary_cache_video_id ON summary_cache(video_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_summary_cache_updated_at ON summary_cache(updated_at)")
+            self._db_ready = True
         except Exception:
             conn.close()
             raise
@@ -185,14 +194,27 @@ class SummaryCache:
             old_key, _ = self._items.popitem(last=False)
             self._key_videos.pop(old_key, None)
 
+    def _next_updated_at(self, conn: sqlite3.Connection) -> int:
+        row = conn.execute("SELECT MAX(updated_at) FROM summary_cache").fetchone()
+        max_ts = int(row[0]) if row and row[0] is not None else 0
+        return max(time.time_ns(), max_ts + 1)
+
     def _db_get(self, key):
         try:
             conn = self._connect()
             try:
-                return conn.execute(
+                ck = _cache_key(key)
+                row = conn.execute(
                     "SELECT summary, video_id FROM summary_cache WHERE cache_key = ?",
-                    (_cache_key(key),),
+                    (ck,),
                 ).fetchone()
+                if row is not None:
+                    with conn:
+                        conn.execute(
+                            "UPDATE summary_cache SET updated_at = ? WHERE cache_key = ?",
+                            (self._next_updated_at(conn), ck),
+                        )
+                return row
             finally:
                 conn.close()
         except (sqlite3.Error, OSError) as exc:
@@ -204,9 +226,7 @@ class SummaryCache:
             conn = self._connect()
             try:
                 with conn:
-                    row = conn.execute("SELECT MAX(updated_at) FROM summary_cache").fetchone()
-                    max_ts = int(row[0]) if row and row[0] is not None else 0
-                    updated_at = max(time.time_ns(), max_ts + 1)
+                    updated_at = self._next_updated_at(conn)
                     conn.execute(
                         "INSERT OR REPLACE INTO summary_cache (cache_key, video_id, summary, updated_at) "
                         "VALUES (?, ?, ?, ?)",

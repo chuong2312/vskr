@@ -14,7 +14,6 @@ from vskr import qa, time_range
 from vskr.api import handlers
 from vskr.config import ROOT, load_config, video_dir
 from vskr.retrieval import index as index_mod
-from vskr.retrieval.time_query import is_overview_query
 from vskr.service import Service
 from vskr.util import fmt_time, source_link, write_json
 
@@ -222,7 +221,6 @@ class TestPartSummariesAndOverview(unittest.TestCase):
         self._saved = {
             "mode": self.cfg["retrieval"]["time_range_mode"],
             "budget": self.cfg["retrieval"]["time_answer_budget_ctx"],
-            "overview": self.cfg["retrieval"].get("overview_spread", False),
             "num_ctx": self.cfg["llm"]["num_ctx"],
         }
         self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
@@ -230,7 +228,6 @@ class TestPartSummariesAndOverview(unittest.TestCase):
     def tearDown(self):
         self.cfg["retrieval"]["time_range_mode"] = self._saved["mode"]
         self.cfg["retrieval"]["time_answer_budget_ctx"] = self._saved["budget"]
-        self.cfg["retrieval"]["overview_spread"] = self._saved["overview"]
         self.cfg["llm"]["num_ctx"] = self._saved["num_ctx"]
 
     def test_map_reduce_returns_all_leaf_part_summaries_even_after_merge(self):
@@ -285,75 +282,6 @@ class TestPartSummariesAndOverview(unittest.TestCase):
         self.assertEqual(result["timing"]["fallback"], "sample")
         self.assertNotIn("part_summaries", result)
 
-    def test_is_overview_query_distinguishes_overview_from_specific_questions(self):
-        positives = [
-            "Tóm tắt bài giảng",
-            "Tóm tắt nội dung chính theo từng phần",
-            "Ý chính của bài giảng là gì?",
-            "Giải thích khái niệm quan trọng nhất",
-            "Bài giảng nói về gì?",
-            "Nội dung chính của video là gì?",
-            "Các chương chính trong video",
-            "Tổng quan bài học hôm nay",
-            "Give me an overview of the lecture",
-            "Video summary please",
-        ]
-        negatives = [
-            "",
-            "Hàm sigmoid là gì?",
-            "psql là gì?",
-            "cách tạo tablespace",
-            "Tại 05:00: tóm tắt bài giảng",
-            "Từ 05:00 đến 10:00 bài giảng nói về gì?",
-            "Giải thích khái niệm chuẩn hoá 3NF",
-        ]
-        for query in positives:
-            with self.subTest(positive=query):
-                self.assertTrue(is_overview_query(query))
-        for query in negatives:
-            with self.subTest(negative=query):
-                self.assertFalse(is_overview_query(query))
-
-    def test_overview_spread_defaults_off_and_spreads_evenly_when_enabled(self):
-        shipped = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
-        self.assertIs(shipped["retrieval"]["overview_spread"], False)
-
-        # Mặc định tắt: dùng đường tìm kiếm thường, không có ghi chú rải đều.
-        self.cfg["retrieval"]["overview_spread"] = False
-        with mock.patch("vskr.qa.call_ollama", return_value="Trả lời [1]") as llm:
-            off_result = self.service.ask("Tóm tắt nội dung chính của video", mode="hybrid",
-                                          owner_id="alice", time_video_id="pub")
-        off_prompt = llm.call_args.args[1][1]["content"]
-        self.assertNotIn("rải đều từ đầu đến cuối", off_prompt)
-        self.assertIsNone(off_result["time_window"])
-
-        # Bật overview_spread: lấy top_k đoạn rải đều từ đầu đến cuối video đang chọn.
-        self.cfg["retrieval"]["overview_spread"] = True
-        with mock.patch("vskr.qa.call_ollama", return_value="Tổng quan [1] [2] [3] [4] [5]") as llm:
-            on_result = self.service.ask("Tóm tắt nội dung chính của video", mode="hybrid",
-                                         owner_id="alice", time_video_id="pub")
-        on_prompt = llm.call_args.args[1][1]["content"]
-        self.assertIn("GHI CHÚ CỦA HỆ THỐNG", on_prompt)
-        self.assertIn("rải đều từ đầu đến cuối bài giảng", on_prompt)
-        self.assertIsNone(on_result["time_window"])
-        starts = [s["start"] for s in on_result["sources"]]
-        self.assertEqual(len(starts), self.cfg["retrieval"]["top_k"])
-        self.assertEqual(starts, sorted(starts))
-        self.assertLess(starts[0], 50)
-        self.assertGreater(starts[-1], DURATION - 100)
-
-        # Câu hỏi cụ thể vẫn đi đường tìm kiếm thường dù overview_spread bật.
-        with mock.patch("vskr.qa.call_ollama", return_value="Trả lời [1]") as llm:
-            self.service.ask("psql là gì?", mode="hybrid", owner_id="alice", time_video_id="pub")
-        self.assertNotIn("rải đều từ đầu đến cuối", llm.call_args.args[1][1]["content"])
-
-        # Không làm lộ video riêng tư của người khác.
-        with mock.patch("vskr.qa.call_ollama", return_value="Trả lời [1]") as llm:
-            priv_result = self.service.ask("Tóm tắt bài giảng", mode="hybrid",
-                                           owner_id="alice", time_video_id="priv")
-        self.assertTrue(priv_result["no_sources"])
-        self.assertFalse(llm.called)
-
 
 class TestServicePersistentSummaryCache(unittest.TestCase):
     """Kiểm thử tích hợp Service + delete_video với bộ đệm tóm tắt lưu bền SQLite."""
@@ -390,6 +318,10 @@ class TestServicePersistentSummaryCache(unittest.TestCase):
             return Service(self.cfg)
 
     def test_disk_cache_defaults_off_and_creates_no_sqlite_file(self):
+        shipped = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
+        self.assertIs(shipped["retrieval"]["time_summary_disk_cache"], False)
+        self.assertEqual(shipped["retrieval"]["time_summary_disk_max_entries"], 2048)
+        self.assertNotIn("overview_spread", shipped["retrieval"])
         self.cfg["retrieval"].pop("time_summary_disk_cache", None)
         service = self._new_service()
         db_file = self.tmp / "summary_cache.sqlite3"

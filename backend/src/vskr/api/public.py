@@ -222,14 +222,14 @@ def user_logout(request: Request, user=Depends(accounts.require_user)):
 
 
 def _display_limits(role):
-    """Hạn mức hiển thị trên giao diện cho ``role`` ("guest" hoặc "user"), tính từ ``limits`` trong models.yaml."""
+    """Hạn mức hiển thị trên giao diện cho ``role`` ("guest" hoặc "user"), khớp giá trị server đang thực thi."""
     cfg = load_config()
     role_limits = cfg["limits"][role]
     return {
         "max_upload_mb": role_limit(role_limits, cfg["ingest"], "max_upload_bytes") // (1024 * 1024),
         "max_duration_min": role_limit(role_limits, cfg["ingest"], "max_duration_s") // 60,
         "max_active_jobs": int(role_limits["max_active_jobs"]),
-        "max_question_chars": int(cfg["limits"]["max_question_chars"]),
+        "max_question_chars": int(handlers.ask.MAX_QUESTION_CHARS),
     }
 
 

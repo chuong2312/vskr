@@ -38,7 +38,8 @@ class TestPublicCatalog(unittest.TestCase):
                 "user": {"max_upload_bytes": 2 << 30, "max_duration_s": 3600, "max_active_jobs": 3},
             },
         }
-        with mock.patch("vskr.api.public.load_config", return_value=cfg):
+        with mock.patch("vskr.api.public.load_config", return_value=cfg), \
+                mock.patch.object(handlers.ask, "MAX_QUESTION_CHARS", 750):
             guest = public.user_me_contract(SimpleNamespace(cookies={}))
             learner = public.user_me({"user_id": "u1", "username": "u1", "csrf_token": "token"})
         self.assertEqual(guest["limits"], {"max_upload_mb": 50, "max_duration_min": 10, "max_active_jobs": 1, "max_question_chars": 750})

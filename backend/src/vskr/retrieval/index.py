@@ -9,7 +9,7 @@ import numpy as np
 from .bm25 import BM25, tokenize
 from .chunker import make_chunks, make_scene_chunks, make_slide_chunks
 from ..config import data_dir, index_dir, video_dir, videos_dir
-from .knowledge_graph import build_graph
+from .knowledge_graph import build_graph, preserve_verified_relations
 from .screen_filter import load_screen_text
 from ..util import read_json, write_json
 
@@ -134,6 +134,11 @@ def chunk_signature(chunk_cfg):
             signature.pop(key, None)
     else:
         signature.setdefault("code_text_replaces_ocr", False)  # khoá vắng mặt (bản trước khi có khoá này) là tắt
+    if isinstance(signature.get("screen_text_filter"), dict):
+        screen_text_filter = dict(signature["screen_text_filter"])
+        if not screen_text_filter.get("collapse_repeats", False):
+            screen_text_filter.pop("collapse_repeats", None)
+        signature["screen_text_filter"] = screen_text_filter
     return signature
 
 
@@ -264,13 +269,15 @@ def build(cfg, embedder, progress=None, output_dir=None):
         extras = screen_rows + captions + code_extras
         if not extras:
             extras = None
+        screen_filter_cfg = ch.get("screen_text_filter") or {}
+        collapse_repeats = bool(screen_filter_cfg.get("enabled", True) and screen_filter_cfg.get("collapse_repeats", False))
         how = None
         if mode == "slide":
             units = slide_units(vdir, ch["slide_method"], ch["slide_unit"])
             if units:
                 video_chunks = make_slide_chunks(
                     vid, segs, units, ch["slide_window_s"], ch["overlap_s"], ch.get("min_chars", 20), extras,
-                    unit=ch["slide_unit"],
+                    unit=ch["slide_unit"], collapse_repeats=collapse_repeats,
                 )
                 how = "slide"
                 print(f"[index] {vid}: chia theo {sum(1 for u in units if not u['blank'])} slide "
@@ -283,12 +290,13 @@ def build(cfg, embedder, progress=None, output_dir=None):
             if scene_starts:
                 video_chunks = make_scene_chunks(
                     vid, segs, scene_starts, ch["window_s"], ch["overlap_s"],
-                    ch.get("min_chars", 20), extras,
+                    ch.get("min_chars", 20), extras, collapse_repeats=collapse_repeats,
                 )
                 how = "scene"
             else:
                 video_chunks = make_chunks(
-                    vid, segs, ch["window_s"], ch["overlap_s"], ch.get("min_chars", 20), extras
+                    vid, segs, ch["window_s"], ch["overlap_s"], ch.get("min_chars", 20), extras,
+                    collapse_repeats=collapse_repeats,
                 )
                 how = "window"
         chunking[vid] = how
@@ -320,14 +328,29 @@ def build(cfg, embedder, progress=None, output_dir=None):
         progress("graph", "Đang dựng đồ thị khái niệm…")
     idir = Path(output_dir) if output_dir is not None else index_dir(cfg)
     idir.mkdir(parents=True, exist_ok=True)
+    old_graph_path = idir / "knowledge_graph.json"
+    old_graph = None
+    if old_graph_path.is_file():
+        try:
+            old_graph = read_json(old_graph_path)
+        except (OSError, ValueError):
+            old_graph = None
     kg_cfg = cfg.get("knowledge_graph", {})
+    clean_concepts = bool(kg_cfg.get("clean_concepts", False))
     graph = build_graph(
         chunks,
         vectors=vectors,
         link_threshold=float(kg_cfg.get("link_threshold", 0.78)),
         max_links=int(kg_cfg.get("max_links_per_section", 2)),
         relation_extractor=_relation_extractor(cfg),
+        clean_concepts=clean_concepts,
     )
+    preserve_relations = (
+        bool(kg_cfg.get("preserve_relations", False))
+        and bool(kg_cfg.get("extract_relations", True))
+    )
+    if old_graph is not None and preserve_relations:
+        graph = preserve_verified_relations(graph, old_graph, chunks, clean_concepts=clean_concepts)
     np.save(idir / "vectors.npy", vectors)
     write_json(idir / "chunks.json", chunks)
     write_json(idir / "knowledge_graph.json", graph)
@@ -354,7 +377,8 @@ def load(cfg):
         raise FileNotFoundError("Chưa có chỉ mục. Chạy: vskr index")
     chunks = read_json(idir / "chunks.json")
     vectors = np.load(idir / "vectors.npy")
-    bm25 = BM25([tokenize(c["text"]) for c in chunks])
+    subtokens = bool((cfg.get("retrieval") or {}).get("bm25_subtokens", False))
+    bm25 = BM25([tokenize(c["text"], subtokens=subtokens) for c in chunks])
     info = read_json(idir / "index_info.json")
     graph_path = idir / "knowledge_graph.json"
     graph = read_json(graph_path) if graph_path.exists() else {"version": 1, "nodes": [], "edges": []}

@@ -29,7 +29,59 @@ DEFAULTS = {
     "min_frames": 20,
     "drop_long_numbers": True,
     "persistent_ratio": None,
+    "collapse_repeats": False,
 }
+
+
+def collapse_repeated_ngrams(text, max_n=8, min_repeats=4):
+    """Gộp các cụm 1..``max_n`` từ bị lặp vòng liên tiếp từ ``min_repeats`` lần trở lên về 1 lần.
+
+    Token đơn (``n == 1``) không chứa chữ cái (chữ số, dấu câu như ``0`` hay ``--``) yêu cầu lặp tối thiểu
+    ``max(6, min_repeats)`` lần liên tiếp để không làm hỏng CSS ``margin: 0 0 0 0;`` hoặc dãy số hợp lệ,
+    đồng thời vẫn thu gọn được lỗi lặp vòng hàng chục/trăm lần của VLM (``"0 0 0 ..."``, ``"| | | ..."``, ``"Aa Aa ..."``).
+    """
+    if not text or not text.strip() or max_n < 1:
+        return text
+    base_repeats = max(2, int(min_repeats))
+    out_lines = []
+    for line in text.split("\n"):
+        words = line.split()
+        if len(words) < base_repeats:
+            out_lines.append(line)
+            continue
+        line_changed = False
+        changed = True
+        while changed:
+            changed = False
+            upper_n = min(max_n, len(words) // base_repeats)
+            for n in range(1, upper_n + 1):
+                collapsed = []
+                i = 0
+                while i < len(words):
+                    ngram = words[i:i + n]
+                    if len(ngram) == n:
+                        needed = (
+                            max(6, base_repeats)
+                            if (n == 1 and not any(ch.isalpha() for ch in ngram[0]))
+                            else base_repeats
+                        )
+                        repeats = 1
+                        while (
+                            i + (repeats + 1) * n <= len(words)
+                            and words[i + repeats * n:i + (repeats + 1) * n] == ngram
+                        ):
+                            repeats += 1
+                        if repeats >= needed:
+                            collapsed.extend(ngram)
+                            i += repeats * n
+                            changed = True
+                            line_changed = True
+                            continue
+                    collapsed.append(words[i])
+                    i += 1
+                words = collapsed
+        out_lines.append(" ".join(words) if line_changed else line)
+    return "\n".join(out_lines)
 
 
 def _tokens(text):
@@ -90,6 +142,10 @@ def filter_screen_text(rows, frame_times, height, options=None):
                 if persistent and sum(ratio.get(t, 0.0) >= persistent for t in tokens) / len(tokens) >= opts["frequent_share"]:
                     stats["persistent"] += 1
                     continue
+        if opts.get("collapse_repeats") and row.get("type") in ("code", "caption"):
+            collapsed = collapse_repeated_ngrams(row["text"])
+            if collapsed != row["text"]:
+                row = {**row, "text": collapsed}
         kept.append(row)
     stats["kept"] = len(kept)
     return kept, stats

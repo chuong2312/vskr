@@ -50,19 +50,19 @@ def _read_jsonl(path):
 def validate_unanswerable(records):
     """Kiểm tra danh sách câu hỏi không có đáp án: mỗi dòng phải có id và question hợp lệ."""
     if not records:
-        raise ValueError("Unanswerable file has no records.")
+        raise ValueError("Tệp câu hỏi không có đáp án không chứa bản ghi nào.")
     seen_ids = set()
     for position, record in enumerate(records, 1):
         if not isinstance(record, dict):
-            raise ValueError(f"Unanswerable record {position} must be an object.")
+            raise ValueError(f"Bản ghi không có đáp án thứ {position} phải là một đối tượng JSON.")
         qid = record.get("id")
         question = record.get("question")
         if not isinstance(qid, str) or not qid.strip():
-            raise ValueError(f"Unanswerable record {position} needs a non-empty id.")
+            raise ValueError(f"Bản ghi không có đáp án thứ {position} thiếu trường id hợp lệ.")
         if not isinstance(question, str) or not question.strip():
-            raise ValueError(f"{qid}: unanswerable question must be a non-empty string.")
+            raise ValueError(f"{qid}: trường question của câu không có đáp án không được để trống.")
         if qid in seen_ids:
-            raise ValueError(f"Duplicate unanswerable id: {qid}")
+            raise ValueError(f"Trùng mã câu hỏi không có đáp án: {qid}")
         seen_ids.add(qid)
     return records
 
@@ -80,36 +80,37 @@ def _evaluate_threshold(threshold, positive_best_scores, corpus_best_scores, una
     }
 
 
-def _build_unanswerable_warning(pos_q, unans_q, candidate_eval, youden_opt, low_fpr):
+def _build_unanswerable_warning(pos_q, top_q, unans_q, candidate_eval, youden_opt, low_fpr):
     """Tạo cảnh báo tiếng Việt phản ánh mức chồng lấn giữa hai phân bố điểm."""
     fpr_p05 = candidate_eval["fpr_unanswerable"]
     j_val = youden_opt["youden_j"]
     heavy_overlap = (
-        unans_q["p95"] >= pos_q["p05"]
-        and (fpr_p05 >= 0.25 or unans_q["median"] >= pos_q["p05"] or j_val < 0.5)
+        (unans_q["p95"] >= pos_q["p05"] or unans_q["p95"] >= top_q["p05"])
+        and (fpr_p05 >= 0.25 or unans_q["median"] >= min(pos_q["p05"], top_q["p05"]) or j_val < 0.5)
     )
     if heavy_overlap:
         detail = (
-            f"Cảnh báo: phân bố điểm của câu có đáp án (p05={pos_q['p05']:.4f}, median={pos_q['median']:.4f}) "
+            f"Cảnh báo: phân bố điểm của câu có đáp án (top-1 p05={top_q['p05']:.4f}, khớp nguồn p05={pos_q['p05']:.4f}) "
             f"và câu không có đáp án (median={unans_q['median']:.4f}, p95={unans_q['p95']:.4f}) chồng lấn mạnh. "
             f"Tại ngưỡng p05 ({candidate_eval['threshold']:.4f}), tỉ lệ nhận nhầm FPR={fpr_p05:.2%}; "
-            f"Youden's J tối ưu chỉ đạt {j_val:.4f} tại ngưỡng {youden_opt['threshold']:.4f} "
-            f"(TPR={youden_opt['tpr_relevant']:.2%}, FPR={youden_opt['fpr_unanswerable']:.2%})."
+            f"Youden's J (theo cổng cắt top-1) tối ưu đạt {j_val:.4f} tại ngưỡng {youden_opt['threshold']:.4f} "
+            f"(TPR_top1={youden_opt['tpr_top1']:.2%}, khớp nguồn={youden_opt['tpr_relevant']:.2%}, "
+            f"FPR={youden_opt['fpr_unanswerable']:.2%})."
         )
         if low_fpr is None:
             detail += " Không có ngưỡng quan sát nào đạt FPR <= 10%."
         else:
             detail += (
                 f" Để giữ FPR <= 10% (ngưỡng {low_fpr['threshold']:.4f}, FPR={low_fpr['fpr_unanswerable']:.2%}), "
-                f"TPR giảm còn {low_fpr['tpr_relevant']:.2%}."
+                f"TPR_top1 còn {low_fpr['tpr_top1']:.2%} (khớp nguồn {low_fpr['tpr_relevant']:.2%})."
             )
         detail += " Không nên chỉ dựa vào ngưỡng cosine đơn lẻ để từ chối câu hỏi."
         return detail
 
     return (
         f"Hai phân bố tách biệt tương đối tốt trên tập mẫu đo: ở ngưỡng p05 ({candidate_eval['threshold']:.4f}), "
-        f"TPR={candidate_eval['tpr_relevant']:.2%}, FPR={fpr_p05:.2%}; "
-        f"Youden's J tối ưu đạt {j_val:.4f} tại ngưỡng {youden_opt['threshold']:.4f}. "
+        f"TPR_top1={candidate_eval['tpr_top1']:.2%} (khớp nguồn {candidate_eval['tpr_relevant']:.2%}), FPR={fpr_p05:.2%}; "
+        f"Youden's J (theo top-1) tối ưu đạt {j_val:.4f} tại ngưỡng {youden_opt['threshold']:.4f}. "
         "Cần kiểm tra thêm trên dữ liệu đa dạng trước khi chốt retrieval.min_vector_score."
     )
 
@@ -166,18 +167,28 @@ def calibrate_thresholds(questions, index, embedder, unanswerable=None):
         candidate, positive_best_scores, corpus_best_scores, unanswerable_top_scores
     )
 
-    observed_thresholds = sorted(set(positive_best_scores) | set(unanswerable_top_scores))
+    observed_thresholds = sorted(
+        set(corpus_best_scores) | set(positive_best_scores) | set(unanswerable_top_scores)
+    )
     evaluated = []
     for threshold in observed_thresholds:
         metrics = _evaluate_threshold(
             threshold, positive_best_scores, corpus_best_scores, unanswerable_top_scores
         )
-        metrics["youden_j"] = float(metrics["tpr_relevant"] - metrics["fpr_unanswerable"])
+        # Cổng retrieval.min_vector_score cắt theo điểm top-1 toàn chỉ mục (vec_scores.max() < thr),
+        # nên Youden's J tối ưu phải tính trên tpr_top1; vẫn giữ kèm youden_j_relevant để đối chiếu.
+        metrics["youden_j"] = float(metrics["tpr_top1"] - metrics["fpr_unanswerable"])
+        metrics["youden_j_relevant"] = float(metrics["tpr_relevant"] - metrics["fpr_unanswerable"])
         evaluated.append(metrics)
 
     youden_opt = max(
         evaluated,
-        key=lambda item: (round(item["youden_j"], 12), item["tpr_relevant"], -item["threshold"]),
+        key=lambda item: (
+            round(item["youden_j"], 12),
+            item["tpr_top1"],
+            item["tpr_relevant"],
+            -item["threshold"],
+        ),
     )
     low_fpr_matches = [item for item in evaluated if item["fpr_unanswerable"] <= 0.10 + 1e-12]
     low_fpr_candidate = (
@@ -198,7 +209,7 @@ def calibrate_thresholds(questions, index, embedder, unanswerable=None):
         "youden_j_optimal": youden_opt,
         "low_fpr_candidate": low_fpr_candidate,
         "warning": _build_unanswerable_warning(
-            pos_quantiles, unans_quantiles, candidate_eval, youden_opt, low_fpr_candidate
+            pos_quantiles, top_quantiles, unans_quantiles, candidate_eval, youden_opt, low_fpr_candidate
         ),
     })
     return report
@@ -223,7 +234,7 @@ def main():
     unanswerable = None
     if args.unanswerable is not None:
         if not args.unanswerable.is_file():
-            parser.error(f"Unanswerable file not found: {args.unanswerable}")
+            parser.error(f"Không tìm thấy tệp câu hỏi không có đáp án: {args.unanswerable}")
         try:
             unanswerable = validate_unanswerable(_read_jsonl(args.unanswerable))
         except ValueError as exc:

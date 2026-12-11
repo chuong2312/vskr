@@ -157,8 +157,8 @@ class TestAnswerEvaluation(unittest.TestCase):
         embedder = _FakeEmbedder({
             "Q1": [0.70, 0.90],  # relevant chunk 0 có điểm 0.70, top1 = 0.90
             "Q2": [0.10, 0.75],  # relevant chunk 1 có điểm 0.75, top1 = 0.75
-            "U1": [0.85, 0.20],  # top1 = 0.85
-            "U2": [0.80, 0.10],  # top1 = 0.80
+            "U1": [0.95, 0.20],  # top1 = 0.95 >= mọi câu có đáp án
+            "U2": [0.90, 0.10],  # top1 = 0.90 >= mọi câu có đáp án
         })
         report = calibrate_thresholds(questions, _fake_index(), embedder, unanswerable=unanswerable)
 
@@ -168,14 +168,38 @@ class TestAnswerEvaluation(unittest.TestCase):
         self.assertIsNone(report["low_fpr_candidate"])
         self.assertIn("chồng lấn mạnh", report["warning"])
 
+    def test_youden_j_optimizes_tpr_top1_matching_actual_vector_gate(self):
+        questions = [
+            {"id": "q1", "question": "Q1", "relevant": [{"video_id": "v1", "start": 1.0, "end": 5.0}]},
+            {"id": "q2", "question": "Q2", "relevant": [{"video_id": "v1", "start": 12.0, "end": 15.0}]},
+        ]
+        unanswerable = [
+            {"id": "u1", "question": "U1"},
+            {"id": "u2", "question": "U2"},
+        ]
+        embedder = _FakeEmbedder({
+            "Q1": [0.60, 0.90],  # relevant = 0.60, nhưng cổng top-1 nhìn thấy 0.90
+            "Q2": [0.10, 0.75],  # relevant = 0.75, top-1 = 0.75
+            "U1": [0.72, 0.20],  # top-1 = 0.72
+            "U2": [0.65, 0.10],  # top-1 = 0.65
+        })
+        report = calibrate_thresholds(questions, _fake_index(), embedder, unanswerable=unanswerable)
+        opt = report["youden_j_optimal"]
+        self.assertAlmostEqual(opt["threshold"], 0.75, places=6)
+        self.assertAlmostEqual(opt["tpr_top1"], 1.0, places=6)
+        self.assertAlmostEqual(opt["tpr_relevant"], 0.5, places=6)
+        self.assertAlmostEqual(opt["fpr_unanswerable"], 0.0, places=6)
+        self.assertAlmostEqual(opt["youden_j"], 1.0, places=6)
+        self.assertAlmostEqual(opt["youden_j_relevant"], 0.5, places=6)
+
     def test_validate_unanswerable_rejects_invalid_records(self):
-        with self.assertRaisesRegex(ValueError, "no records"):
+        with self.assertRaisesRegex(ValueError, "không chứa bản ghi"):
             validate_unanswerable([])
-        with self.assertRaisesRegex(ValueError, "non-empty id"):
+        with self.assertRaisesRegex(ValueError, "thiếu trường id"):
             validate_unanswerable([{"id": "", "question": "Hỏi gì đó?"}])
-        with self.assertRaisesRegex(ValueError, "non-empty string"):
+        with self.assertRaisesRegex(ValueError, "không được để trống"):
             validate_unanswerable([{"id": "u1", "question": "  "}])
-        with self.assertRaisesRegex(ValueError, "Duplicate"):
+        with self.assertRaisesRegex(ValueError, "Trùng mã"):
             validate_unanswerable([
                 {"id": "u1", "question": "Câu 1"},
                 {"id": "u1", "question": "Câu 2"},

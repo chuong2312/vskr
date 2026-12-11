@@ -222,13 +222,14 @@ def user_logout(request: Request, user=Depends(accounts.require_user)):
 
 
 def _display_limits(role):
-    """Hạn mức hiển thị trên giao diện cho ``role`` ("guest" hoặc "user"), tính từ ``limits`` trong models.yaml."""
+    """Hạn mức hiển thị trên giao diện cho ``role`` ("guest" hoặc "user"), khớp giá trị server đang thực thi."""
     cfg = load_config()
     role_limits = cfg["limits"][role]
     return {
         "max_upload_mb": role_limit(role_limits, cfg["ingest"], "max_upload_bytes") // (1024 * 1024),
         "max_duration_min": role_limit(role_limits, cfg["ingest"], "max_duration_s") // 60,
         "max_active_jobs": int(role_limits["max_active_jobs"]),
+        "max_question_chars": int(handlers.ask.MAX_QUESTION_CHARS),
     }
 
 
@@ -638,6 +639,17 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
             "found": result["found"], "cited": False if no_sources else result["cited"],
             "sources": [] if no_sources else sources,
         }
+        if not no_sources and result.get("part_summaries"):
+            part_summaries = []
+            for part in result["part_summaries"]:
+                item = {
+                    key: part[key]
+                    for key in ("n", "source_type", "video_id", "youtube_id", "title", "start", "end", "label", "text")
+                    if key in part
+                }
+                item["link"] = _safe_source_link(part)
+                part_summaries.append(item)
+            response["part_summaries"] = part_summaries
         if no_sources is not None:
             response["no_sources"] = bool(no_sources)
         if result.get("notice"):

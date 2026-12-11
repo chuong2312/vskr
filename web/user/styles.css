@@ -163,6 +163,9 @@ body { background:var(--canvas); }
 .source-details { margin-top:16px; }
 .source-summary { width:max-content; max-width:100%; padding:7px 10px; border:1px solid var(--line); border-radius:9px; background:var(--soft); color:var(--brand); font-weight:700; cursor:pointer; }
 .source-details[open] .source-summary { margin-bottom:10px; }
+.part-timeline-details { margin-top:14px; }
+.part-timeline-list { margin-top:8px; }
+.part-timeline-card { border-left:3px solid var(--brand); }
 .source-text { margin:.55rem 0 .7rem; color:var(--ink); font-size:.88rem; line-height:1.55; }
 .search-target { outline:2px solid var(--brand); outline-offset:4px; border-radius:8px; }
 .document-list li:focus { outline:none; }

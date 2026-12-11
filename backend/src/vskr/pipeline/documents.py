@@ -17,10 +17,13 @@ def _extract(path):
         return path.read_text(encoding="utf-8-sig")
     if suffix == ".pdf":
         try:
-            import fitz
-        except ImportError as exc:
-            raise RuntimeError("Đọc PDF cần cài PyMuPDF (backend/requirements/docs.txt).") from exc
-        with fitz.open(path) as pdf:
+            import pymupdf as pdf_lib
+        except ImportError:
+            try:
+                import fitz as pdf_lib
+            except ImportError as exc:
+                raise RuntimeError("Đọc PDF cần cài PyMuPDF (backend/requirements/docs.txt).") from exc
+        with pdf_lib.open(path) as pdf:
             return "\n\n".join(page.get_text() for page in pdf)
     if suffix == ".docx":
         try:

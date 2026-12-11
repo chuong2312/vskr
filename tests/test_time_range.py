@@ -1,5 +1,8 @@
 """Hỏi theo khoảng bằng map-reduce: chia phần, tóm tắt từng phần, gộp tầng, quyền xem, khoá GPU, bộ đệm."""
+import hashlib
+import json
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -623,6 +626,178 @@ class TestMapReduceService(unittest.TestCase):
         self.cfg["retrieval"]["time_range_mode"] = "bogus"
         with self.assertRaises(ValueError):
             self._ask()
+
+
+class TestPersistentSummaryCache(unittest.TestCase):
+    """Kiểm thử bộ đệm tóm tắt lưu bền trên SQLite: schema, quyền file, khóa nội dung, tỉa/xoá và dự phòng RAM."""
+
+    LCFG = {"model": "m1", "num_ctx": 2000}
+    RCFG = {"time_map_num_predict": 100}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_ram_only_mode_never_creates_sqlite_file(self):
+        cache = time_range.SummaryCache(2)
+        self.assertIsNone(cache.db_path)
+        cache.put(("k", 1), "s1", video_id="v1")
+        cache.put(("k", 2), "s2", video_id="v1")
+        cache.put(("k", 3), "s3", video_id="v2")
+        self.assertIsNone(cache.get(("k", 1)))
+        self.assertEqual(cache.get(("k", 2)), "s2")
+        self.assertEqual(cache.get(("k", 3)), "s3")
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_persists_across_cache_instances_with_zero_calls_on_second_run(self):
+        db_path = self.tmp / "summary_cache.sqlite3"
+        chunks = [{**chunk(n), "video_id": "vid1"} for n in range(16)]
+        windows = time_range.plan_windows(chunks, 2000)
+        self.assertGreater(len(windows), 1)
+
+        cache1 = time_range.SummaryCache(10, db_path=db_path)
+        self.assertTrue(db_path.is_file())
+        self.assertEqual(db_path.stat().st_mode & 0o777, 0o600)
+
+        with sqlite3.connect(db_path) as conn:
+            mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            indexes = {row[1] for row in conn.execute("PRAGMA index_list('summary_cache')").fetchall()}
+        self.assertEqual(mode.lower(), "wal")
+        self.assertTrue({"idx_summary_cache_video_id", "idx_summary_cache_updated_at"} <= indexes)
+
+        stats1 = time_range.Stats()
+        with mock.patch("vskr.qa.call_ollama", return_value="Bản tóm tắt bền.") as llm1:
+            out1 = time_range.summarize_windows(windows, self.LCFG, self.RCFG, cache1, stats1)
+        self.assertEqual(stats1.calls, len(windows))
+        self.assertEqual(stats1.cached, 0)
+        self.assertEqual(llm1.call_count, len(windows))
+
+        # Tạo bộ đệm mới trỏ cùng file SQLite: RAM trống nhưng không cần gọi LLM lần nào.
+        cache2 = time_range.SummaryCache(10, db_path=db_path)
+        stats2 = time_range.Stats()
+        with mock.patch("vskr.qa.call_ollama", side_effect=AssertionError("Không được gọi lại LLM")):
+            out2 = time_range.summarize_windows(windows, self.LCFG, self.RCFG, cache2, stats2)
+        self.assertEqual(stats2.calls, 0)
+        self.assertEqual(stats2.cached, len(windows))
+        self.assertEqual([s.text for s in out2], [s.text for s in out1])
+        # Các bản đọc từ SQLite đã được nạp lên RAM của cache2.
+        self.assertEqual(len(cache2._items), len(windows))
+
+    def test_cache_key_uses_sha256_of_json_dumps_and_evicts_oldest_disk_entries(self):
+        db_path = self.tmp / "summary_cache.sqlite3"
+        cache = time_range.SummaryCache(2, db_path=db_path, max_disk_entries=3)
+        k1 = ("leaf", "m", 1, ("c1", "tiếng Việt"))
+        expected_hash = hashlib.sha256(
+            json.dumps(k1, ensure_ascii=False, default=str).encode("utf-8")
+        ).hexdigest()
+        cache.put(k1, "bản 1", video_id="v1")
+        cache.put(("k", 2), "bản 2", video_id="v1")
+        cache.put(("k", 3), "bản 3", video_id="v2")
+        with sqlite3.connect(db_path) as conn:
+            keys = {r[0] for r in conn.execute("SELECT cache_key FROM summary_cache").fetchall()}
+        self.assertIn(expected_hash, keys)
+        self.assertEqual(len(keys), 3)
+
+        # Thêm mục thứ 4: vượt max_disk_entries=3 nên dòng cũ nhất (k1) bị xoá khỏi SQLite.
+        cache.put(("k", 4), "bản 4", video_id="v2")
+        fresh = time_range.SummaryCache(10, db_path=db_path, max_disk_entries=3)
+        self.assertIsNone(fresh.get(k1))
+        self.assertEqual(fresh.get(("k", 2)), "bản 2")
+        self.assertEqual(fresh.get(("k", 3)), "bản 3")
+        self.assertEqual(fresh.get(("k", 4)), "bản 4")
+
+    def test_changed_chunk_content_or_video_id_triggers_new_llm_call(self):
+        db_path = self.tmp / "summary_cache.sqlite3"
+        cache = time_range.SummaryCache(20, db_path=db_path)
+        w_orig = time_range.plan_windows([{**chunk(0), "video_id": "v1", "text": "nội dung cũ"}], 4096)
+        w_edited = time_range.plan_windows([{**chunk(0), "video_id": "v1", "text": "nội dung mới"}], 4096)
+        w_other_vid = time_range.plan_windows([{**chunk(0), "video_id": "v2", "text": "nội dung cũ"}], 4096)
+
+        calls = []
+
+        def fake_llm(_cfg, _messages):
+            calls.append(1)
+            return f"tóm tắt {len(calls)}"
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=fake_llm):
+            s1 = time_range.Stats()
+            out1 = time_range.summarize_windows(w_orig, self.LCFG, self.RCFG, cache, s1)
+            s2 = time_range.Stats()
+            out2 = time_range.summarize_windows(w_edited, self.LCFG, self.RCFG, cache, s2)
+            s3 = time_range.Stats()
+            out3 = time_range.summarize_windows(w_other_vid, self.LCFG, self.RCFG, cache, s3)
+            s4 = time_range.Stats()
+            out4 = time_range.summarize_windows(w_orig, self.LCFG, self.RCFG, cache, s4)
+
+        self.assertEqual((s1.calls, s2.calls, s3.calls, s4.calls), (1, 1, 1, 0))
+        self.assertEqual(s4.cached, 1)
+        self.assertNotEqual(out1[0].text, out2[0].text)
+        self.assertNotEqual(out1[0].text, out3[0].text)
+        self.assertEqual(out4[0].text, out1[0].text)
+
+    def test_legacy_two_arg_cache_put_stays_compatible(self):
+        class LegacyCache:
+            def __init__(self):
+                self.store = {}
+
+            def get(self, key):
+                return self.store.get(key)
+
+            def put(self, key, value):
+                self.store[key] = value
+
+        legacy = LegacyCache()
+        windows = time_range.plan_windows([chunk(0)], 4096)
+        stats = time_range.Stats()
+        with mock.patch("vskr.qa.call_ollama", return_value="tương thích ngược"):
+            out = time_range.summarize_windows(windows, self.LCFG, self.RCFG, legacy, stats)
+        self.assertEqual(stats.calls, 1)
+        self.assertEqual(out[0].text, "tương thích ngược")
+        stats_hit = time_range.Stats()
+        with mock.patch("vskr.qa.call_ollama", side_effect=AssertionError("Phải lấy từ LegacyCache")):
+            time_range.summarize_windows(windows, self.LCFG, self.RCFG, legacy, stats_hit)
+        self.assertEqual((stats_hit.calls, stats_hit.cached), (0, 1))
+
+    def test_invalidate_video_and_prune_unknown_videos_clean_ram_and_sqlite(self):
+        db_path = self.tmp / "summary_cache.sqlite3"
+        cache = time_range.SummaryCache(20, db_path=db_path)
+        cache.put(("k", "a"), "tóm tắt a", video_id="v_keep")
+        cache.put(("k", "b"), "tóm tắt b", video_id="v_drop")
+        cache.put(("k", "c"), "tóm tắt c", video_id="v_stale")
+
+        # Kiểm tra cả trường hợp khoá được nạp từ SQLite lên RAM ở một thể hiện mới.
+        reloaded = time_range.SummaryCache(20, db_path=db_path)
+        self.assertEqual(reloaded.get(("k", "b")), "tóm tắt b")
+        reloaded.invalidate_video("v_drop")
+        self.assertIsNone(reloaded.get(("k", "b")))
+        self.assertEqual(reloaded.get(("k", "a")), "tóm tắt a")
+        self.assertEqual(reloaded.get(("k", "c")), "tóm tắt c")
+
+        reloaded.prune_unknown_videos({"v_keep"})
+        self.assertIsNone(reloaded.get(("k", "c")))
+        self.assertEqual(reloaded.get(("k", "a")), "tóm tắt a")
+
+        third = time_range.SummaryCache(20, db_path=db_path)
+        self.assertIsNone(third.get(("k", "b")))
+        self.assertIsNone(third.get(("k", "c")))
+        self.assertEqual(third.get(("k", "a")), "tóm tắt a")
+
+    def test_sqlite_error_logs_warning_and_falls_back_to_ram(self):
+        bad_db_dir = self.tmp / "is_a_directory"
+        bad_db_dir.mkdir()
+        with self.assertLogs("vskr.time_range", level="WARNING") as logs:
+            cache = time_range.SummaryCache(10, db_path=bad_db_dir)
+            cache.put(("k", 1), "vẫn chạy trên RAM", video_id="v1")
+            hit = cache.get(("k", 1))
+            miss = cache.get(("k", 2))
+            cache.invalidate_video("v1")
+            after_inv = cache.get(("k", 1))
+        self.assertTrue(logs.output)
+        self.assertEqual(hit, "vẫn chạy trên RAM")
+        self.assertIsNone(miss)
+        self.assertIsNone(after_inv)
 
 
 if __name__ == "__main__":

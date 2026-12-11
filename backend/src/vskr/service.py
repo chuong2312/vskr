@@ -6,6 +6,7 @@ Server dùng chung một ``Service`` đã nạp sẵn trong RAM (xem ``api.handl
 import logging
 import time
 
+from .config import data_dir
 from .retrieval import index as index_mod
 from .retrieval.embedder import Embedder
 from . import time_range
@@ -51,7 +52,16 @@ class Service:
         self.embedder = Embedder(cfg["embedding"])
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
         # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.
-        self.summary_cache = time_range.SummaryCache(cfg["retrieval"]["time_summary_cache_size"])
+        cache_size = cfg["retrieval"]["time_summary_cache_size"]
+        if cfg["retrieval"].get("time_summary_disk_cache", False):
+            self.summary_cache = time_range.SummaryCache(
+                cache_size,
+                db_path=data_dir(cfg) / "summary_cache.sqlite3",
+                max_disk_entries=int(cfg["retrieval"]["time_summary_disk_max_entries"]),
+            )
+            self.summary_cache.prune_unknown_videos(set(self.meta))
+        else:
+            self.summary_cache = time_range.SummaryCache(cache_size)
         self.indexed_video_ids = {c.get("video_id") for c in self.index.chunks if c.get("video_id")}
         self.indexed_document_ids = {c.get("document_id") for c in self.index.chunks if c.get("document_id")}
 
@@ -152,8 +162,8 @@ class Service:
 
         Map và gộp tầng dùng ``retrieval.time_map_model``, reduce dùng ``llm.model``.
 
-        Trả ``(hits, res, timing)``; ``res`` là ``None`` khi mọi phần đều trả về rỗng (người gọi quay về cách ``sample``).
-        Phần nào rỗng thì ghi chú gửi LLM nói rõ khoảng đó không có bản tóm tắt.
+        Trả ``(hits, res, timing, leaf_summaries)``; ``res`` là ``None`` khi mọi phần đều trả về rỗng
+        (người gọi quay về cách ``sample``). Phần nào rỗng thì ghi chú gửi LLM nói rõ khoảng đó không có bản tóm tắt.
         """
         lcfg, rcfg = self._range_llm_cfg(), self.cfg["retrieval"]
         # Tóm tắt và gộp tầng (nhiều lần gọi) dùng model nhanh retrieval.time_map_model; lần trả lời cuối (một lần) dùng
@@ -161,11 +171,12 @@ class Service:
         map_lcfg = {**lcfg, "model": rcfg["time_map_model"]}
         stats = time_range.Stats()
         summaries = time_range.summarize_windows(windows, map_lcfg, rcfg, self.summary_cache, stats)
+        leaf_summaries = list(summaries)
         timing = {"windows": stats.windows, "calls": stats.calls, "cached": stats.cached, "merge_levels": 0,
                   "map_s": round(stats.map_s, 2), "reduce_s": 0.0}
         if not summaries:
             logging.warning("Mọi phần của khoảng %s–%s trả về bản tóm tắt rỗng, quay về cách sample", start, end)
-            return [], None, timing
+            return [], None, timing, []
         note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
         # Gộp tầng và trả lời chỉ đọc bản tóm tắt (văn xuôi, đo 3,3–3,8 ký tự/token) nên tính ngân sách theo
         # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx) để ít phải gộp tầng (đo 2026-12-05: 13 bản vừa luôn,
@@ -189,7 +200,7 @@ class Service:
                             start, end, len(summaries))
             res = time_range.summaries_answer(summaries)
             timing["fallback"] = "summaries"
-        return hits, res, timing
+        return hits, res, timing, leaf_summaries
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
@@ -269,11 +280,15 @@ class Service:
         if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
             raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")
         extra_timing = {}
+        leaf_summaries = []
         try:
             res = None
             if plan is not None:
-                hits, res, extra_timing = self._answer_by_summaries(question, time_video_id, plan, start, end, ranges)
+                hits, res, extra_timing, leaf_summaries = self._answer_by_summaries(
+                    question, time_video_id, plan, start, end, ranges
+                )
                 if res is None:
+                    leaf_summaries = []
                     # Mọi phần tóm tắt rỗng: dùng cách sample thay vì báo "không có trong nguồn".
                     hits = retriever.search_time(rank_query, time_video_id, start, end,
                                                  allowed_sources=allowed_sources)
@@ -320,7 +335,30 @@ class Service:
                     "matched_concepts": hits[n - 1].get("matched_concepts", []),
                 }
             )
-        return {
+        part_summaries = []
+        if leaf_summaries and not res.get("no_sources", not res["found"]):
+            m = self.meta.get(time_video_id, {})
+            is_upload = m.get("source_type") == "upload"
+            for n, summary in enumerate(leaf_summaries, start=1):
+                part_summaries.append(
+                    {
+                        "n": n,
+                        "source_type": "video",
+                        "video_id": time_video_id,
+                        "youtube_id": m.get("youtube_id"),
+                        "title": m.get("title"),
+                        "start": summary.start,
+                        "end": summary.end,
+                        "label": f"{fmt_time(summary.start)}-{fmt_time(summary.end)}",
+                        "text": summary.text,
+                        "link": (
+                            f"/api/videos/{time_video_id}/file#t={int(summary.start)}"
+                            if is_upload
+                            else source_link(m.get("url"), time_video_id, summary.start)
+                        ),
+                    }
+                )
+        payload = {
             "answer": res["answer"],
             "found": res["found"],
             "cited": res["cited"],
@@ -331,3 +369,6 @@ class Service:
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
             "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing},
         }
+        if part_summaries:
+            payload["part_summaries"] = part_summaries
+        return payload

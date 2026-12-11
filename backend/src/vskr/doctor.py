@@ -2,10 +2,13 @@
 
     vskr doctor              # kiểm tra nhanh
     vskr doctor --gpu-test   # thêm: chạy thử faster-whisper thật trên GPU (tải model 'tiny' ~75MB)
+    vskr doctor --egress     # chỉ kiểm tường lửa egress: thử UDP/TCP tới đích nội bộ, không gửi dữ liệu; thoát mã 1 nếu chưa chắc bị chặn
 """
+import errno
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -59,11 +62,121 @@ def ollama_report(cfg, names):
     return f"Ollama      : chạy tại {cfg['llm']['base_url']}, {len(names)} model; " + ", ".join(parts)
 
 
-def main(cfg, gpu_test=False):
+EGRESS_TIMEOUT = 2.0
+EGRESS_UDP_WAIT = 0.3
+# (địa chỉ, cổng, có được tường lửa bảo vệ không). Localhost không được bảo vệ vì luật `lo accept` đứng trước.
+EGRESS_TARGETS = (("169.254.169.254", 80, True), ("10.0.0.1", 80, True), ("192.168.0.1", 80, True))
+_BLOCKED_ERRNOS = {errno.EPERM, errno.EACCES, errno.EHOSTUNREACH}
+
+
+def default_gateway(route_file="/proc/net/route"):
+    """IPv4 của gateway mặc định đọc từ /proc/net/route, hoặc None nếu không có."""
+    try:
+        with open(route_file, encoding="utf-8") as f:
+            next(f, None)
+            for line in f:
+                cols = line.split()
+                if len(cols) >= 4 and cols[1] == "00000000" and int(cols[3], 16) & 2:
+                    return socket.inet_ntoa(int(cols[2], 16).to_bytes(4, "little"))
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _classify_error(e):
+    """EPERM/EACCES/EHOSTUNREACH (admin-prohibited) là bị chặn; máy đích từ chối kết nối là gói đã ra được."""
+    if isinstance(e, ConnectionRefusedError) or e.errno == errno.ECONNREFUSED:
+        return "reachable"
+    if e.errno in _BLOCKED_ERRNOS:
+        return "blocked"
+    return "unknown"
+
+
+def udp_probe(host, port, sock_factory=socket.socket, wait=EGRESS_UDP_WAIT):
+    """Tín hiệu chính: UDP connect() rồi gửi datagram rỗng (không có dữ liệu), sau đó đọc lỗi ICMP nếu có.
+
+    Luật DROP ở chuỗi output làm send() báo EPERM ngay; luật REJECT làm lỗi EHOSTUNREACH (admin-prohibited)
+    đến ở lần đọc kế. Gửi được mà không lỗi nghĩa là gói đã ra khỏi máy: ``reachable``.
+    """
+    try:
+        s = sock_factory(socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return "unknown"
+    try:
+        s.settimeout(wait)
+        s.connect((host, port))
+        s.send(b"")
+        s.recv(1)
+        return "reachable"
+    except (socket.timeout, TimeoutError):
+        return "reachable"
+    except OSError as e:
+        return _classify_error(e)
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def tcp_probe(host, port, connect=socket.create_connection, timeout=EGRESS_TIMEOUT):
+    """Tín hiệu phụ: mở TCP rồi đóng ngay. Luật DROP chỉ làm hết giờ (``unknown``); REJECT làm lỗi ngay (``blocked``)."""
+    try:
+        conn = connect((host, port), timeout=timeout)
+    except OSError as e:
+        if isinstance(e, (socket.timeout, TimeoutError)):
+            return "unknown"
+        return _classify_error(e)
+    try:
+        conn.close()
+    except OSError:
+        pass
+    return "reachable"
+
+
+def egress_probe(host, port, connect=socket.create_connection, sock_factory=socket.socket):
+    """Trả ``blocked`` / ``reachable`` / ``unknown``: UDP là chính, TCP chỉ dùng khi UDP không kết luận được."""
+    r = udp_probe(host, port, sock_factory=sock_factory)
+    if r == "unknown":
+        r = tcp_probe(host, port, connect=connect)
+    return r
+
+
+def egress_report(connect=socket.create_connection, sock_factory=socket.socket, gateway=None, out=print):
+    """In kết quả kiểm tường lửa egress; trả về True chỉ khi MỌI đích nội bộ cần bảo vệ đều bị chặn."""
+    targets = list(EGRESS_TARGETS)
+    gw = gateway if gateway is not None else default_gateway()
+    if gw:
+        targets.append((gw, 80, True))
+    targets.append(("127.0.0.1", 80, False))
+    labels = {"blocked": "BỊ CHẶN", "reachable": "RA ĐƯỢC (không bị chặn)", "unknown": "chưa rõ (hết giờ/không có đường)"}
+    results = []
+    for host, port, protected in targets:
+        r = egress_probe(host, port, connect=connect, sock_factory=sock_factory)
+        note = "" if protected else "  [localhost không được tường lửa bảo vệ, kết quả này là dự kiến]"
+        out(f"egress      : {host}:{port} -> {labels[r]}{note}")
+        if protected:
+            results.append(r)
+    ok = bool(results) and all(r == "blocked" for r in results)
+    if ok:
+        out("egress      : OK, mọi đích nội bộ được kiểm đều bị chặn (localhost không nằm trong phạm vi). "
+            "Chủ dự án tự quyết định việc đặt VSKR_EGRESS_FIREWALL_CONFIRMED.")
+    elif "reachable" in results:
+        out("egress      : CHƯA CHẶN. Chạy: sudo bash scripts/ops/egress-firewall.sh apply (xem README).")
+    else:
+        out("egress      : chưa kết luận được. Xem luật bằng 'sudo bash scripts/ops/egress-firewall.sh status'; "
+            "chưa đủ căn cứ để xác nhận có tường lửa.")
+    return ok
+
+
+def main(cfg, gpu_test=False, egress=False):
     """In báo cáo môi trường: Python, CPU, ổ đĩa, ffmpeg, thư viện, GPU/CUDA và Ollama.
 
     ``gpu_test=True`` thì chạy thử faster-whisper thật trên GPU để kiểm tra cuBLAS/cuDNN.
+    ``egress=True`` thì chỉ kiểm tường lửa egress rồi dừng (``egress_report``).
     """
+    if egress:
+        sys.exit(0 if egress_report() else 1)
     print(f"Python      : {sys.version.split()[0]} ({platform.platform()})")
     print(f"CPU         : {_cpu_name()} | số luồng: {os.cpu_count()}")
     d = data_dir(cfg)

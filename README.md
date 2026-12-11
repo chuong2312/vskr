@@ -196,6 +196,37 @@ Sao lưu thư mục `data/` định kỳ để giữ video, audio, transcript, c
 
 Admin session được lưu trong `data/admin_sessions.sqlite3` (chỉ lưu băm token), hết sau 8 giờ tuyệt đối hoặc 60 phút không hoạt động, và còn dùng được sau khi restart server. Trạng thái job nằm trong `data/jobs.sqlite3`; job đang chờ/chạy lúc restart được đánh dấu lỗi để bấm Thử lại. URL ingest có kiểm tra/pin địa chỉ và từ chối downloader giao thức không an toàn; guest URL ingest mặc định tắt cho đến khi operator bật cấu hình và xác nhận egress firewall.
 
+### Tường lửa egress (lớp phòng thủ thứ hai chống SSRF khi nạp video bằng URL)
+
+Mã đã ghim IP và kiểm chuyển hướng (`url_safety` + `safe_ytdlp`), nhưng vẫn cần tường lửa chặn kết nối ra mạng nội bộ trước khi cho khách nạp URL. Script `scripts/ops/egress-firewall.sh` dựng luật trong bảng riêng (nftables `inet vskr_egress`, hoặc chain `VSKR_EGRESS` nếu chỉ có iptables):
+
+- Từ chối ngay (REJECT, để ứng dụng lỗi liền thay vì chờ hết giờ) kết nối ra tới `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` (gồm metadata `169.254.169.254`), `100.64.0.0/10`, `0.0.0.0/8`, `224.0.0.0/4`, `240.0.0.0/4`, các dải tài liệu/benchmark (`192.0.0.0/24`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`) và IPv6 `::/128`, `64:ff9b::/96`, `2001::/32`, `2001:db8::/32`, `2002::/16`, `fc00::/7`, `fe80::/10`, `::ffff:0:0/96`, `ff00::/8`.
+- Cho phép mọi lưu lượng trên `lo`, gói của kết nối đã thiết lập (trình duyệt Windows vẫn vào được server), DNS (udp/tcp 53) tới đúng nameserver trong `/etc/resolv.conf`, DHCP broadcast (udp 67/68), và ICMPv6 neighbor discovery/MLD. Ngoại lệ thêm bằng `--allow <IP|CIDR>` hoặc `VSKR_EGRESS_ALLOW="ip1 ip2"`; script chỉ nhận IPv4/IPv6/CIDR hợp lệ, tên miền hay ký tự lạ bị từ chối.
+- **Localhost KHÔNG được bảo vệ.** Luật `lo accept` đứng trước nên `127.0.0.1` (API admin `:8000`, Ollama `:11434`) và IP `eth0` của chính máy không bị chặn (vì vậy `127.0.0.0/8` không nằm trong danh sách chặn). SSRF tới localhost chỉ do `url_safety` và ghim IP chặn. Muốn tường lửa chặn cả localhost thì phải chạy yt-dlp bằng UID riêng (luật `meta skuid`) hoặc netns riêng; đây là hướng làm sau, chưa có.
+
+Trình tự (cần `nft` hoặc `iptables-restore`; nếu chưa có: `sudo apt install nftables`):
+
+```bash
+bash scripts/ops/egress-firewall.sh plan            # chỉ in luật, không cần root
+bash scripts/ops/egress-firewall.sh plan | sudo nft -c -f -   # kiểm cú pháp (chưa áp), chỉ với nft
+sudo bash scripts/ops/egress-firewall.sh apply      # áp luật (chạy lại không nhân đôi)
+sudo bash scripts/ops/egress-firewall.sh status     # xem luật đang có
+source scripts/activate-venv.sh && vskr doctor --egress   # xác minh: các đích nội bộ phải "BỊ CHẶN", thoát mã 0
+# chỉ khi doctor báo OK, chủ dự án mới tự cân nhắc đặt VSKR_EGRESS_FIREWALL_CONFIRMED=true trong .env
+sudo bash scripts/ops/egress-firewall.sh remove     # gỡ hẳn (tự nhận nft hoặc iptables đã áp)
+```
+
+Ảnh hưởng: luật chặn mọi chương trình trong WSL (không riêng VSKR) ra mạng LAN/nội bộ, kể cả gateway của WSL ngoài DNS, proxy HTTP chạy trên host Windows (thường ở IP gateway `172.x`) và Tailscale (`100.64.0.0/10`); muốn mở thì dùng `--allow`, ví dụ `--allow 172.28.176.1`. Luật nằm trong nhân và mất sau khi khởi động lại WSL; script không tự sửa file hệ thống. Muốn tự áp khi khởi động, chủ máy tự thêm vào `/etc/wsl.conf` (cần `sudo`):
+
+```ini
+[boot]
+command = bash /home/<tên>/vskr/scripts/ops/egress-firewall.sh apply
+```
+
+(WSL chạy lệnh này bằng root khi distro khởi động; `wsl --shutdown` rồi mở lại để có hiệu lực.)
+
+`vskr doctor --egress` thử UDP (gửi datagram rỗng, không có dữ liệu) rồi TCP tới `169.254.169.254`, `10.0.0.1`, `192.168.0.1` và gateway mặc định, cộng `127.0.0.1` chỉ để báo (dự kiến không bị chặn). Luật chặn ở chuỗi output làm UDP `send()` báo `EPERM` ngay, hoặc báo `EHOSTUNREACH` (admin-prohibited) khi dùng REJECT; hai tín hiệu đó mới được kết luận "bị chặn". Nếu gói gửi đi không lỗi thì là "ra được"; hết giờ hoặc không có đường chỉ là "chưa rõ" (chưa đủ căn cứ). Lệnh thoát mã 1 khi chưa xác nhận được mọi đích đều bị chặn.
+
 Để giảm tải GPU nếu Whisper float16 thiếu VRAM, đặt `asr.compute_type` thành `int8_float16`. Để chạy ASR bằng CPU, đặt `asr.device: cpu` và `asr.compute_type: int8`; tốc độ sẽ chậm hơn.
 
 ## Dữ liệu và lưu trữ

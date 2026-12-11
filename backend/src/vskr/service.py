@@ -57,7 +57,7 @@ class Service:
             self.summary_cache = time_range.SummaryCache(
                 cache_size,
                 db_path=data_dir(cfg) / "summary_cache.sqlite3",
-                max_disk_entries=int(cfg["retrieval"].get("time_summary_disk_max_entries", 2048)),
+                max_disk_entries=int(cfg["retrieval"]["time_summary_disk_max_entries"]),
             )
             self.summary_cache.prune_unknown_videos(set(self.meta))
         else:

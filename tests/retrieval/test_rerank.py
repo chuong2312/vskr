@@ -83,10 +83,13 @@ class TestRerank(unittest.TestCase):
         cfg = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))
         rerank = cfg["retrieval"]["rerank"]
         self.assertFalse(rerank["enabled"])
-        for key in ("model", "revision", "candidates", "max_length"):
+        for key in ("model", "revision", "candidates", "max_length", "quantize_int8", "batch_size", "snippet_tokens"):
             self.assertIn(key, rerank)
         self.assertEqual(rerank["model"], "BAAI/bge-reranker-v2-m3")
         self.assertEqual(len(rerank["revision"]), 40)
+        self.assertIs(rerank["quantize_int8"], False)
+        self.assertEqual(rerank["batch_size"], 0)
+        self.assertEqual(rerank["snippet_tokens"], 0)
 
     def test_rerank_false_keeps_original_order_and_skips_model(self):
         model = FakeModel({"đáp án thật": 5.0})
@@ -131,16 +134,24 @@ class TestRerank(unittest.TestCase):
 
     def test_shared_reranker_is_reused_until_config_changes(self):
         cfg = {"model": "m", "revision": "r1", "max_length": 512}
-        with mock.patch.dict(reranker_mod._shared, clear=True):
+        with mock.patch.dict(reranker_mod._shared, clear=True), \
+                mock.patch.dict(reranker_mod._shared_backend, clear=True):
             first = reranker_mod.shared_reranker(cfg)
             self.assertIs(reranker_mod.shared_reranker(dict(cfg)), first)
+            # Đổi batch_size hoặc snippet_tokens tạo vỏ cấu hình mới nhưng dùng lại nguyên trọng số đã nạp.
+            first._model = "loaded-weights"
+            tuned = reranker_mod.shared_reranker({**cfg, "batch_size": 4, "snippet_tokens": 256})
+            self.assertIsNot(tuned, first)
+            self.assertEqual(tuned._model, "loaded-weights")
+            self.assertEqual(len(reranker_mod._shared_backend), 1)
+            # Đổi khoá trọng số (revision, max_length, quantize_int8) mới giải phóng model cũ.
             second = reranker_mod.shared_reranker({**cfg, "revision": "r2"})
             self.assertIsNot(second, first)
-            self.assertEqual(len(reranker_mod._shared), 1)
-            for extra in ({"quantize_int8": True}, {"batch_size": 4}, {"snippet_chars": 900}):
-                changed = reranker_mod.shared_reranker({**cfg, "revision": "r2", **extra})
-                self.assertIsNot(changed, second)
-                second = changed
+            self.assertIsNone(second._model)
+            self.assertEqual(len(reranker_mod._shared_backend), 1)
+            quantized = reranker_mod.shared_reranker({**cfg, "revision": "r2", "quantize_int8": True})
+            self.assertIsNot(quantized._backend, second._backend)
+            self.assertEqual(len(reranker_mod._shared_backend), 1)
 
     def test_batch_size_sorts_by_length_and_restores_original_order(self):
         texts = [
@@ -160,26 +171,51 @@ class TestRerank(unittest.TestCase):
         flat_lengths = [len(t) for call in model.calls for t in call]
         self.assertEqual(flat_lengths, sorted(flat_lengths))
 
-    def test_snippet_chars_keeps_opening_and_matching_tail_screen_tags(self):
+    def test_snippet_tokens_stays_within_tokenizer_budget_and_keeps_tail_screen_tags(self):
+        import re
+
+        class SubwordFakeTokenizer:
+            """Tokenizer giả tách dày theo từ và dấu câu, cộng 4 special tokens cho cặp (query, text)."""
+
+            def num_special_tokens_to_add(self, pair=False):
+                return 4 if pair else 2
+
+            def encode(self, text, add_special_tokens=True):
+                pieces = re.findall(r"\w+|[^\w\s]", text)
+                ids = list(range(10, 10 + len(pieces)))
+                return ([1] + ids + [2]) if add_special_tokens else ids
+
+            def decode(self, ids, skip_special_tokens=True):
+                return " ".join(f"tok{i}" for i in ids)
+
+            def __call__(self, query, text, truncation=False):
+                q_ids = self.encode(query, add_special_tokens=False)
+                d_ids = self.encode(text, add_special_tokens=False)
+                return {"input_ids": [0] + q_ids + [2, 2] + d_ids + [2]}
+
         filler = " ".join(f"lời_giảng_{i}" for i in range(250))
         screen = " | ".join(["Menu File Edit"] * 30 + ["postgresql.auto.conf shared_buffers = 128MB"] + ["Footer"] * 20)
         code = "[Mã trên màn hình] CREATE INDEX idx_nv_ten ON nhan_vien(ten);"
         long_text = f"Mở đầu bài giảng về cấu hình cơ sở dữ liệu. {filler}\n[Trên màn hình] {screen}\n{code}"
+        query = "Tham số trong postgresql.auto.conf và lệnh CREATE INDEX hoạt động thế nào?"
+        fake_tok = SubwordFakeTokenizer()
 
         captured = []
 
         class RecordingModel:
+            tokenizer = fake_tok
+
             def predict(self, pairs, show_progress_bar=False):
                 captured.extend(t for _, t in pairs)
                 return [2.5 for _ in pairs]
 
-        reranker = Reranker({"model": "m", "revision": "r", "max_length": 256, "snippet_chars": 600})
+        reranker = Reranker({"model": "m", "revision": "r", "max_length": 200, "snippet_tokens": 200})
         reranker._model = RecordingModel()
-        scores = reranker.score("Tham số trong postgresql.auto.conf và lệnh CREATE INDEX hoạt động thế nào?", [long_text])
+        scores = reranker.score(query, [long_text])
         self.assertEqual(scores, [2.5])
         self.assertEqual(len(captured), 1)
         snippet = captured[0]
-        self.assertLessEqual(len(snippet), 600)
+        self.assertLessEqual(len(fake_tok(query, snippet)["input_ids"]), 200)
         self.assertTrue(snippet.startswith("Mở đầu bài giảng"))
         self.assertIn("[Trên màn hình]", snippet)
         self.assertIn("postgresql.auto.conf", snippet)
@@ -204,7 +240,7 @@ class TestRerank(unittest.TestCase):
                 mock.patch("torch.ao.quantization.quantize_dynamic", return_value=inner_quant) as qdyn:
             loaded = reranker._load()
         self.assertIs(loaded, fake_ce)
-        qdyn.assert_called_once_with(inner_orig, {torch.nn.Linear}, dtype=torch.qint8)
+        qdyn.assert_called_once_with(inner_orig, {torch.nn.Linear}, dtype=torch.qint8, inplace=True)
         self.assertIs(holder.model, inner_quant)
 
         # Nếu lượng tử hoá lỗi thì giữ nguyên model gốc, không làm hỏng lượt nạp.
@@ -218,7 +254,8 @@ class TestRerank(unittest.TestCase):
 
     def test_new_retriever_uses_the_shared_reranker(self):
         rcfg = {"enabled": True, "model": "m", "revision": "r", "candidates": 4, "max_length": 512}
-        with mock.patch.dict(reranker_mod._shared, clear=True):
+        with mock.patch.dict(reranker_mod._shared, clear=True), \
+                mock.patch.dict(reranker_mod._shared_backend, clear=True):
             a = Retriever(SimpleNamespace(vectors=np.zeros((1, 2), dtype=np.float32), chunks=CHUNKS[:1]),
                           FakeEmbedder(), {"rerank": rcfg})
             b = Retriever(SimpleNamespace(vectors=np.zeros((1, 2), dtype=np.float32), chunks=CHUNKS[:1]),

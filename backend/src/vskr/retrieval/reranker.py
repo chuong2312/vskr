@@ -2,13 +2,18 @@
 
 Model chỉ được nạp ở lần dùng đầu tiên, từ đúng revision đã ghim và chỉ từ đĩa
 (``local_files_only``). Nếu nạp hoặc chấm điểm lỗi thì trả về ``None`` để người gọi giữ nguyên
-thứ tự cũ; câu trả lời không bị hỏng. ``shared_reranker`` giữ một bản cho mỗi cấu hình, nên
-``Retriever`` mới tạo sau mỗi lần dựng lại chỉ mục không nạp lại model.
+thứ tự cũ; câu trả lời không bị hỏng. ``shared_reranker`` giữ chung một bản model đã nạp cho mỗi
+tổ hợp ``(model, revision, device, max_length, quantize_int8)``, nên đổi ``batch_size``/``snippet_tokens``
+hay dựng lại ``Retriever`` mới đều không nạp lại trọng số model từ đĩa.
 
 Các tuỳ chọn tăng tốc trên CPU (mặc định tắt để giữ nguyên hành vi cũ):
-- ``quantize_int8``: lượng tử hoá động các lớp ``Linear`` của model sang ``qint8`` trên CPU;
-- ``snippet_chars``: rút gọn đoạn dài về tối đa chừng này ký tự nhưng vẫn giữ đầu đoạn, các cửa sổ
-  ~30 từ chứa từ khoá của câu hỏi và phần chữ/mã trên màn hình ở cuối đoạn theo đúng thứ tự gốc;
+- ``quantize_int8``: lượng tử hoá động các lớp ``Linear`` của model sang ``qint8`` trên CPU
+  (lưu ý ``torch.ao.quantization.quantize_dynamic`` đã có thông báo sẽ bỏ sau PyTorch 2.15; nếu
+  bản PyTorch mới bỏ API này thì hệ thống ghi cảnh báo vào log và chạy tiếp ở FP32);
+- ``snippet_tokens``: rút gọn đoạn dài sao cho cặp ``(câu hỏi, đoạn)`` không vượt quá ngân sách
+  token (kẹp ``<= max_length``) tính bằng tokenizer của model, vẫn giữ mở đầu đoạn, các cửa sổ
+  ~30 từ khớp từ khoá câu hỏi và đại diện phần chữ/mã trên màn hình ở cuối đoạn theo thứ tự gốc
+  (vẫn chấp nhận ``snippet_chars`` làm bí danh tương thích ngược và tự kẹp theo ngân sách token);
 - ``batch_size``: sắp tạm các đoạn theo độ dài rồi chấm theo từng lô nhỏ để giảm đệm token thừa.
 """
 from collections import Counter
@@ -25,6 +30,8 @@ _WINDOW_WORDS = 30
 _NEIGHBOR_BONUS = 0.5
 _GAP = "…"
 _HEADER = re.compile(r"\[[^\]\n]{1,40}\] ?")
+_APPROX_PIECE = re.compile(r"[A-Za-zÀ-ỹ0-9]+|[^\s]")
+_APPROX_SPECIAL_TOKENS = 4
 
 
 def _split_sections(text):
@@ -94,19 +101,86 @@ def _term_weights(texts):
     return {term: math.log(1 + total / count) for term, count in df.items()}
 
 
-def _build_snippet(text, query_terms, weights, max_chars):
-    """Rút gọn ``text`` còn ``<= max_chars`` ký tự, ưu tiên đầu đoạn và cửa sổ khớp câu hỏi.
+def _approx_text_tokens(text):
+    """Ước lượng cận trên bảo thủ số subword XLM-RoBERTa cho tiếng Việt + mã nguồn khi không có tokenizer."""
+    if not text:
+        return 0
+    total = 0
+    for piece in _APPROX_PIECE.findall(text):
+        # Subword XLM-R tách dày hơn trên từ tiếng Việt dài và định danh kỹ thuật ASCII.
+        if piece.isalnum():
+            total += max(1, (len(piece) + 2) // 3)
+        else:
+            total += 1
+    return total
 
-    Cửa sổ đầu tiên của đoạn được chọn trước nếu vừa ngân sách, sau đó đến các cửa sổ chứa từ khoá
-    của câu hỏi (cộng nửa điểm cho cửa sổ liền kề và ưu tiên nhẹ dòng có nhãn màn hình khi đồng điểm),
-    cuối cùng lấp phần ngân sách còn dư theo thứ tự xuất hiện. Mọi cửa sổ giữ lại đều theo thứ tự gốc.
+
+def _pair_token_count(query, text, tokenizer):
+    """Số token thực tế của cặp ``(query, text)`` theo ``tokenizer`` (hoặc ước lượng bảo thủ khi mock)."""
+    if tokenizer is not None:
+        return len(tokenizer(query, text, truncation=False)["input_ids"])
+    return _APPROX_SPECIAL_TOKENS + _approx_text_tokens(query) + _approx_text_tokens(text)
+
+
+def _single_token_count(text, tokenizer):
+    if not text:
+        return 0
+    if tokenizer is not None:
+        return len(tokenizer.encode(text, add_special_tokens=False))
+    return _approx_text_tokens(text)
+
+
+def _truncate_to_token_budget(query, text, max_pair_tokens, max_chars, tokenizer):
+    """Cắt cứng chuỗi dự phòng khi ngay cả một cửa sổ 30 từ vẫn vượt ngân sách rất nhỏ."""
+    candidate = text[:max_chars] if max_chars > 0 else text
+    if tokenizer is not None:
+        special = (
+            tokenizer.num_special_tokens_to_add(pair=True)
+            if hasattr(tokenizer, "num_special_tokens_to_add")
+            else _APPROX_SPECIAL_TOKENS
+        )
+        q_len = len(tokenizer.encode(query, add_special_tokens=False))
+        doc_budget = max(1, max_pair_tokens - q_len - special)
+        ids = tokenizer.encode(candidate, add_special_tokens=False)[:doc_budget]
+        decoded = tokenizer.decode(ids, skip_special_tokens=True)
+        while decoded and len(tokenizer(query, decoded, truncation=False)["input_ids"]) > max_pair_tokens:
+            ids = ids[:-1]
+            decoded = tokenizer.decode(ids, skip_special_tokens=True) if ids else ""
+        return decoded
+    words = candidate.split()
+    lo, hi = 0, len(words)
+    best = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        piece = " ".join(words[:mid])
+        if _pair_token_count(query, piece, None) <= max_pair_tokens:
+            best = piece
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def _build_snippet(query, text, query_terms, weights, max_pair_tokens, *, tokenizer=None, max_chars=0):
+    """Rút gọn ``text`` để cặp ``(query, snippet)`` không vượt ``max_pair_tokens`` token (và ``max_chars`` nếu đặt).
+
+    Ưu tiên cửa sổ mở đầu đoạn, cửa sổ khớp câu hỏi mạnh nhất, đại diện tốt nhất của từng mục có
+    nhãn ``[Trên màn hình]``/``[Mã trên màn hình]`` (để mô hình đa ngữ Việt–Anh luôn nhìn thấy phần
+    chữ/mã màn hình ngay cả khi từ khoá câu hỏi là tiếng Việt), rồi tới các cửa sổ khớp còn lại và
+    phần dư theo thứ tự xuất hiện. Tất cả cửa sổ được ghép lại đúng thứ tự gốc.
     """
-    if max_chars <= 0 or len(text) <= max_chars:
+    within_tokens = max_pair_tokens <= 0 or _pair_token_count(query, text, tokenizer) <= max_pair_tokens
+    within_chars = max_chars <= 0 or len(text) <= max_chars
+    if within_tokens and within_chars:
         return text
+
     sections = _split_sections(text)
     keys = [(s, i) for s, (_header, _sep, pieces) in enumerate(sections) for i in range(len(pieces))]
     if not keys:
-        return text[:max_chars]
+        if max_pair_tokens > 0:
+            return _truncate_to_token_budget(query, text, max_pair_tokens, max_chars, tokenizer)
+        return text[:max_chars] if max_chars > 0 else text
+
     raw = {
         (s, i): sum(weights.get(term, 1.0) for term in query_terms & set(tokenize(sections[s][2][i])))
         for s, i in keys
@@ -116,26 +190,65 @@ def _build_snippet(text, query_terms, weights, max_chars):
         s, i = key
         return raw[key] + _NEIGHBOR_BONUS * max(raw.get((s, i - 1), 0.0), raw.get((s, i + 1), 0.0))
 
-    # Ưu tiên cửa sổ mở đầu đoạn, tiếp theo là các cửa sổ có điểm khớp từ khoá cao (dòng có nhãn
-    # [Trên màn hình]/[Mã trên màn hình] ở cuối đoạn được xếp trước các mẩu lời giảng không khớp),
-    # rồi lấp phần còn lại theo thứ tự gốc.
     first_key = keys[0]
+    tagged_reps = []
+    for s, (header, _sep, pieces) in enumerate(sections):
+        if header:
+            best_i = max(range(len(pieces)), key=lambda i: (score((s, i)), -i))
+            if (s, best_i) != first_key:
+                tagged_reps.append((s, best_i))
+
     matching = sorted(
-        (k for k in keys if k != first_key and score(k) > 0),
+        (k for k in keys if k != first_key and k not in tagged_reps and score(k) > 0),
         key=lambda k: (-score(k), 0 if sections[k[0]][0] else 1, k),
     )
-    Tagged = [k for k in keys if k != first_key and score(k) == 0 and sections[k[0]][0] and k[1] == 0]
-    rest = [k for k in keys if k != first_key and score(k) == 0 and k not in Tagged]
-    ordered_candidates = [first_key] + matching + Tagged + rest
+    ordered_candidates = [first_key]
+    if matching:
+        ordered_candidates.append(matching[0])
+    ordered_candidates.extend(tagged_reps)
+    ordered_candidates.extend(matching[1:])
+    ordered_candidates.extend(k for k in keys if k not in ordered_candidates)
+
+    piece_lens = {}
+    header_lens = {}
+    doc_budget = None
+    if max_pair_tokens > 0:
+        special = (
+            tokenizer.num_special_tokens_to_add(pair=True)
+            if tokenizer is not None and hasattr(tokenizer, "num_special_tokens_to_add")
+            else _APPROX_SPECIAL_TOKENS
+        )
+        doc_budget = max(1, max_pair_tokens - _single_token_count(query, tokenizer) - special)
+        piece_lens = {k: _single_token_count(sections[k[0]][2][k[1]], tokenizer) for k in keys}
+        header_lens = {
+            s: _single_token_count(header, tokenizer)
+            for s, (header, _sep, _pieces) in enumerate(sections)
+        }
 
     keep = set()
+    seen_sections = set()
+    est_doc_tokens = 0
     for key in ordered_candidates:
+        if doc_budget is not None:
+            est_add = piece_lens[key] + (header_lens[key[0]] if key[0] not in seen_sections else 0) + 1
+            if est_doc_tokens + est_add > doc_budget + 8:
+                continue
         trial = keep | {key}
-        if len(_render_sections(sections, trial)) <= max_chars:
-            keep = trial
-    if not keep:
-        return text[:max_chars]
-    return _render_sections(sections, keep)
+        rendered = _render_sections(sections, trial)
+        if max_chars > 0 and len(rendered) > max_chars:
+            continue
+        if max_pair_tokens > 0 and _pair_token_count(query, rendered, tokenizer) > max_pair_tokens:
+            continue
+        keep = trial
+        seen_sections.add(key[0])
+        if doc_budget is not None:
+            est_doc_tokens = _single_token_count(rendered, tokenizer)
+
+    if keep:
+        return _render_sections(sections, keep)
+    if max_pair_tokens > 0:
+        return _truncate_to_token_budget(query, text, max_pair_tokens, max_chars, tokenizer)
+    return text[:max_chars] if max_chars > 0 else text
 
 
 def _assign_quantized_model(ce, quantized):
@@ -151,17 +264,50 @@ def _assign_quantized_model(ce, quantized):
     ce.model = quantized
 
 
+class _ModelBackend:
+    """Giữ chung một thực thể ``CrossEncoder`` và khoá suy luận cho các ``Reranker`` cùng trọng số."""
+
+    def __init__(self):
+        self.model = None
+        self.failed = False
+        self.tokenizer = None
+        self.tokenizer_failed = False
+        self.lock = threading.Lock()
+        # Tokenizer nhanh của Hugging Face báo lỗi "Already borrowed" khi bị gọi song song, và
+        # nhiều lượt chấm cùng lúc chỉ tranh nhau CPU, nên mỗi lúc chỉ chấm một câu hỏi.
+        self.predict_lock = threading.Lock()
+
+
 class Reranker:
     """Bọc ``sentence_transformers.CrossEncoder``, nạp lười và an toàn khi đa luồng."""
 
-    def __init__(self, rcfg):
+    def __init__(self, rcfg, *, _backend=None):
         self.cfg = rcfg
-        self._model = None
-        self._failed = False
-        self._lock = threading.Lock()
-        # Tokenizer nhanh của Hugging Face báo lỗi "Already borrowed" khi bị gọi song song, và
-        # nhiều lượt chấm cùng lúc chỉ tranh nhau CPU, nên mỗi lúc chỉ chấm một câu hỏi.
-        self._predict_lock = threading.Lock()
+        self._backend = _backend if _backend is not None else _ModelBackend()
+
+    @property
+    def _model(self):
+        return self._backend.model
+
+    @_model.setter
+    def _model(self, value):
+        self._backend.model = value
+
+    @property
+    def _failed(self):
+        return self._backend.failed
+
+    @_failed.setter
+    def _failed(self, value):
+        self._backend.failed = value
+
+    @property
+    def _lock(self):
+        return self._backend.lock
+
+    @property
+    def _predict_lock(self):
+        return self._backend.predict_lock
 
     def _load(self):
         from sentence_transformers import CrossEncoder
@@ -178,12 +324,14 @@ class Reranker:
             try:
                 import torch
 
+                # Lưu ý: torch.ao.quantization.quantize_dynamic đã có thông báo sẽ bỏ sau PyTorch 2.15;
+                # inplace=True tránh nhân đôi RAM đỉnh lúc nạp. Nếu API bị gỡ ở bản mới thì quay về FP32.
                 quantized = torch.ao.quantization.quantize_dynamic(
-                    ce.model, {torch.nn.Linear}, dtype=torch.qint8
+                    ce.model, {torch.nn.Linear}, dtype=torch.qint8, inplace=True
                 )
                 _assign_quantized_model(ce, quantized)
             except Exception:
-                log.exception("Không lượng tử hoá int8 được model xếp hạng lại; dùng bản gốc")
+                log.warning("Không lượng tử hoá int8 được model xếp hạng lại; dùng bản FP32 gốc", exc_info=True)
         return ce
 
     def _get_model(self):
@@ -196,13 +344,56 @@ class Reranker:
                     log.exception("Không nạp được model xếp hạng lại; giữ thứ tự cũ")
             return self._model
 
-    def _prepare_texts(self, query, texts):
+    def _resolve_tokenizer(self, tokenizer=None):
+        """Lấy tokenizer sẵn có của model (hoặc nạp nhẹ từ đĩa khi gọi ``_prepare_texts`` độc lập)."""
+        if tokenizer is not None:
+            return tokenizer
+        if self._model is not None:
+            return getattr(self._model, "tokenizer", None)
+        with self._lock:
+            if self._backend.tokenizer is None and not self._backend.tokenizer_failed:
+                try:
+                    from transformers import AutoTokenizer
+
+                    self._backend.tokenizer = AutoTokenizer.from_pretrained(
+                        self.cfg["model"],
+                        revision=self.cfg.get("revision"),
+                        local_files_only=True,
+                    )
+                except Exception:
+                    self._backend.tokenizer_failed = True
+            return self._backend.tokenizer
+
+    def _snippet_budgets(self):
+        """Trả về ``(max_pair_tokens, max_chars)`` theo ``snippet_tokens`` (ưu tiên) và ``snippet_chars``."""
+        max_length = int(self.cfg.get("max_length", 512) or 512)
+        snippet_tokens = int(self.cfg.get("snippet_tokens", 0) or 0)
         snippet_chars = int(self.cfg.get("snippet_chars", 0) or 0)
-        if snippet_chars <= 0 or not any(len(t) > snippet_chars for t in texts):
+        if snippet_tokens > 0:
+            return min(snippet_tokens, max_length), max(0, snippet_chars)
+        if snippet_chars > 0:
+            # Bí danh tương thích ngược: vẫn kẹp chặt theo cửa sổ token max_length của model.
+            return max_length, snippet_chars
+        return 0, 0
+
+    def _prepare_texts(self, query, texts, *, tokenizer=None):
+        max_pair_tokens, max_chars = self._snippet_budgets()
+        if max_pair_tokens <= 0 and max_chars <= 0:
+            return list(texts)
+        tok = self._resolve_tokenizer(tokenizer)
+        needs_trim = any(
+            (max_pair_tokens > 0 and _pair_token_count(query, t, tok) > max_pair_tokens)
+            or (max_chars > 0 and len(t) > max_chars)
+            for t in texts
+        )
+        if not needs_trim:
             return list(texts)
         query_terms = set(tokenize(query))
         weights = _term_weights(texts)
-        return [_build_snippet(t, query_terms, weights, snippet_chars) for t in texts]
+        return [
+            _build_snippet(query, t, query_terms, weights, max_pair_tokens, tokenizer=tok, max_chars=max_chars)
+            for t in texts
+        ]
 
     def score(self, query, texts):
         """Điểm liên quan của từng đoạn với câu hỏi (cùng thứ tự ``texts``), hoặc ``None`` nếu lỗi."""
@@ -211,10 +402,12 @@ class Reranker:
         model = self._get_model()
         if model is None:
             return None
-        prepared = self._prepare_texts(query, texts)
         batch_size = int(self.cfg.get("batch_size", 0) or 0)
         try:
             with self._predict_lock:
+                # Đặt cả bước gọi tokenizer rút gọn đoạn dưới cùng _predict_lock để tránh lỗi
+                # "Already borrowed" của Rust fast tokenizer khi nhiều luồng hỏi đồng thời.
+                prepared = self._prepare_texts(query, texts, tokenizer=getattr(model, "tokenizer", None))
                 if batch_size > 0 and len(prepared) > batch_size:
                     order = sorted(range(len(prepared)), key=lambda i: len(prepared[i]))
                     scores = [0.0] * len(prepared)
@@ -233,17 +426,25 @@ class Reranker:
 
 
 _shared = {}
+_shared_backend = {}
 _shared_lock = threading.Lock()
 
 
-def _shared_key(rcfg):
+def _model_key(rcfg):
     return (
         rcfg["model"],
         rcfg["revision"],
         rcfg.get("device", "cpu"),
         int(rcfg["max_length"]),
         bool(rcfg.get("quantize_int8", False)),
+    )
+
+
+def _shared_key(rcfg):
+    return (
+        *_model_key(rcfg),
         int(rcfg.get("batch_size", 0) or 0),
+        int(rcfg.get("snippet_tokens", 0) or 0),
         int(rcfg.get("snippet_chars", 0) or 0),
     )
 
@@ -251,12 +452,17 @@ def _shared_key(rcfg):
 def shared_reranker(rcfg):
     """Bản ``Reranker`` dùng chung cho cấu hình ``rcfg``.
 
-    Khoá nhận diện gồm ``(model, revision, device, max_length, quantize_int8, batch_size, snippet_chars)``.
-    Chỉ giữ bản của cấu hình mới nhất: đổi cấu hình thì bỏ bản cũ để RAM không giữ hai model.
+    Trọng số model được giữ chung theo ``(model, revision, device, max_length, quantize_int8)``:
+    đổi ``batch_size`` hay ``snippet_tokens`` sẽ tạo vỏ ``Reranker`` mới nhưng tái sử dụng nguyên
+    model đã nạp, không đọc lại từ đĩa; đổi khoá trọng số mới bỏ model cũ để RAM không giữ hai bản.
     """
-    key = _shared_key(rcfg)
+    mkey = _model_key(rcfg)
+    skey = _shared_key(rcfg)
     with _shared_lock:
-        if key not in _shared:
+        if mkey not in _shared_backend:
+            _shared_backend.clear()
             _shared.clear()
-            _shared[key] = Reranker(rcfg)
-        return _shared[key]
+            _shared_backend[mkey] = _ModelBackend()
+        if skey not in _shared:
+            _shared[skey] = Reranker(rcfg, _backend=_shared_backend[mkey])
+        return _shared[skey]

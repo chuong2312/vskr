@@ -110,6 +110,12 @@ async function loadDashboard() {
     $("#system-videos").textContent = String(ready.filter((item) => item.kind === "video").length);
     $("#system-documents").textContent = String(ready.filter((item) => item.kind === "document").length);
     $("#system-ollama").textContent = system.ollama_connected ? "Đã kết nối" : "Chưa kết nối";
+    const reranker = system.reranker || {};
+    const rerankerLabels = { off: "Đã tắt", idle: "Chưa nạp", loading: "Đang nạp", ready: "Sẵn sàng", failed: "Lỗi" };
+    $("#system-reranker").textContent = rerankerLabels[reranker.state] || "—";
+    $("#system-reranker-hint").textContent = reranker.state === "failed"
+      ? `${reranker.error || "Nạp model lỗi"}; thử lại sau ${reranker.retry_in_s ?? 0} giây`
+      : "Model cross-encoder";
     $("#system-index").textContent = String(system.index?.chunk_count ?? "—");
     const details = $("#index-details");
     details.innerHTML = `<dt>Ngày tạo</dt><dd>${esc(displayTime(system.index?.created_at))}</dd><dt>Phiên bản</dt><dd>${esc(system.index?.version ?? "—")}</dd>`;

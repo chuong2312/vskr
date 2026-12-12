@@ -1,8 +1,10 @@
 """Xếp hạng lại kết quả tìm kiếm bằng cross-encoder (mặc định BAAI/bge-reranker-v2-m3).
 
-Model chỉ được nạp ở lần dùng đầu tiên, từ đúng revision đã ghim và chỉ từ đĩa
-(``local_files_only``). Nếu nạp hoặc chấm điểm lỗi thì trả về ``None`` để người gọi giữ nguyên
-thứ tự cũ; câu trả lời không bị hỏng. ``shared_reranker`` giữ chung một bản model đã nạp cho mỗi
+Model chỉ được nạp ở lần dùng đầu tiên (hoặc nạp sẵn nền lúc ``vskr serve`` khởi động, xem
+``start_warmup``), từ đúng revision đã ghim và chỉ từ đĩa (``local_files_only``). Nếu nạp hoặc chấm
+điểm lỗi thì trả về ``None`` để người gọi giữ nguyên thứ tự cũ; câu trả lời không bị hỏng. Nạp lỗi
+thì ghi nhớ thời điểm và thông báo lỗi; trong ``retry_after_s`` giây không thử lại, hết thời gian đó
+thì lần gọi kế tiếp thử nạp lại (``status`` cho trang admin xem trạng thái, không nạp model). ``shared_reranker`` giữ chung một bản model đã nạp cho mỗi
 tổ hợp ``(model, revision, device, max_length, quantize_int8)``, nên đổi ``batch_size``/``snippet_tokens``
 hay dựng lại ``Retriever`` mới đều không nạp lại trọng số model từ đĩa.
 
@@ -21,6 +23,7 @@ import logging
 import math
 import re
 import threading
+import time
 
 from .bm25 import tokenize
 
@@ -270,8 +273,12 @@ class _ModelBackend:
     def __init__(self):
         self.model = None
         self.failed = False
+        self.failed_at = None  # time.monotonic() của lần nạp lỗi gần nhất
+        self.last_error = ""
+        self.loading = False
         self.tokenizer = None
         self.tokenizer_failed = False
+        self.tokenizer_failed_at = None
         self.lock = threading.Lock()
         # Tokenizer nhanh của Hugging Face báo lỗi "Already borrowed" khi bị gọi song song, và
         # nhiều lượt chấm cùng lúc chỉ tranh nhau CPU, nên mỗi lúc chỉ chấm một câu hỏi.
@@ -334,15 +341,51 @@ class Reranker:
                 log.warning("Không lượng tử hoá int8 được model xếp hạng lại; dùng bản FP32 gốc", exc_info=True)
         return ce
 
+    def _retry_due(self, failed_at):
+        """Đã qua ``retry_after_s`` giây kể từ lần lỗi ``failed_at`` (đo bằng ``time.monotonic``) chưa.
+
+        Không rõ lúc lỗi (``failed_at`` là None, ví dụ cờ lỗi được đặt tay) thì coi như đã tới hạn."""
+        if failed_at is None:
+            return True
+        return time.monotonic() - failed_at >= float(self.cfg["retry_after_s"])
+
     def _get_model(self):
         with self._lock:
-            if self._model is None and not self._failed:
+            backend = self._backend
+            if self._model is None and backend.failed and self._retry_due(backend.failed_at):
+                backend.failed = False  # hết thời gian chờ: cho thử nạp lại một lần
+            if self._model is None and not backend.failed:
+                backend.loading = True
                 try:
                     self._model = self._load()
-                except Exception:
-                    self._failed = True  # không thử lại mỗi câu hỏi
-                    log.exception("Không nạp được model xếp hạng lại; giữ thứ tự cũ")
+                    backend.last_error = ""
+                except Exception as exc:
+                    backend.failed = True  # trong thời gian chờ không thử lại mỗi câu hỏi
+                    backend.failed_at = time.monotonic()
+                    backend.last_error = f"{type(exc).__name__}: {exc}"
+                    # Không đọc cấu hình trong khối này: thiếu khoá sẽ làm lỗi nạp thành lỗi của cả câu hỏi.
+                    log.exception("Không nạp được model xếp hạng lại; giữ thứ tự cũ, thử lại sau retry_after_s giây")
+                finally:
+                    backend.loading = False
             return self._model
+
+    def status(self):
+        """Trạng thái nạp model cho trang admin, không nạp model và không lấy khoá.
+
+        ``state``: ``ready`` (đã nạp), ``loading`` (đang nạp), ``failed`` (lần nạp gần nhất lỗi) hoặc
+        ``idle`` (chưa ai cần). ``retry_in_s`` là số giây còn lại trước khi thử nạp lại (0 nếu đã tới hạn).
+        """
+        backend = self._backend
+        if backend.model is not None:
+            return {"state": "ready", "error": "", "retry_in_s": None}
+        if backend.loading:
+            return {"state": "loading", "error": "", "retry_in_s": None}
+        if backend.failed and backend.failed_at is None:
+            return {"state": "failed", "error": backend.last_error, "retry_in_s": 0}
+        if backend.failed:
+            left = float(self.cfg["retry_after_s"]) - (time.monotonic() - backend.failed_at)
+            return {"state": "failed", "error": backend.last_error, "retry_in_s": max(0, round(left))}
+        return {"state": "idle", "error": "", "retry_in_s": None}
 
     def _resolve_tokenizer(self, tokenizer=None):
         """Lấy tokenizer sẵn có của model (hoặc nạp nhẹ từ đĩa khi gọi ``_prepare_texts`` độc lập)."""
@@ -351,7 +394,11 @@ class Reranker:
         if self._model is not None:
             return getattr(self._model, "tokenizer", None)
         with self._lock:
-            if self._backend.tokenizer is None and not self._backend.tokenizer_failed:
+            backend = self._backend
+            if (backend.tokenizer is None and backend.tokenizer_failed
+                    and self._retry_due(backend.tokenizer_failed_at)):
+                backend.tokenizer_failed = False
+            if backend.tokenizer is None and not backend.tokenizer_failed:
                 try:
                     from transformers import AutoTokenizer
 
@@ -361,7 +408,8 @@ class Reranker:
                         local_files_only=True,
                     )
                 except Exception:
-                    self._backend.tokenizer_failed = True
+                    backend.tokenizer_failed = True
+                    backend.tokenizer_failed_at = time.monotonic()
             return self._backend.tokenizer
 
     def _snippet_budgets(self):
@@ -466,3 +514,30 @@ def shared_reranker(rcfg):
         if skey not in _shared:
             _shared[skey] = Reranker(rcfg, _backend=_shared_backend[mkey])
         return _shared[skey]
+
+
+def reranker_status(rcfg):
+    """Trạng thái nạp của bản dùng chung theo cấu hình ``rcfg`` (không nạp model)."""
+    return shared_reranker(rcfg).status()
+
+
+def _warmup(rcfg):
+    """Nạp model qua bản dùng chung rồi chấm thử một cặp ngắn; lỗi chỉ ghi log."""
+    try:
+        shared_reranker(rcfg).score("khởi động", ["khởi động"])
+    except Exception:
+        log.exception("Nạp sẵn model xếp hạng lại lỗi")
+
+
+def start_warmup(cfg):
+    """Khởi luồng nền (daemon) nạp sẵn model để người hỏi đầu tiên không phải chờ.
+
+    Chỉ chạy khi ``retrieval.rerank.enabled`` và ``retrieval.rerank.warmup`` cùng bật. Trả về luồng
+    đã khởi, hoặc ``None`` nếu không chạy. Không chặn việc server nhận request.
+    """
+    rcfg = cfg["retrieval"]["rerank"]
+    if not (rcfg["enabled"] and rcfg["warmup"]):
+        return None
+    thread = threading.Thread(target=_warmup, args=(rcfg,), name="rerank-warmup", daemon=True)
+    thread.start()
+    return thread

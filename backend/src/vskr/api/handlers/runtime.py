@@ -126,6 +126,18 @@ def _safe_diagnostic(value):
     return text[:300]
 
 
+def _reranker_status(cfg):
+    """Trạng thái model xếp hạng lại cho admin: off/idle/loading/ready/failed; không nạp model."""
+    rcfg = cfg["retrieval"]["rerank"]
+    if not rcfg["enabled"]:
+        return {"enabled": False, "state": "off", "error": "", "retry_in_s": None}
+    from ...retrieval.reranker import reranker_status
+
+    info = reranker_status(rcfg)
+    return {"enabled": True, "state": info["state"], "error": _safe_diagnostic(info["error"]) if info["error"] else "",
+            "retry_in_s": info["retry_in_s"]}
+
+
 def admin_status():
     """Trạng thái đầy đủ cho admin: thêm số video/tài liệu, thông tin chỉ mục và kết nối Ollama (kiểm tra lại tối đa mỗi 5 giây)."""
     full = status()
@@ -159,6 +171,7 @@ def admin_status():
             _ollama_status_cache.update({"checked_at": now, "connected": connected})
         ollama_connected = _ollama_status_cache["connected"]
     full.update({
+        "reranker": _reranker_status(load_config()),
         "video_count": videos_count,
         "document_count": documents_count,
         "index": index_info,

@@ -186,6 +186,9 @@ def main():
         warn_if_unconfigured(host=args.host)
         if args.host == "0.0.0.0" and not admin_is_configured():
             print("Cảnh báo: server bind 0.0.0.0 nhưng xác thực quản trị chưa được cấu hình.")
+        from .retrieval.reranker import start_warmup
+
+        start_warmup(load_config())  # nạp sẵn model xếp hạng lại ở luồng nền, không chặn server
         uvicorn.run("vskr.api:app", host=args.host, port=args.port, proxy_headers=False)
 
 

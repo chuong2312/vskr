@@ -8,6 +8,7 @@ import numpy as np
 
 from .bm25 import BM25, tokenize
 from .chunker import make_chunks, make_scene_chunks, make_slide_chunks
+from .contextual import CACHE_FILE as CONTEXT_CACHE_FILE, ContextGenerator, retrieval_text
 from ..config import data_dir, index_dir, video_dir, videos_dir
 from .knowledge_graph import build_graph, preserve_verified_relations
 from .screen_filter import load_screen_text
@@ -110,6 +111,8 @@ SLIDE_UNITS = ("group", "state")
 SLIDE_CHUNK_KEYS = ("slide_method", "slide_unit", "slide_window_s")
 # Khoá của mục ``chunk`` chỉ dùng khi thêm chữ Qwen chép từ màn hình code (``use_code_text: true``).
 CODE_TEXT_KEYS = ("use_code_text", "code_text_method", "code_text_replaces_ocr")
+# Khoá của mục ``chunk`` chỉ dùng khi sinh câu ngữ cảnh cho từng đoạn (``contextual: true``).
+CONTEXTUAL_KEYS = ("contextual_model", "contextual_neighbor_chars", "contextual_max_tokens")
 
 
 def slide_files(method):
@@ -121,8 +124,8 @@ def chunk_signature(chunk_cfg):
     """Phần cấu hình chia đoạn quyết định kết quả, để so chỉ mục đã dựng với cấu hình hiện tại.
 
     Chỉ mục dựng trước khi có khoá ``mode`` được coi là ``scene``, trước khi có ``use_code_text`` thì coi là tắt.
-    Khoá ``slide_*`` khi không chia theo slide, và ``code_text_method`` khi không dùng chữ code, không ảnh hưởng
-    tới kết quả nên không được so.
+    Khoá ``slide_*`` khi không chia theo slide, ``code_text_method`` khi không dùng chữ code và ``contextual*``
+    khi không sinh câu ngữ cảnh không ảnh hưởng tới kết quả nên không được so.
     """
     signature = dict(chunk_cfg or {})
     if signature.get("mode", "scene") == "scene":
@@ -134,6 +137,10 @@ def chunk_signature(chunk_cfg):
             signature.pop(key, None)
     else:
         signature.setdefault("code_text_replaces_ocr", False)  # khoá vắng mặt (bản trước khi có khoá này) là tắt
+    if not signature.get("contextual", False):
+        signature.pop("contextual", None)  # chỉ mục dựng trước khi có Contextual Retrieval vẫn nạp được
+        for key in CONTEXTUAL_KEYS:
+            signature.pop(key, None)
     if isinstance(signature.get("screen_text_filter"), dict):
         screen_text_filter = dict(signature["screen_text_filter"])
         if not screen_text_filter.get("collapse_repeats", False):
@@ -233,6 +240,12 @@ def build(cfg, embedder, progress=None, output_dir=None):
 
         if ch.get("code_text_method") not in METHODS:
             raise ValueError(f"chunk.code_text_method phải là một trong {', '.join(METHODS)} khi chunk.use_code_text: true")
+    contextual = bool(ch.get("contextual", False))
+    context_gen = None
+    if contextual:
+        # Dựng chỉ mục vào ``output_dir`` thì cache nằm cạnh nó, không đụng chỉ mục thật.
+        cache_dir = Path(output_dir) if output_dir is not None else index_dir(cfg)
+        context_gen = ContextGenerator(cfg, cache_dir / CONTEXT_CACHE_FILE)
     chunks = []
     chunking = {}
     code_rows = {}
@@ -300,6 +313,8 @@ def build(cfg, embedder, progress=None, output_dir=None):
                 )
                 how = "window"
         chunking[vid] = how
+        if context_gen is not None:
+            context_gen.apply(video_chunks, video_meta.get("title"))
         for chunk in video_chunks:
             if owner_id:
                 chunk["owner_id"] = owner_id
@@ -322,8 +337,16 @@ def build(cfg, embedder, progress=None, output_dir=None):
             chunks.extend(document_chunks)
     if not chunks:
         raise RuntimeError("Không có nội dung để lập chỉ mục. Hãy thêm video và chạy ASR, hoặc nhập tài liệu.")
+    context_info = None
+    if context_gen is not None:
+        context_gen.save()
+        document_count = sum(1 for c in chunks if c.get("document_id"))
+        context_info = {**context_gen.stats, "model": context_gen.model, "skipped_document_chunks": document_count}
+        print(f"[contextual] {context_info['with_context']} đoạn có ngữ cảnh "
+              f"({context_info['from_cache']} từ cache), {context_info['without_context']} đoạn không có, "
+              f"bỏ qua {document_count} đoạn tài liệu")
     t0 = time.time()
-    vectors = embedder.encode_passages([c["text"] for c in chunks])
+    vectors = embedder.encode_passages([retrieval_text(c) for c in chunks])
     if progress:
         progress("graph", "Đang dựng đồ thị khái niệm…")
     idir = Path(output_dir) if output_dir is not None else index_dir(cfg)
@@ -365,6 +388,8 @@ def build(cfg, embedder, progress=None, output_dir=None):
         "code_text": code_rows,
         "embed_seconds": round(time.time() - t0, 1),
     }
+    if context_info is not None:
+        info["contextual"] = context_info
     write_json(idir / "index_info.json", info)
     print(f"[index] {len(chunks)} chunk, nhúng trong {info['embed_seconds']}s")
     return info
@@ -378,7 +403,7 @@ def load(cfg):
     chunks = read_json(idir / "chunks.json")
     vectors = np.load(idir / "vectors.npy")
     subtokens = bool((cfg.get("retrieval") or {}).get("bm25_subtokens", False))
-    bm25 = BM25([tokenize(c["text"], subtokens=subtokens) for c in chunks])
+    bm25 = BM25([tokenize(retrieval_text(c), subtokens=subtokens) for c in chunks])
     info = read_json(idir / "index_info.json")
     graph_path = idir / "knowledge_graph.json"
     graph = read_json(graph_path) if graph_path.exists() else {"version": 1, "nodes": [], "edges": []}

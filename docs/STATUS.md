@@ -37,6 +37,38 @@
   - Chọn trên tập chỉnh thì được Contextual Retrieval, nhưng trên tập đo nó bằng hệ gốc ở top 5 và kém 3 câu ở hạng 1. HyDE kém trên tập đo. Bật cả hai chỉ hơn 1 câu, mà cấu hình này lại chọn sau khi đã xem tập đo. Kết luận: **không bật cách nào**. Không đo câu trả lời, vì tìm đoạn đã không thắng.
   - Câu tìm sai trên tập đo: hệ gốc pg-m4, pgt-06, pgt-12, pg-t4, x-m2. Contextual Retrieval sửa được x-m2 nhưng làm hỏng pgt-01. pg-m4, pgt-12, pg-t4 hỏng ở cả 4 hệ.
   - Code giữ làm tuỳ chọn thử nghiệm để đo lại khi có thêm video và câu hỏi. Bật Contextual Retrieval thì phải dựng lại chỉ mục; mỗi lần dựng gọi Ollama một lần cho mỗi đoạn chưa có trong cache.
+  - **Đo lại trên bộ câu mở rộng (2026-12-12, cùng ngày).** Bộ cũ chỉ có 42 câu mỗi nửa, quá nhỏ để thấy khác biệt, nên agent mở rộng bộ câu hỏi rồi đo lại.
+    - Soạn câu: Sonnet soạn 120 câu nháp từ lời giảng, chữ màn hình và chú thích hình của 3 video (bản xuất không kèm tiêu đề). Opus kiểm độc lập từng câu theo nguồn: giữ 97, sửa 12, loại 11 (10 câu vì trùng câu đã có hoặc câu nháp khác, 1 câu vì chữ OCR nhiễu). Có kiểm máy: mỗi khoảng ≤ 40 giây, id không trùng.
+    - Bộ mới có 193 câu, gồm 84 câu cũ và 109 câu mới (`data/eval/drafts/expanded-eval-2026-12-12.jsonl`, script `expand-questions-2026-12-12.py`). 84 câu cũ giữ nguyên phía tune/test. Câu mới trùng khoảng (IoU ≥ 0,5) với câu cũ thì theo phía của câu cũ; phần còn lại chia theo số đếm như lần trước (`split-tune-test-2026-12-12.json`). Kết quả: tập chỉnh 97 câu, tập đo 96. Câu mới không vào `questions.jsonl`, vì bộ đó do chủ dự án duyệt.
+    - Tìm đoạn đo bằng code cuối của nhánh (`eval-ctx-hyde-retrieval-expanded-2026-12-12.{py,json}`), cùng chỉ mục tạm có ngữ cảnh. Số đo:
+
+      | Hệ | Tập chỉnh: lọt top 5 / hạng 1 | Tập đo: lọt top 5 / hạng 1 |
+      |---|---|---|
+      | Gốc (đang dùng) | 86 / 63 | 83 / 66 |
+      | Contextual Retrieval | 92 / 63 | 86 / 63 |
+      | HyDE | 87 / 64 | 80 / 61 |
+      | Cả hai | 91 / 63 | 86 / 70 |
+
+    - Tập chỉnh chọn Contextual Retrieval: thắng 7, thua 1 so với gốc. Trên tập đo nó thắng 5, thua 2, tức hơn 3 câu ở top 5 nên qua luật "hơn 1 câu", nhưng kém 3 câu ở hạng 1. Kiểm định dấu cho p = 0,45. HyDE kém gốc trên tập đo. "Cả hai" đẹp nhất trên tập đo, nhưng không phải lựa chọn của tập chỉnh nên không đưa vào vòng sau.
+    - Đo câu trả lời qwen3.5:9b cho gốc và Contextual Retrieval (`e2e-ctx-answers-expanded-2026-12-12.{py,jsonl}`):
+      - câu không có đáp án: cả hai hệ từ chối đúng 47/48;
+      - câu có đáp án mà hệ từ chối: tập đo gốc 17/96, Contextual Retrieval 15/96;
+      - thời gian trả lời như nhau, khoảng 6 giây.
+    - Chấm mù 65 câu tập đo mà hai hệ trả lời khác nhau, bởi 3 agent Opus và 3 agent Sonnet; hai model khớp nhãn đúng/sai 127/130 (`e2e-ctx-expanded-summary-2026-12-12.json`):
+
+      | Trên 65 câu khác nhau | Gốc (Opus / Sonnet) | Contextual Retrieval (Opus / Sonnet) |
+      |---|---|---|
+      | Đúng | 47 / 47 | 49 / 48 |
+      | Một phần | 8 / 8 | 10 / 11 |
+      | Sai | 2 / 2 | 2 / 2 |
+      | Từ chối sai | 8 / 8 | 4 / 4 |
+      | Trích dẫn sai | 5 / 6 | 3 / 3 |
+      | Được chấm tốt hơn | 11 / 10 | 15 / 18 |
+
+    - Kết luận: Contextual Retrieval nhỉnh hơn nhưng mỏng. Câu đúng chỉ hơn 2 câu (Opus) và 1 câu (Sonnet), nên chạm đúng ngưỡng của luật "hơn 1 câu". Điểm rõ nhất là từ chối sai giảm 8 → 4 ở cả hai người chấm.
+    - Khi hỏi không tốn thêm thời gian. Cái giá là mỗi lần `vskr index` gọi Ollama cho đoạn chưa có trong cache: 218 đoạn mất khoảng 10 phút.
+    - Lưu ý: câu mới do Claude soạn và kiểm, người chấm cũng là Claude. Câu ngữ cảnh sinh từ tiêu đề video có thể chứa tên giảng viên; nó chỉ nằm trong chỉ mục ở máy và không hiện cho người dùng.
+    - **Vẫn để tắt**, chờ chủ dự án quyết định có bật `chunk.contextual` hay không.
 
 **Trước đó (2026-12-07): đã gộp #44–#55. Model trả lời là `qwen3.5:9b`, tóm tắt khoảng bằng `gemma4:e4b` (`retrieval.time_map_model`), kèm luật "chữ trên màn hình cũng là nguồn" và lối dự phòng khi lần trả lời cuối từ chối (#54); chủ dự án xác nhận giữ 9b sau khi đo lại 3 lần (DECISIONS 2026-12-06 và 2026-12-07, "Việc tiếp theo" số 2). Chọn nguồn khác bằng nhãn nguồn trong cuộc trò chuyện đã có thì mở cuộc trò chuyện mới (#55). Không dùng prompt chống bịa bản 2 và luật cho câu hỏi tổng quan. Đang làm: ưu tiên độ chính xác thuật ngữ (chủ dự án chọn 2026-12-07). Đã gộp #57–#60 (hotwords từ chữ màn hình, trang nghe A/B, chia đoạn theo câu, đo bản chép lời thử); video PostgreSQL đã dùng bản chép lời thử 2 (`transcript.hotwords2.json`) từ 2026-12-07. Chủ dự án đã nghe trang A/B bản thử 2, xem 15 câu hỏi thuật ngữ và thay `transcript.json` của video PostgreSQL bằng bản thử 2, xem "Việc tiếp theo" số 12.** Chỉ mục đã dựng lại (220 đoạn, có chữ code của Qwen). Câu hỏi theo mốc thời gian: xem "Việc tiếp theo" số 11. SenOCR-Vi đã tải nhưng chưa đo: `.venv-vlm` thiếu `einops`, chờ chủ dự án duyệt cài (script nháp ở worktree `.claude/worktrees/agent-a2935d42d64c1d26e`, nhánh `feat/senocr-eval`, chưa commit). Từ 2026-12-08 agent tự làm các việc kiểm và duyệt làm được (chấm chéo bằng agent khác model, kiểm câu hỏi nháp bằng agent độc lập), chỉ chờ chủ dự án ở việc gộp và cài (mục "Đang chờ chủ dự án"). Phần dưới là ghi chép các bước dò slide (A, B, C) để tra lại.
 

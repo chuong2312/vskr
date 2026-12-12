@@ -36,6 +36,8 @@ class TestPipeline(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.cfg = load_config()
         self.cfg["paths"]["data_dir"] = str(self.tmp)
+        # models.yaml bật xếp hạng lại; test này đo thứ hạng của chính bộ tìm kiếm, không nạp model thật (~2 GB).
+        self.cfg["retrieval"]["rerank"]["enabled"] = False
         vd = video_dir(self.cfg, "vid1")
         write_json(vd / "meta.json", {
             "video_id": "vid1", "title": "Bài 1", "duration": 300,

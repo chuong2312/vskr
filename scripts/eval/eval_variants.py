@@ -81,6 +81,8 @@ VARIANTS["ocr_code_route_collapse"] = (
 VARIANTS["ocr_code_route_subtokens_collapse"] = VARIANTS["ocr_code_route_collapse"]
 # Biến thể xếp hạng lại: dùng chung chỉ mục với biến thể gốc, chỉ ghi đè mục `retrieval` (bật cross-encoder).
 RERANK_ON = {"rerank": {"enabled": True}}
+# Biến thể khác luôn tắt xếp hạng lại, kể cả khi models.yaml bật, để làm mốc so sánh không xếp hạng lại.
+RERANK_OFF = {"rerank": {"enabled": False}}
 RETRIEVAL_OVERRIDES = {
     "ocr_code_route_subtokens": {"bm25_subtokens": True},
     "ocr_code_route_subtokens_collapse": {"bm25_subtokens": True},
@@ -235,6 +237,7 @@ def run_variant(cfg, name, questions, embedder, workdir, relations=False, transc
     vcfg["paths"]["data_dir"] = str(vdata)
     vcfg["chunk"]["use_screen_text"] = True
     vcfg["chunk"] = apply_chunk_overrides(vcfg["chunk"], chunk_overrides)
+    vcfg["retrieval"] = apply_retrieval_overrides(vcfg["retrieval"], RERANK_OFF)
     vcfg["retrieval"] = apply_retrieval_overrides(vcfg["retrieval"], RETRIEVAL_OVERRIDES.get(name, {}))
     vcfg.setdefault("knowledge_graph", {})["extract_relations"] = bool(relations)
     print(f"\n[{key}] dựng index tạm ở {vdata / 'index'}")

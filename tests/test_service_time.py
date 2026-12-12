@@ -29,6 +29,7 @@ class TestTimeQueries(unittest.TestCase):
         cls.cfg["chunk"]["min_chars"] = 5
         cls.cfg["chunk"]["code_text_method"] = "diff"
         cls.cfg["knowledge_graph"]["extract_relations"] = False
+        cls.cfg["retrieval"]["rerank"]["enabled"] = False  # không nạp model xếp hạng lại thật trong test
         cls.cfg["retrieval"]["time_range_mode"] = "sample"  # lớp này kiểm cách sample (map_reduce: tests/test_time_range.py)
         for vid, extra in (("pub", {"visibility": "public"}), ("priv", {"owner_id": "bob", "visibility": "private"})):
             vdir = video_dir(cls.cfg, vid)
@@ -193,6 +194,7 @@ class TestPartSummariesAndOverview(unittest.TestCase):
         cls.cfg["chunk"]["min_chars"] = 5
         cls.cfg["chunk"]["use_code_text"] = False
         cls.cfg["knowledge_graph"]["extract_relations"] = False
+        cls.cfg["retrieval"]["rerank"]["enabled"] = False  # không nạp model xếp hạng lại thật trong test
         vdir = video_dir(cls.cfg, "pub")
         write_json(vdir / "meta.json", {
             "video_id": "pub", "youtube_id": "yt_pub", "title": "Bài giảng CSDL",
@@ -293,6 +295,7 @@ class TestServicePersistentSummaryCache(unittest.TestCase):
         self.cfg["chunk"]["min_chars"] = 5
         self.cfg["chunk"]["use_code_text"] = False
         self.cfg["knowledge_graph"]["extract_relations"] = False
+        self.cfg["retrieval"]["rerank"]["enabled"] = False  # không nạp model xếp hạng lại thật trong test
         self.cfg["retrieval"]["time_range_mode"] = "map_reduce"
         self.cfg["llm"]["num_ctx"] = 2000
         self.cfg["retrieval"]["time_answer_budget_ctx"] = 2000

@@ -12,7 +12,7 @@ const state = {
   videos: [], documents: [], conversations: [], activeConversationId: null, currentVideo: null, sources: [], player: null,
   projects: [], currentProjectId: null,
   signedIn: false,
-  uploadLimits: null, jobs: [], jobPollTimer: null, jobPollInFlight: false, toastTimer: null,
+  uploadLimits: null, maxQuestionChars: 500, jobs: [], jobPollTimer: null, jobPollInFlight: false, toastTimer: null,
   sourcesByTurn: new Map(), answersByTurn: new Map(), activeTurnId: null, activeSourceKey: null, turnCounter: 0,
   youtubePromise: null, pendingJump: null, retryUntil: 0, retryInterval: null,
   retryPanel: null, retryButton: null, retryTurn: null,
@@ -24,6 +24,7 @@ const state = {
 
 function sourceKey(source) {
   return JSON.stringify([
+    source.part_summary ? "part" : "source",
     String(source.n), source.source_type || "", source.video_id || "",
     source.document_id || "", String(source.section ?? ""),
   ]);
@@ -986,6 +987,48 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
   if (state.signedIn && result.turn_id) {
     root.append(make("p", "feedback-note", "Đánh giá kèm câu hỏi có thể được quản trị viên xem (không kèm tên) để cải thiện hệ thống."));
   }
+  if (Array.isArray(result.part_summaries) && result.part_summaries.length > 0) {
+    const partList = make("div", "source-list part-timeline-list");
+    for (const part of result.part_summaries) {
+      const partSource = { ...part, source_type: "video", part_summary: true };
+      const card = make("article", "source-card part-timeline-card");
+      card.dataset.turnId = String(turnId);
+      card.dataset.sourceNumber = String(part.n);
+      card.dataset.sourceKey = sourceKey(partSource);
+      const heading = make("div", "source-heading");
+      heading.append(make("span", "source-number", `Phần ${part.n}`));
+      if (part.title) heading.append(make("span", "source-title", part.title));
+      heading.append(make("span", "source-time", part.label || formatTime(part.start)));
+      card.append(heading);
+      appendSourceText(card, part.text || "");
+      const partActions = make("div", "source-actions");
+      const play = make("button", "small-button", `Phát từ ${formatTime(part.start)}`);
+      play.type = "button";
+      play.addEventListener("click", () => openSource(partSource, turnId));
+      partActions.append(play);
+      if (part.link && /^https:\/\//i.test(part.link)) {
+        const link = make("a", "source-link", "Mở video nguồn ↗");
+        link.href = part.link;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        partActions.append(link);
+      }
+      card.append(partActions);
+      partList.append(card);
+    }
+    const partNote = make(
+      "p",
+      "feedback-note part-timeline-note",
+      "Tóm tắt tự động từng phần bài giảng — có thể lược bớt chi tiết; bấm Phát từ để đối chiếu video gốc.",
+    );
+    const partDetails = make("details", "source-details part-timeline-details");
+    partDetails.append(
+      make("summary", "source-summary", `Diễn biến từng phần (${result.part_summaries.length})`),
+      partNote,
+      partList,
+    );
+    root.append(partDetails);
+  }
   if (state.sources.length) {
     const cards = make("div", "source-list");
     for (const source of state.sources) {
@@ -1302,6 +1345,7 @@ function setAccountView(session, { preserveCurrentThread = false } = {}) {
   const lostSession = state.signedIn && !signedIn;
   state.signedIn = signedIn;
   state.uploadLimits = session?.limits || null;
+  applyQuestionLimit(session?.limits?.max_question_chars);
   updateProjectLabel();
   if (lostSession) {
     state.videos = [];
@@ -2116,13 +2160,24 @@ $("#document-dialog").addEventListener("click", (event) => {
   if (event.target === $("#document-dialog")) $("#document-dialog").close();
 });
 const questionInput = $("#question-input");
+function applyQuestionLimit(rawLimit) {
+  const parsed = Number.parseInt(rawLimit, 10);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    state.maxQuestionChars = parsed;
+    if (typeof questionInput !== "undefined" && questionInput) {
+      questionInput.maxLength = parsed;
+      updateQuestionInput();
+    }
+  }
+}
 function updateQuestionInput() {
   questionInput.style.height = "auto";
   const maxHeight = 144;
   questionInput.style.height = `${Math.min(questionInput.scrollHeight, maxHeight)}px`;
   questionInput.style.overflowY = questionInput.scrollHeight > maxHeight ? "auto" : "hidden";
   const count = questionInput.value.length;
-  $("#question-hint").textContent = `${count}/500 ký tự${count >= 500 ? " · Đã đạt giới hạn" : ""}`;
+  const maxChars = state.maxQuestionChars;
+  $("#question-hint").textContent = `${count}/${maxChars} ký tự${count >= maxChars ? " · Đã đạt giới hạn" : ""}`;
   $("#ask-button").disabled = !count || state.asking;
   const url = questionInput.value.match(/https?:\/\/[^\s<>"']+/i)?.[0].replace(/[),.!?]+$/, "");
   $("#pasted-link-card").hidden = !url;

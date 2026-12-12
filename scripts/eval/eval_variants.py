@@ -71,9 +71,20 @@ VARIANTS["vlm_code"] = (("captions.json",) + CODE_FILES, {"use_code_text": True,
 # Định tuyến: màn hình code dùng chữ Qwen thay EasyOCR, màn hình khác giữ EasyOCR.
 VARIANTS["ocr_code_route"] = (OCR_FILES + ("captions.json",) + CODE_FILES,
                               {"use_code_text": True, "code_text_method": "diff", "code_text_replaces_ocr": True})
+# Biến thể sửa lỗi thuật ngữ trên nền ocr_code_route: tách subtoken BM25, gộp cụm lặp khi index, và cả hai.
+VARIANTS["ocr_code_route_subtokens"] = VARIANTS["ocr_code_route"]
+VARIANTS["ocr_code_route_collapse"] = (
+    OCR_FILES + ("captions.json",) + CODE_FILES,
+    {"use_code_text": True, "code_text_method": "diff", "code_text_replaces_ocr": True,
+     "screen_text_filter": {"collapse_repeats": True}},
+)
+VARIANTS["ocr_code_route_subtokens_collapse"] = VARIANTS["ocr_code_route_collapse"]
 # Biến thể xếp hạng lại: dùng chung chỉ mục với biến thể gốc, chỉ ghi đè mục `retrieval` (bật cross-encoder).
 RERANK_ON = {"rerank": {"enabled": True}}
-RETRIEVAL_OVERRIDES = {}
+RETRIEVAL_OVERRIDES = {
+    "ocr_code_route_subtokens": {"bm25_subtokens": True},
+    "ocr_code_route_subtokens_collapse": {"bm25_subtokens": True},
+}
 for _base in ("ocr_vlm", "ocr_vlm_code", "ocr_code_route"):
     VARIANTS[f"{_base}_rerank"] = VARIANTS[_base]
     RETRIEVAL_OVERRIDES[f"{_base}_rerank"] = RERANK_ON
@@ -82,6 +93,9 @@ VARIANT_LABELS = {"transcript": "chỉ transcript", "ocr_raw": "+ OCR chưa lọ
                   "slide_group_diff": "nhóm slide diff", "slide_group_knn": "nhóm slide knn",
                   "slide_state_diff": "trạng thái diff", "slide_state_knn": "trạng thái knn",
                   "ocr_vlm_code": "OCR+VLM+code", "vlm_code": "VLM+code", "ocr_code_route": "code thay OCR",
+                  "ocr_code_route_subtokens": "code+subtoken",
+                  "ocr_code_route_collapse": "code+gộp lặp",
+                  "ocr_code_route_subtokens_collapse": "code+sub+gộp",
                   "ocr_vlm_rerank": "OCR+VLM+rerank", "ocr_vlm_code_rerank": "OCR+VLM+code+rr",
                   "ocr_code_route_rerank": "code thay OCR+rr"}
 REQUIRED_EXTRAS = ("screen_text.json", "captions.json")

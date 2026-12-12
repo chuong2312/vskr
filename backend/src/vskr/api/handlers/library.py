@@ -16,10 +16,13 @@ from fastapi.responses import FileResponse
 from ...config import data_dir, index_dir, load_config, video_dir, videos_dir
 from ...retrieval.index import load_meta
 from ...pipeline.ingest import resolve_source
+from ...time_range import SummaryCache
 from ...util import is_youtube_host, read_json
 from ...access.visibility import is_visible
 from .runtime import _index_build_lock, _init_service, _jobs, _jobs_lock, state
 from .jobs import _forget_jobs, _rebuild_index
+
+log = logging.getLogger(__name__)
 
 
 def videos():
@@ -126,6 +129,23 @@ def _rebuild_or_clear():
     _init_service(force=True)
 
 
+def _invalidate_video_summaries(cfg, video_id: str) -> None:
+    """Xoá bản tóm tắt theo khoảng của ``video_id`` khỏi bộ đệm RAM và SQLite; lỗi chỉ ghi cảnh báo."""
+    try:
+        service = state.get("service")
+        cache = getattr(service, "summary_cache", None) if service is not None else None
+        invalidate = getattr(cache, "invalidate_video", None)
+        db_file = data_dir(cfg) / "summary_cache.sqlite3"
+        if callable(invalidate):
+            invalidate(video_id)
+            if getattr(cache, "db_path", None) is None and db_file.exists():
+                SummaryCache(0, db_path=db_file).invalidate_video(video_id)
+        elif db_file.exists():
+            SummaryCache(0, db_path=db_file).invalidate_video(video_id)
+    except Exception as exc:
+        log.warning("Không xoá được bộ đệm tóm tắt của video %s: %s", video_id, exc)
+
+
 def delete_video(video_id: str):
     """Xoá thư mục dữ liệu của một video rồi dựng lại chỉ mục; video đang xử lý thì 409."""
     cfg = load_config()
@@ -152,6 +172,7 @@ def delete_video(video_id: str):
             raise HTTPException(500, "Chưa xóa được video; dữ liệu gốc đã được giữ lại. Hãy kiểm tra nhật ký máy chủ.") from exc
         shutil.rmtree(tombstone, ignore_errors=True)
         _forget_jobs("video", video_id)
+        _invalidate_video_summaries(cfg, video_id)
     return {"deleted": video_id, "already_absent": False, "ready": state["service"] is not None}
 
 

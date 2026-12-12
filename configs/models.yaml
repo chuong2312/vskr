@@ -28,7 +28,7 @@ limits:
   ask_per_minute: 10              # mỗi IP tối đa 10 câu hỏi mỗi phút
   ask_per_hour: 100               # và 100 câu hỏi mỗi giờ
   ask_concurrent: 3               # cả server xử lý tối đa 3 câu hỏi cùng lúc (đọc lúc khởi động server)
-  max_question_chars: 500         # độ dài câu hỏi tối đa (đọc lúc khởi động); web/user/index.html cũng ghi 500, đổi thì sửa cả hai
+  max_question_chars: 500         # độ dài câu hỏi tối đa (đọc lúc khởi động server và đồng bộ tự động xuống giao diện người học)
 
 asr:
   engine: faster-whisper
@@ -163,6 +163,7 @@ chunk:
     bottom_band: 0.1         # ...hoặc 10% phía dưới màn hình (watermark, thanh trạng thái)
     min_frames: 20           # video ít frame hơn thì không lọc theo tần suất
     drop_long_numbers: true  # bỏ dòng có dãy ≥9 chữ số (mã số sinh viên trong khung chat)
+    collapse_repeats: false  # gộp cụm 1..8 từ lặp vòng liên tiếp (>=4 lần; >=6 với số/ký hiệu đơn) trong chữ VLM/code_text, không áp cho chữ OCR slide (bật cần chạy lại vskr index)
 
 embedding:
   model: intfloat/multilingual-e5-small
@@ -177,6 +178,11 @@ retrieval:
   top_k: 5
   candidate_k: 20
   rrf_k: 60
+  bm25_subtokens: false      # tách thêm định danh kỹ thuật tại dấu _ và ranh giới chữ–số (giữ từ gốc; vd pgAdmin4 -> pgadmin4, pgadmin, 4)
+  fusion: rrf                # cách hợp nhất ở hybrid / hybrid_graph: rrf (mặc định) hoặc convex (tổ hợp lồi chuẩn hoá min-max)
+  convex_alpha: 0.6          # trọng số điểm vector khi fusion: convex (BM25 nhận 1 - convex_alpha)
+  graph_weight: 1.0          # trọng số bảng xếp hạng đồ thị ở chế độ hybrid_graph (dùng cho cả rrf và convex)
+  clean_graph_concepts: false # bỏ qua nút khái niệm khẩu ngữ hoặc quá phổ biến (>35% số nguồn) khi tìm trên đồ thị
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng
@@ -199,17 +205,29 @@ retrieval:
   # trả lời bằng qwen3.5:9b phủ 38/47 ý, 13 ý sai, tổng 352 giây; toàn 4b phủ 33,5/47, 18 ý sai, 356 giây.
   time_map_model: gemma4:e4b
   time_summary_cache_size: 256  # map_reduce: số bản tóm tắt giữ trong RAM của Service để "Tạo lại" không tóm tắt lại
+  time_summary_disk_cache: false # lưu bền bộ đệm bản tóm tắt map_reduce xuống summary_cache.sqlite3 (WAL, 0o600) qua các lần khởi động lại
+  time_summary_disk_max_entries: 2048 # số bản tóm tắt tối đa giữ trên đĩa khi bật time_summary_disk_cache
   min_vector_score: null     # ví dụ 0.80; để null cho đến khi bạn tự đo phân bố điểm
   # Xếp hạng lại bằng cross-encoder (mặc định tắt). Bật thì lấy `candidates` đoạn sau khi hợp nhất
   # (đã lọc theo quyền xem), chấm lại theo (câu hỏi, đoạn) rồi trả về top_k. Model nạp lười, chạy
   # CPU, chỉ từ đĩa đúng revision đã ghim (Apache-2.0); lỗi thì giữ thứ tự cũ.
-  rerank: {enabled: false, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 20, max_length: 512, device: cpu}
+  # - quantize_int8: lượng tử hoá động lớp Linear sang qint8 trên CPU (dùng torch.ao.quantization, đã
+  #   báo sẽ bỏ sau PyTorch 2.15; nếu API bị gỡ ở bản mới sẽ log cảnh báo và quay về FP32);
+  # - batch_size: sắp tạm ứng viên theo độ dài rồi chấm theo lô nhỏ để giảm đệm token thừa (0 = tắt);
+  # - snippet_tokens: giới hạn tổng token của cặp (câu hỏi, đoạn rút gọn) theo tokenizer của model,
+  #   vẫn giữ mở đầu đoạn, cửa sổ khớp câu hỏi và nhãn màn hình/mã ở cuối (0 = tắt; khi bật thường
+  #   đặt bằng max_length, luôn kẹp <= max_length).
+  # min_score: ngưỡng điểm cross-encoder tối thiểu của kết quả đầu để chặn câu hỏi ngoài học liệu
+  # (null = tắt; giá trị ngưỡng phụ thuộc chặt vào candidates, max_length, rút gọn đoạn, int8 và phạm vi hỏi 1 video hay cả thư viện).
+  rerank: {enabled: false, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 20, max_length: 512, device: cpu, quantize_int8: false, batch_size: 0, snippet_tokens: 0, min_score: null}
 
 knowledge_graph:
   link_threshold: 0.72       # ngưỡng khởi đầu; cần điều chỉnh bằng dữ liệu và bộ câu hỏi thật
   max_links_per_section: 2
   extract_relations: true    # Ollama trích quan hệ kèm câu bằng chứng khi dựng graph
   max_relation_chunks: 24    # tối đa 12 đoạn video + 12 mục tài liệu gửi qua Ollama mỗi lần lập chỉ mục
+  clean_concepts: false      # lọc từ khẩu ngữ văn nói, thêm cụm 2 âm tiết tiếng Việt và giới hạn đồng xuất hiện khi dựng đồ thị
+  preserve_relations: false  # khi extract_relations: true mà Ollama tắt/lỗi giữa chừng, giữ lại cạnh LLM verified cũ ở những đoạn chưa trích mới
 
 llm:
   base_url: http://localhost:11434   # Ollama local; đổi bằng VSKR__LLM__BASE_URL nếu cần
@@ -220,8 +238,9 @@ llm:
   temperature: 0.1
   num_ctx: 4096
   # Cách thu gọn nguồn khi vượt num_ctx. extract: mỗi nguồn được một phần ngang nhau, nguồn dài
-  # giữ các mẩu chứa từ của câu hỏi (chỗ lược ghi "…"). prefix: cách cũ, cắt đuôi và có thể bỏ hẳn
-  # các nguồn cuối (đo 2026-11-22: 17/36 câu đánh giá bị bỏ ít nhất 1 nguồn).
+  # giữ các mẩu chứa từ của câu hỏi (chỗ lược ghi "…"). extract_mmr: giống extract nhưng cắt mục
+  # chữ màn hình dài (>30 từ) và chọn mẩu theo MMR để giảm lặp dòng console/màn hình. prefix: cách
+  # cũ, cắt đuôi và có thể bỏ hẳn các nguồn cuối (đo 2026-11-22: 17/36 câu đánh giá bị bỏ ít nhất 1 nguồn).
   context_packing: extract
   keep_alive: 30s              # nhả RAM/VRAM sớm sau khi trả lời
   timeout_s: 300

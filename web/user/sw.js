@@ -2,7 +2,7 @@
  * Service worker của app người học: cache phần vỏ giao diện (HTML, JS, CSS, icon) để mở nhanh và dùng
  * được khi mất mạng. Không bao giờ cache các lời gọi API; luôn thử mạng trước rồi mới dùng bản cache.
  */
-const CACHE_NAME = "vskr-user-shell-v26";
+const CACHE_NAME = "vskr-user-shell-v29";
 const AUTH_PAGES = new Set(["/login", "/register"]);
 const SHELL = [
   "/",
@@ -11,8 +11,8 @@ const SHELL = [
   "/manifest.webmanifest",
   "/shared/tokens.css",
   "/shared/api.js",
-  "/user/assets/styles.css?v=chat-shell-r9",
-  "/user/assets/app.js?v=chat-shell-r9",
+  "/user/assets/styles.css?v=chat-shell-r12",
+  "/user/assets/app.js?v=chat-shell-r12",
   "/user/assets/login.js",
   "/user/assets/icons/icon-192.png",
   "/user/assets/icons/icon-512.png",

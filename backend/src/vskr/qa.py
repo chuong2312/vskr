@@ -45,18 +45,21 @@ def _truncate_escaped_text(text, max_chars):
     return html.escape(text[:low], quote=True) + marker[:max_chars - len(html.escape(text[:low], quote=True))], True
 
 
-CONTEXT_PACKING_MODES = ("extract", "prefix")
+CONTEXT_PACKING_MODES = ("extract", "extract_mmr", "prefix")
 _WINDOW_WORDS = 30
 _NEIGHBOR_BONUS = 0.5  # mẩu liền kề mẩu khớp được cộng nửa điểm của mẩu đó
+_MMR_LAMBDA = 0.7      # trọng số cân bằng giữa độ liên quan và độ đa dạng trong MMR
 _GAP = "…"
 
 
-def _source_sections(text):
+def _source_sections(text, split_long_items=False):
     """Tách nội dung một nguồn thành các mục; mỗi mục là ``(tiêu đề, dấu nối, [mẩu, ...])``.
 
     Mỗi dòng là một mục. Tiêu đề dạng ``[Trên màn hình]`` được giữ riêng. Lời giảng thường không có
     dấu câu nên chia thành cửa sổ ``_WINDOW_WORDS`` từ. Dòng có `` | `` (chữ trên màn hình) gom các
-    dòng chữ liền nhau thành mẩu cỡ tương đương, để dòng tiêu đề cửa sổ đi cùng nội dung ngay sau nó.
+    dòng chữ liền nhau thành mẩu cỡ tương đương, để dòng tiêu đề cửa sổ đi cùng nội dung ngay sau nó;
+    khi ``split_long_items=True``, một mục đơn lẻ dài hơn ``_WINDOW_WORDS`` từ cũng được cắt thành các
+    cửa sổ ``_WINDOW_WORDS`` từ để không bị bỏ nguyên dòng khi vượt ngân sách.
     """
     sections = []
     for line in text.split("\n"):
@@ -67,11 +70,19 @@ def _source_sections(text):
         if " | " in line:
             sep, pieces, group, words = " | ", [], [], 0
             for item in (item for item in line.split(" | ") if item.strip()):
-                group.append(item)
-                words += len(item.split())
-                if words >= _WINDOW_WORDS:
-                    pieces.append(sep.join(group))
-                    group, words = [], 0
+                item_words = item.split()
+                if split_long_items and len(item_words) > _WINDOW_WORDS:
+                    if group:
+                        pieces.append(sep.join(group))
+                        group, words = [], 0
+                    for i in range(0, len(item_words), _WINDOW_WORDS):
+                        pieces.append(" ".join(item_words[i:i + _WINDOW_WORDS]))
+                else:
+                    group.append(item)
+                    words += len(item_words)
+                    if words >= _WINDOW_WORDS:
+                        pieces.append(sep.join(group))
+                        group, words = [], 0
             if group:
                 pieces.append(sep.join(group))
         else:
@@ -116,22 +127,32 @@ def _local_term_weights(texts):
     return {term: math.log(1 + total / count) for term, count in df.items()}
 
 
-def _extract_relevant(text, question_terms, weights, max_chars):
+def _jaccard_similarity(tokens_a, tokens_b):
+    """Độ tương đồng Jaccard giữa hai tập từ; trả về 0.0 nếu một trong hai rỗng."""
+    if not tokens_a or not tokens_b:
+        return 0.0
+    return len(tokens_a & tokens_b) / len(tokens_a | tokens_b)
+
+
+def _extract_relevant(text, question_terms, weights, max_chars, *, mmr=False, lam=_MMR_LAMBDA):
     """Rút gọn một nguồn còn tối đa ``max_chars`` ký tự (tính sau escape).
 
     Giữ các mẩu chứa nhiều từ (hiếm) của câu hỏi trước; mẩu liền kề được cộng thêm điểm
     (``_NEIGHBOR_BONUS``) vì nội dung trả lời thường nằm ngay sau chỗ nhắc tới từ khoá; phần còn chỗ
-    được lấp bằng các mẩu theo thứ tự xuất hiện. Thứ tự gốc trong nguồn được giữ nguyên.
+    được lấp bằng các mẩu theo thứ tự xuất hiện. Khi ``mmr=True``, cắt mục dài trên ``_WINDOW_WORDS`` từ
+    và chọn mẩu theo Maximal Marginal Relevance (``lam * relevance - (1 - lam) * max_sim``) để tránh
+    các mẩu lặp chiếm hết ngân sách. Thứ tự gốc trong nguồn được giữ nguyên.
     Trả về ``(chữ đã escape, có_rút_gọn)``.
     """
     escaped = html.escape(text, quote=True)
     if len(escaped) <= max_chars:
         return escaped, False
-    sections = _source_sections(text)
+    sections = _source_sections(text, split_long_items=mmr)
     keys = [(s, i) for s, (_header, _sep, pieces) in enumerate(sections) for i in range(len(pieces))]
+    piece_tokens = {(s, i): set(tokenize(sections[s][2][i])) for s, i in keys}
     raw = {
-        (s, i): sum(weights.get(term, 0.0) for term in question_terms & set(tokenize(sections[s][2][i])))
-        for s, i in keys
+        key: sum(weights.get(term, 0.0) for term in question_terms & piece_tokens[key])
+        for key in keys
     }
 
     def score(key):
@@ -139,10 +160,30 @@ def _extract_relevant(text, question_terms, weights, max_chars):
         return raw[key] + _NEIGHBOR_BONUS * max(raw.get((s, i - 1), 0.0), raw.get((s, i + 1), 0.0))
 
     keep = set()
-    for key in sorted(keys, key=lambda key: (-score(key), key)):
-        trial = keep | {key}
-        if len(html.escape(_render_sections(sections, trial), quote=True)) <= max_chars:
-            keep = trial
+    if mmr:
+        scores = {key: score(key) for key in keys}
+        max_score = max(scores.values(), default=0.0)
+        # Chuẩn hoá relevance về [0, 1] cùng thang với Jaccard max_sim để tránh điểm thô lấn át phạt trùng.
+        relevance = {key: (scores[key] / max_score if max_score > 0.0 else 0.0) for key in keys}
+        remaining = set(keys)
+        while remaining:
+            def mmr_score(key):
+                max_sim = max(
+                    (_jaccard_similarity(piece_tokens[key], piece_tokens[kept_key]) for kept_key in keep),
+                    default=0.0,
+                )
+                return lam * relevance[key] - (1.0 - lam) * max_sim
+
+            best = max(remaining, key=lambda key: (mmr_score(key), -key[0], -key[1]))
+            remaining.remove(best)
+            trial = keep | {best}
+            if len(html.escape(_render_sections(sections, trial), quote=True)) <= max_chars:
+                keep = trial
+    else:
+        for key in sorted(keys, key=lambda key: (-score(key), key)):
+            trial = keep | {key}
+            if len(html.escape(_render_sections(sections, trial), quote=True)) <= max_chars:
+                keep = trial
     if not keep:
         return _truncate_escaped_text(text, max_chars)
     return html.escape(_render_sections(sections, keep), quote=True), True
@@ -173,11 +214,11 @@ def _pack_prefix(texts, remaining):
     return bodies, truncated
 
 
-def _pack_extract(question, texts, remaining, term_weights=None):
+def _pack_extract(question, texts, remaining, term_weights=None, *, mmr=False):
     """Mỗi nguồn được một phần ngân sách; nguồn dài được rút gọn quanh các từ của câu hỏi.
 
     ``term_weights`` (từ -> IDF, thường là ``bm25.idf`` của chỉ mục) cho biết từ nào hiếm; thiếu thì
-    tự tính trên các nguồn.
+    tự tính trên các nguồn. Khi ``mmr=True``, dùng lựa chọn MMR và cắt mục dài trên ``_WINDOW_WORDS`` từ.
     """
     lengths = [len(html.escape(text, quote=True)) for text in texts]
     if sum(lengths) <= remaining:
@@ -186,7 +227,7 @@ def _pack_extract(question, texts, remaining, term_weights=None):
     weights = term_weights if term_weights is not None else _local_term_weights(texts)
     bodies, truncated = [], False
     for text, share in zip(texts, _fair_shares(lengths, remaining)):
-        body, was_shortened = _extract_relevant(text, question_terms, weights, share) if share > 0 else ("", True)
+        body, was_shortened = _extract_relevant(text, question_terms, weights, share, mmr=mmr) if share > 0 else ("", True)
         bodies.append(body)
         truncated = truncated or was_shortened
     return bodies, truncated
@@ -272,13 +313,14 @@ def build_messages(question, hits, *, num_ctx=4096, packing="extract", term_weig
     Câu hỏi và nguồn được escape và bọc trong khối "UNTRUSTED" để chống chèn lệnh vào prompt.
     Nguồn được thu gọn cho vừa ``num_ctx`` (ước lượng 2 ký tự mỗi token, chừa chỗ cho câu trả lời);
     ném ``ValueError`` nếu phần cố định đã vượt ngân sách. ``packing`` chọn cách thu gọn:
-    ``extract`` (mỗi nguồn một phần ngang nhau, giữ mẩu chứa từ của câu hỏi, chỗ lược ghi "…")
+    ``extract`` (mỗi nguồn một phần ngang nhau, giữ mẩu chứa từ của câu hỏi, chỗ lược ghi "…"),
+    ``extract_mmr`` (giống ``extract`` nhưng cắt mục chữ màn hình dài và chọn mẩu bằng MMR để giảm lặp)
     hoặc ``prefix`` (cách cũ: cắt đuôi, các nguồn phía sau có thể bị bỏ hẳn). ``term_weights`` là IDF
     dùng để chấm điểm mẩu khi rút gọn (xem ``_pack_extract``). ``note`` (nếu có) là ghi chú của hệ thống, đặt
     giữa khối nguồn và câu hỏi, ngoài khối "UNTRUSTED" và được trừ vào ngân sách của các nguồn.
     """
     if packing not in CONTEXT_PACKING_MODES:
-        raise ValueError(f"llm.context_packing không hợp lệ: {packing!r} (chọn extract hoặc prefix)")
+        raise ValueError(f"llm.context_packing không hợp lệ: {packing!r} (chọn extract, extract_mmr hoặc prefix)")
     remaining, source_start, source_end, note_block, question_block = _context_layout(question, len(hits), num_ctx, note)
     if remaining <= 0:
         raise ValueError("Câu hỏi hoặc cấu hình num_ctx vượt ngân sách ngữ cảnh tối thiểu.")
@@ -287,7 +329,8 @@ def build_messages(question, hits, *, num_ctx=4096, packing="extract", term_weig
     if packing == "prefix":
         bodies, truncated = _pack_prefix(texts, remaining)
     else:
-        bodies, truncated = _pack_extract(str(question), texts, remaining, term_weights)
+        bodies, truncated = _pack_extract(str(question), texts, remaining, term_weights,
+                                          mmr=(packing == "extract_mmr"))
     # Số nguồn luôn theo vị trí trong ``hits`` để backend ánh xạ trích dẫn đúng; nguồn rỗng thì bỏ khối.
     blocks = [f"<source id=\"{i}\">\n[Nguồn {i}]\n{body}\n</source>"
               for i, body in enumerate(bodies, start=1) if body]

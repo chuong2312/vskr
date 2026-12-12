@@ -160,7 +160,11 @@ chunk:
   # ở <thư mục chỉ mục>/chunk_context.json. Đoạn tài liệu không được xử lý. Bật/tắt phải chạy lại vskr index.
   contextual: false
   contextual_model: qwen3.5:9b   # model Ollama sinh ngữ cảnh (chỉ dùng khi contextual: true)
+  # Lưu ý: nên giữ bằng llm.model; model khác làm Ollama đổi/nạp lại model, trên 8 GB VRAM mất hàng chục giây mỗi lần đổi.
+  # Dựng chỉ mục từ admin (_rebuild_index) không giữ khoá GPU, giống trích quan hệ (knowledge_graph.extract_relations),
+  # nên một lượt dựng contextual dài có thể chạm với câu hỏi đáp; cache giúp các lần dựng sau chỉ sinh đoạn mới.
   contextual_neighbor_chars: 600 # số ký tự tối đa của đoạn trước và đoạn sau đưa vào lời nhắc
+  contextual_chunk_chars: 2000   # số ký tự tối đa của chính đoạn đưa vào lời nhắc (đoạn dài hơn bị cắt, tránh tràn num_ctx)
   contextual_max_tokens: 160     # num_predict của lời gọi (~60 từ tiếng Việt)
   use_screen_text: true      # index các file screen_text.json (OCR) và captions.json (VLM) nếu có
   screen_text_filter:        # lọc chữ rác OCR lúc lập chỉ mục; screen_text.json gốc giữ nguyên
@@ -195,7 +199,7 @@ retrieval:
   # đoạn trả lời giả định ngắn; tìm bằng cả câu hỏi gốc và đoạn đó (nhúng như passage), gộp bằng RRF, lọc quyền xem rồi xếp hạng
   # lại theo câu hỏi gốc. Đoạn giả định chỉ để tìm, không vào câu trả lời hay phản hồi. Thêm một lần gọi LLM mỗi câu hỏi.
   hyde: false
-  hyde_model: qwen3.5:9b     # model Ollama viết đoạn giả định (chỉ dùng khi hyde: true)
+  hyde_model: qwen3.5:9b     # nên bằng llm.model (model khác làm Ollama nạp lại mỗi câu hỏi);  model Ollama viết đoạn giả định (chỉ dùng khi hyde: true)
   hyde_max_tokens: 200       # num_predict của lời gọi (~80 từ tiếng Việt)
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)

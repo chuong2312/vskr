@@ -87,6 +87,22 @@ class TestRetrieverHyde(unittest.TestCase):
         self.assertTrue(all("ĐOẠN GIẢ ĐỊNH" not in text for text in model.score.call_args.args[1]))
 
 
+class TestHydeGate(unittest.TestCase):
+    def _retriever(self, threshold):
+        retriever = make_retriever()
+        retriever.cfg["min_vector_score"] = threshold
+        retriever.embedder.encode_passage = lambda text: np.array([0.0, 2.0], dtype=np.float32)  # cosine "cao hơn" như passage-passage
+        return retriever
+
+    def test_hyde_cannot_rescue_a_question_below_min_vector_score(self):
+        retriever = self._retriever(1.5)
+        self.assertEqual(retriever.search("câu hỏi gốc", hyde_passage="đoạn giả định"), [])
+
+    def test_gate_off_keeps_hyde_results(self):
+        # min_vector_score: null giữ nguyên hành vi: đoạn giả định vẫn tìm thêm.
+        self.assertTrue(self._retriever(None).search("câu hỏi gốc", hyde_passage="khoá chính xác định bản ghi"))
+
+
 class TestGeneratePassage(unittest.TestCase):
     CFG = {"llm": {"model": "m", "num_ctx": 100}, "retrieval": {"hyde_model": "hm", "hyde_max_tokens": 50}}
 
@@ -153,6 +169,43 @@ class TestServiceHyde(unittest.TestCase):
         self.assertNotIn("BÍ MẬT", repr(result))
         self.assertNotIn("BÍ MẬT", repr(answer.call_args))
         self.assertFalse(self.lock.locked())  # khoá đã nhả, không giữ lồng
+
+    def test_lock_is_held_while_generating_and_released_before_answer(self):
+        seen = {}
+
+        def fake_generate(cfg, question):
+            seen["locked"] = self.lock.locked()
+            return "đoạn", 0.1
+
+        def fake_answer(*_a, **_k):
+            seen["locked_at_answer"] = self.lock.locked()
+            return {"answer": "ok", "found": True, "cited": True, "no_sources": False, "source_ns": [1]}
+
+        with mock.patch("vskr.service.generate_passage", side_effect=fake_generate), \
+                mock.patch("vskr.service.answer_question", side_effect=fake_answer):
+            self.service.ask("khoá chính là gì", llm_lock=self.lock, hyde=True, admin=True)
+        self.assertTrue(seen["locked"])
+        self.assertTrue(seen["locked_at_answer"])  # lần lấy khoá trả lời riêng
+        self.assertFalse(self.lock.locked())
+
+    def test_busy_lock_skips_hyde_without_calling_ollama(self):
+        busy = threading.Lock()
+        busy.acquire()
+        with mock.patch("vskr.service.generate_passage") as gen:
+            passage, _seconds = self.service._hyde_passage("q", busy, 0)
+        self.assertIsNone(passage)
+        gen.assert_not_called()
+
+    def test_chunk_context_never_reaches_sources_or_answer_prompt(self):
+        self.service.index.chunks[0]["context"] = "NGỮ CẢNH RIÊNG"
+        with mock.patch("vskr.service.answer_question",
+                        return_value={"answer": "ok", "found": True, "cited": True, "no_sources": False,
+                                      "source_ns": [1]}) as answer:
+            result = self.service.ask("khoá chính là gì", llm_lock=self.lock, hyde=False, admin=True)
+        self.assertNotIn("NGỮ CẢNH RIÊNG", repr(result))
+        self.assertEqual(result["sources"][0]["text"], self.service.index.chunks[0]["text"])
+        hits = answer.call_args.args[1]
+        self.assertTrue(all("NGỮ CẢNH RIÊNG" not in hit["chunk"]["text"] for hit in hits))
 
     def test_config_flag_enables(self):
         self.service.cfg["retrieval"]["hyde"] = True

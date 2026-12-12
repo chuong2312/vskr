@@ -50,6 +50,10 @@ class Service:
         same_chunking = index_mod.chunk_signature(built_chunk) == index_mod.chunk_signature(cfg["chunk"])
         if built_chunk is not None and not same_chunking:
             raise RuntimeError("Cấu hình chia đoạn đã đổi so với chỉ mục. Chạy lại: vskr index")
+        if cfg["retrieval"].get("hyde", False):
+            missing = [f"retrieval.{key}" for key in ("hyde_model", "hyde_max_tokens") if key not in cfg["retrieval"]]
+            if missing:
+                raise RuntimeError(f"retrieval.hyde: true cần thêm {', '.join(missing)} trong models.yaml")
         self.embedder = Embedder(cfg["embedding"])
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
         # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.

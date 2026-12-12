@@ -112,7 +112,7 @@ SLIDE_CHUNK_KEYS = ("slide_method", "slide_unit", "slide_window_s")
 # Khoá của mục ``chunk`` chỉ dùng khi thêm chữ Qwen chép từ màn hình code (``use_code_text: true``).
 CODE_TEXT_KEYS = ("use_code_text", "code_text_method", "code_text_replaces_ocr")
 # Khoá của mục ``chunk`` chỉ dùng khi sinh câu ngữ cảnh cho từng đoạn (``contextual: true``).
-CONTEXTUAL_KEYS = ("contextual_model", "contextual_neighbor_chars", "contextual_max_tokens")
+CONTEXTUAL_KEYS = ("contextual_model", "contextual_neighbor_chars", "contextual_chunk_chars", "contextual_max_tokens")
 
 
 def slide_files(method):
@@ -245,7 +245,9 @@ def build(cfg, embedder, progress=None, output_dir=None):
     if contextual:
         # Dựng chỉ mục vào ``output_dir`` thì cache nằm cạnh nó, không đụng chỉ mục thật.
         cache_dir = Path(output_dir) if output_dir is not None else index_dir(cfg)
-        context_gen = ContextGenerator(cfg, cache_dir / CONTEXT_CACHE_FILE)
+        live_cache = index_dir(cfg) / CONTEXT_CACHE_FILE
+        context_gen = ContextGenerator(cfg, cache_dir / CONTEXT_CACHE_FILE,
+                                       seed_path=live_cache if cache_dir != index_dir(cfg) else None)
     chunks = []
     chunking = {}
     code_rows = {}

@@ -99,11 +99,15 @@ class Retriever:
         """``_search`` bằng câu hỏi gốc, và nếu có ``hyde_passage`` (chế độ ``hybrid``) thì thêm một lượt tìm bằng
         đoạn giả định (nhúng như passage) rồi gộp hai bảng xếp hạng bằng RRF (HyDE, Gao et al. 2022).
 
-        Cả hai lượt đã lọc ``allowed_sources``. Đoạn giả định chỉ dùng để tìm; kết quả trả về là các đoạn của chỉ mục
+        Đây là biến thể của HyDE gốc (một mẫu, kèm BM25 và RRF với câu hỏi). Cả hai lượt đã lọc ``allowed_sources``. Đoạn giả định chỉ dùng để tìm; kết quả trả về là các đoạn của chỉ mục
         và không mang đoạn giả định.
         """
         hits = self._search(query, mode, top_k, experiment, allowed_sources)
         if not hyde_passage or (mode or self.cfg.get("mode", "hybrid")) != "hybrid":
+            return hits
+        if not hits and self.cfg.get("min_vector_score") is not None:
+            # Câu hỏi gốc không qua cổng min_vector_score (không có nguồn): đoạn giả định (passage-passage, cosine cao
+            # hơn) không được cứu, nếu không câu hỏi ngoài chủ đề sẽ có nguồn không liên quan.
             return hits
         hyde_hits = self._search(hyde_passage, mode, top_k, experiment, allowed_sources, query_is_passage=True)
         by_idx = {hit["idx"]: hit for hit in hyde_hits}

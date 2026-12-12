@@ -222,7 +222,7 @@ retrieval:
   # Bật từ 2026-12-12 với cấu hình nhanh "fast8" (8 ứng viên, 256 token, int8, lô 4). Đo trên tập đo 42 câu
   # (STATUS 2026-12-12): hạng 1 đúng 21 -> 32, câu trả lời đúng 27/25 -> 29/28 (chấm mù Opus/Sonnet), thời gian
   # trung vị mỗi câu 2,7 -> 6,2 giây. Bản đầy đủ (20 ứng viên, 512 token, FP32) cũng 32 nhưng 20,8 giây mỗi lần tìm.
-  rerank: {enabled: true, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 8, max_length: 256, device: cpu, quantize_int8: true, batch_size: 4, snippet_tokens: 256, min_score: null}
+  rerank: {enabled: true, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 8, max_length: 256, device: cpu, quantize_int8: true, batch_size: 4, snippet_tokens: 256, min_score: null, retry_after_s: 300, warmup: true}
 
 knowledge_graph:
   link_threshold: 0.72       # ngưỡng khởi đầu; cần điều chỉnh bằng dữ liệu và bộ câu hỏi thật

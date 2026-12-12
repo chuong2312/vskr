@@ -67,7 +67,7 @@ class TestRerank(unittest.TestCase):
         self.assertEqual([h["chunk"]["chunk_id"] for h in hits], ["c0", "c1"])
 
     def test_load_failure_falls_back_and_is_not_retried(self):
-        reranker = Reranker({"model": "m", "revision": "r", "max_length": 8})
+        reranker = Reranker({"model": "m", "revision": "r", "max_length": 8, "retry_after_s": 300})
         with mock.patch.object(reranker, "_load", side_effect=OSError("thiếu model")) as load:
             self.assertIsNone(reranker.score("q", ["a"]))
             self.assertIsNone(reranker.score("q", ["a"]))
@@ -304,3 +304,65 @@ class TestRerankSkippedByAdminTools(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryAndWarmupTests(unittest.TestCase):
+    RCFG = {"model": "m", "revision": "r", "max_length": 8, "retry_after_s": 300}
+
+    def test_retries_only_after_retry_after_s_and_then_works(self):
+        reranker = Reranker(dict(self.RCFG))
+        model = FakeModel({"a": 1.0})
+        loads = [OSError("thiếu model"), OSError("vẫn thiếu"), model]
+        clock = [1000.0]
+        with mock.patch.object(reranker_mod.time, "monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(reranker, "_load", side_effect=loads) as load:
+            self.assertIsNone(reranker.score("q", ["a"]))
+            self.assertEqual(reranker.status()["state"], "failed")
+            self.assertIn("thiếu model", reranker.status()["error"])
+            clock[0] += 299
+            self.assertIsNone(reranker.score("q", ["a"]))
+            self.assertEqual(load.call_count, 1)  # trong thời gian chờ: không thử lại
+            self.assertEqual(reranker.status()["retry_in_s"], 1)
+            clock[0] += 2
+            self.assertIsNone(reranker.score("q", ["a"]))  # thử lại, vẫn lỗi
+            self.assertEqual(load.call_count, 2)
+            self.assertIn("vẫn thiếu", reranker.status()["error"])
+            clock[0] += 301
+            self.assertEqual(reranker.score("q", ["a"]), [1.0])  # thử lại thành công
+            self.assertEqual(load.call_count, 3)
+        self.assertEqual(reranker.status()["state"], "ready")
+        self.assertEqual(reranker.status()["error"], "")
+
+    def test_status_idle_before_use_and_does_not_load(self):
+        reranker = Reranker(dict(self.RCFG))
+        with mock.patch.object(reranker, "_load") as load:
+            self.assertEqual(reranker.status()["state"], "idle")
+        load.assert_not_called()
+
+    def test_retry_after_s_does_not_change_shared_backend(self):
+        base = {**self.RCFG, "quantize_int8": False}
+        a = reranker_mod.shared_reranker(base)
+        b = reranker_mod.shared_reranker({**base, "retry_after_s": 5})
+        self.assertIs(a._backend, b._backend)
+
+    def _cfg(self, enabled, warmup):
+        return {"retrieval": {"rerank": {**self.RCFG, "enabled": enabled, "warmup": warmup}}}
+
+    def test_warmup_uses_shared_reranker_in_background(self):
+        fake = mock.Mock()
+        with mock.patch.object(reranker_mod, "shared_reranker", return_value=fake) as shared:
+            thread = reranker_mod.start_warmup(self._cfg(True, True))
+            thread.join(5)
+        shared.assert_called_once_with(self._cfg(True, True)["retrieval"]["rerank"])
+        fake.score.assert_called_once()
+        self.assertTrue(thread.daemon)
+
+    def test_warmup_skipped_when_disabled(self):
+        with mock.patch.object(reranker_mod, "shared_reranker") as shared:
+            self.assertIsNone(reranker_mod.start_warmup(self._cfg(False, True)))
+            self.assertIsNone(reranker_mod.start_warmup(self._cfg(True, False)))
+        shared.assert_not_called()
+
+    def test_warmup_error_is_only_logged(self):
+        with mock.patch.object(reranker_mod, "shared_reranker", side_effect=RuntimeError("hỏng")):
+            reranker_mod.start_warmup(self._cfg(True, True)).join(5)

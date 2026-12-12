@@ -33,6 +33,10 @@ class Embedder:
         p = self.cfg.get("passage_prefix", "")
         return self._enc([p + t for t in texts], bar=True)
 
+    def encode_passage(self, text):
+        """Nhúng một đoạn như passage (thêm ``passage_prefix``) mà không hiện thanh tiến trình; dùng cho HyDE."""
+        return self._enc([self.cfg.get("passage_prefix", "") + text])[0]
+
     def encode_query(self, text):
         """Nhúng một câu truy vấn (thêm ``query_prefix``)."""
         return self._enc([self.cfg.get("query_prefix", "") + text])[0]

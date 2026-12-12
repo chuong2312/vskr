@@ -47,6 +47,25 @@ class TestAdminDashboardApi(unittest.TestCase):
             "created_at": "2026-11-15T00:00:00+00:00", "version": 1, "chunk_count": 7,
         })
 
+    def test_admin_status_reports_reranker_without_loading_model(self):
+        from vskr.config import load_config
+        from vskr.retrieval import reranker as reranker_mod
+
+        cfg = load_config()
+        cache = {"checked_at": time.monotonic(), "connected": True}
+        with mock.patch.dict(handlers.runtime.state, {"service": None, "error": None}), \
+                mock.patch.object(handlers.runtime, "status", return_value={"ready": False, "error": None}), \
+                mock.patch.object(handlers.runtime, "load_meta", return_value={}), \
+                mock.patch.object(handlers.runtime, "_ollama_status_cache", cache), \
+                mock.patch.object(reranker_mod.Reranker, "_load") as load:
+            result = handlers.runtime.admin_status()
+            self.assertEqual(result["reranker"]["enabled"], cfg["retrieval"]["rerank"]["enabled"])
+            self.assertIn(result["reranker"]["state"], {"off", "idle", "loading", "ready", "failed"})
+            off = {**cfg, "retrieval": {**cfg["retrieval"], "rerank": {**cfg["retrieval"]["rerank"], "enabled": False}}}
+            with mock.patch.object(handlers.runtime, "load_config", return_value=off):
+                self.assertEqual(handlers.runtime.admin_status()["reranker"]["state"], "off")
+        load.assert_not_called()
+
     def test_eval_results_are_marked_stale_when_questions_change_without_count_change(self):
         eval_dir = Path(self.data_dir.name) / "eval"
         eval_dir.mkdir()

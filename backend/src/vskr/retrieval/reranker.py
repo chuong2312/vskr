@@ -342,7 +342,11 @@ class Reranker:
         return ce
 
     def _retry_due(self, failed_at):
-        """Đã qua ``retry_after_s`` giây kể từ lần lỗi ``failed_at`` (đo bằng ``time.monotonic``) chưa."""
+        """Đã qua ``retry_after_s`` giây kể từ lần lỗi ``failed_at`` (đo bằng ``time.monotonic``) chưa.
+
+        Không rõ lúc lỗi (``failed_at`` là None, ví dụ cờ lỗi được đặt tay) thì coi như đã tới hạn."""
+        if failed_at is None:
+            return True
         return time.monotonic() - failed_at >= float(self.cfg["retry_after_s"])
 
     def _get_model(self):
@@ -359,8 +363,8 @@ class Reranker:
                     backend.failed = True  # trong thời gian chờ không thử lại mỗi câu hỏi
                     backend.failed_at = time.monotonic()
                     backend.last_error = f"{type(exc).__name__}: {exc}"
-                    log.exception("Không nạp được model xếp hạng lại; giữ thứ tự cũ, thử lại sau %s giây",
-                                  self.cfg["retry_after_s"])
+                    # Không đọc cấu hình trong khối này: thiếu khoá sẽ làm lỗi nạp thành lỗi của cả câu hỏi.
+                    log.exception("Không nạp được model xếp hạng lại; giữ thứ tự cũ, thử lại sau retry_after_s giây")
                 finally:
                     backend.loading = False
             return self._model
@@ -376,6 +380,8 @@ class Reranker:
             return {"state": "ready", "error": "", "retry_in_s": None}
         if backend.loading:
             return {"state": "loading", "error": "", "retry_in_s": None}
+        if backend.failed and backend.failed_at is None:
+            return {"state": "failed", "error": backend.last_error, "retry_in_s": 0}
         if backend.failed:
             left = float(self.cfg["retry_after_s"]) - (time.monotonic() - backend.failed_at)
             return {"state": "failed", "error": backend.last_error, "retry_in_s": max(0, round(left))}

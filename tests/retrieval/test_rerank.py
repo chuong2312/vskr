@@ -302,9 +302,6 @@ class TestRerankSkippedByAdminTools(unittest.TestCase):
         self.assertIs(result["retrieval_config"]["rerank_applied"], False)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class RetryAndWarmupTests(unittest.TestCase):
     RCFG = {"model": "m", "revision": "r", "max_length": 8, "retry_after_s": 300}
@@ -366,3 +363,7 @@ class RetryAndWarmupTests(unittest.TestCase):
     def test_warmup_error_is_only_logged(self):
         with mock.patch.object(reranker_mod, "shared_reranker", side_effect=RuntimeError("hỏng")):
             reranker_mod.start_warmup(self._cfg(True, True)).join(5)
+
+
+if __name__ == "__main__":
+    unittest.main()

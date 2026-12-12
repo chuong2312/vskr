@@ -24,6 +24,19 @@
 
     Tập chỉnh chọn 16, nhưng trên tập đo chỉ hơn 1 câu ở top 5 mà chậm gấp đôi, nên giữ 8.
   - Còn lại: lỗi tìm ở câu lời giảng cần cách khác. Hướng có phương pháp công bố là viết lại hoặc tách câu hỏi trước khi tìm (multi-query, query decomposition), đổi lại mỗi câu thêm một lần gọi LLM. Chưa làm, chờ chủ dự án chọn.
+- **Contextual Retrieval và HyDE (thử 2026-12-12, nhánh `feat/contextual-hyde`, mặc định tắt):** chủ dự án gợi ý "cho model đoán" (HyDE). Agent tìm thêm cách đã công bố và chọn thử Contextual Retrieval của Anthropic. Một agent viết code, một agent Sonnet review hai vòng. Phép đo dùng commit `bb7530a`, ở hybrid + fast8, top 5 (`eval-ctx-hyde-retrieval-2026-12-12.{py,json}`):
+  - Chỉ mục tạm có ngữ cảnh do qwen3.5:9b sinh cho cả 218 đoạn, dựng mất 607 giây, không đụng `data/index`. Đoạn giả định HyDE mất trung vị 2,3 giây mỗi câu, không câu nào lỗi.
+
+    | Hệ | Tập chỉnh: lọt top 5 / hạng 1 | Tập đo: lọt top 5 / hạng 1 |
+    |---|---|---|
+    | Gốc (đang dùng) | 37 / 32 | 37 / 32 |
+    | Contextual Retrieval | 41 / 29 | 37 / 29 |
+    | HyDE | 39 / 31 | 35 / 28 |
+    | Cả hai | 40 / 30 | 38 / 32 |
+
+  - Chọn trên tập chỉnh thì được Contextual Retrieval, nhưng trên tập đo nó bằng hệ gốc ở top 5 và kém 3 câu ở hạng 1. HyDE kém trên tập đo. Bật cả hai chỉ hơn 1 câu, mà cấu hình này lại chọn sau khi đã xem tập đo. Kết luận: **không bật cách nào**. Không đo câu trả lời, vì tìm đoạn đã không thắng.
+  - Câu tìm sai trên tập đo: hệ gốc pg-m4, pgt-06, pgt-12, pg-t4, x-m2. Contextual Retrieval sửa được x-m2 nhưng làm hỏng pgt-01. pg-m4, pgt-12, pg-t4 hỏng ở cả 4 hệ.
+  - Code giữ làm tuỳ chọn thử nghiệm để đo lại khi có thêm video và câu hỏi. Bật Contextual Retrieval thì phải dựng lại chỉ mục; mỗi lần dựng gọi Ollama một lần cho mỗi đoạn chưa có trong cache.
 
 **Trước đó (2026-12-07): đã gộp #44–#55. Model trả lời là `qwen3.5:9b`, tóm tắt khoảng bằng `gemma4:e4b` (`retrieval.time_map_model`), kèm luật "chữ trên màn hình cũng là nguồn" và lối dự phòng khi lần trả lời cuối từ chối (#54); chủ dự án xác nhận giữ 9b sau khi đo lại 3 lần (DECISIONS 2026-12-06 và 2026-12-07, "Việc tiếp theo" số 2). Chọn nguồn khác bằng nhãn nguồn trong cuộc trò chuyện đã có thì mở cuộc trò chuyện mới (#55). Không dùng prompt chống bịa bản 2 và luật cho câu hỏi tổng quan. Đang làm: ưu tiên độ chính xác thuật ngữ (chủ dự án chọn 2026-12-07). Đã gộp #57–#60 (hotwords từ chữ màn hình, trang nghe A/B, chia đoạn theo câu, đo bản chép lời thử); video PostgreSQL đã dùng bản chép lời thử 2 (`transcript.hotwords2.json`) từ 2026-12-07. Chủ dự án đã nghe trang A/B bản thử 2, xem 15 câu hỏi thuật ngữ và thay `transcript.json` của video PostgreSQL bằng bản thử 2, xem "Việc tiếp theo" số 12.** Chỉ mục đã dựng lại (220 đoạn, có chữ code của Qwen). Câu hỏi theo mốc thời gian: xem "Việc tiếp theo" số 11. SenOCR-Vi đã tải nhưng chưa đo: `.venv-vlm` thiếu `einops`, chờ chủ dự án duyệt cài (script nháp ở worktree `.claude/worktrees/agent-a2935d42d64c1d26e`, nhánh `feat/senocr-eval`, chưa commit). Từ 2026-12-08 agent tự làm các việc kiểm và duyệt làm được (chấm chéo bằng agent khác model, kiểm câu hỏi nháp bằng agent độc lập), chỉ chờ chủ dự án ở việc gộp và cài (mục "Đang chờ chủ dự án"). Phần dưới là ghi chép các bước dò slide (A, B, C) để tra lại.
 

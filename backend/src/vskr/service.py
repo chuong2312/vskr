@@ -9,6 +9,7 @@ import time
 from .config import data_dir
 from .retrieval import index as index_mod
 from .retrieval.embedder import Embedder
+from .retrieval.hyde import generate_passage
 from . import time_range
 from .qa import answer_question, build_time_note
 from .retrieval.retriever import Retriever
@@ -49,6 +50,10 @@ class Service:
         same_chunking = index_mod.chunk_signature(built_chunk) == index_mod.chunk_signature(cfg["chunk"])
         if built_chunk is not None and not same_chunking:
             raise RuntimeError("Cấu hình chia đoạn đã đổi so với chỉ mục. Chạy lại: vskr index")
+        if cfg["retrieval"].get("hyde", False):
+            missing = [f"retrieval.{key}" for key in ("hyde_model", "hyde_max_tokens") if key not in cfg["retrieval"]]
+            if missing:
+                raise RuntimeError(f"retrieval.hyde: true cần thêm {', '.join(missing)} trong models.yaml")
         self.embedder = Embedder(cfg["embedding"])
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
         # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.
@@ -202,9 +207,24 @@ class Service:
             timing["fallback"] = "summaries"
         return hits, res, timing, leaf_summaries
 
+    def _hyde_passage(self, question, llm_lock, lock_timeout):
+        """``(đoạn giả định hoặc None, số giây)``; Ollama dùng chung khe GPU với lời gọi trả lời nên cũng phải lấy ``llm_lock``.
+
+        Không lấy được khoá kịp hạn thì bỏ qua HyDE (tìm như cũ) thay vì làm hỏng câu hỏi.
+        """
+        t = time.time()
+        if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
+            logging.warning("HyDE bỏ qua vì khe GPU đang bận")
+            return None, round(time.time() - t, 3)
+        try:
+            return generate_passage(self.cfg, question)
+        finally:
+            if llm_lock is not None:
+                llm_lock.release()
+
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
-            time_video_id=None, time_from=None, time_to=None, guest=False):
+            time_video_id=None, time_from=None, time_to=None, guest=False, hyde=None):
         """Tìm nguồn rồi gọi LLM trả lời, chỉ trên những nguồn người hỏi được phép xem.
 
         Nguồn được lọc theo quyền xem (``owner_id``, ``shared_only``, ``admin``) và theo ``project_id``
@@ -223,6 +243,10 @@ class Service:
         các bản tóm tắt (``time_range``), nguồn trả về là bản tóm tắt; khoảng cần quá ``time_max_windows`` phần thì
         không gọi LLM mà trả câu nhắc thu hẹp khoảng (``notice`` là ``True``). ``guest``: người hỏi là khách, số phần
         tối đa lấy thêm ``limits.guest.time_max_windows`` (``_max_windows``).
+
+        ``hyde`` bật/tắt HyDE cho riêng lời gọi này (``None`` theo ``retrieval.hyde``). HyDE chỉ chạy với câu hỏi
+        thường (không có mốc thời gian) ở chế độ ``hybrid``: lời gọi Ollama sinh đoạn giả định chạy dưới ``llm_lock``
+        (lấy rồi nhả trước khi tìm, không giữ lồng với lần lấy khoá trả lời) và đoạn giả định không nằm trong kết quả.
         """
         t0 = time.time()
         retriever = self.retriever
@@ -250,8 +274,15 @@ class Service:
         note = None
         answer_lcfg = self.cfg["llm"]
         plan = None
+        hyde_s = None
         if window is None:
-            hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources)
+            search_kwargs = {}
+            use_hyde = self.cfg["retrieval"].get("hyde", False) if hyde is None else hyde
+            if use_hyde and (mode or self.cfg["retrieval"].get("mode", "hybrid")) == "hybrid":
+                passage, hyde_s = self._hyde_passage(question, llm_lock, lock_timeout)
+                if passage:
+                    search_kwargs["hyde_passage"] = passage
+            hits = retriever.search(question, mode=mode, allowed_sources=allowed_sources, **search_kwargs)
         else:
             start, end, rank_query = window
             ranges = []
@@ -369,6 +400,8 @@ class Service:
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
             "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing},
         }
+        if hyde_s is not None:
+            payload["timing"]["hyde_s"] = hyde_s
         if part_summaries:
             payload["part_summaries"] = part_summaries
         return payload

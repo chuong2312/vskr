@@ -215,7 +215,7 @@ class TestAskLimits(unittest.TestCase):
         service = object.__new__(Service)
         service.retriever = SimpleNamespace(search=lambda *_args, **_kwargs: [])
         service.index = SimpleNamespace(chunks=[])
-        service.cfg = {"llm": {}}
+        service.cfg = {"llm": {}, "retrieval": {}}
         service.meta = {}
         service.document_meta = {}
         handlers.runtime.state["service"] = service

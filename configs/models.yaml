@@ -154,6 +154,18 @@ chunk:
   use_code_text: true        # thêm chữ Qwen chép từ màn hình code (code_text.<cách dò>.json, vskr code_text) vào đoạn; bật 2026-12-05 (DECISIONS)
   code_text_method: diff     # cách dò của code_text khi use_code_text: true (diff | knn)
   code_text_replaces_ocr: true   # trong khoảng thời gian của nhóm code, bỏ chữ EasyOCR và chỉ dùng chữ Qwen (bật 2026-12-05)
+  # Contextual Retrieval (Anthropic 2024), thử nghiệm, TẮT, chưa đo. Bật thì lúc `vskr index` mỗi đoạn video được Ollama viết 1-2 câu
+  # ngữ cảnh (đoạn nằm ở đâu, nói về gì trong bài) và câu đó được ghép vào trước chữ đoạn CHỈ khi nhúng vector và lập BM25
+  # (chunk["context"]; chunk["text"] giữ nguyên). Mỗi đoạn một lần gọi LLM nên dựng chỉ mục chậm hơn nhiều; kết quả cache
+  # ở <thư mục chỉ mục>/chunk_context.json. Đoạn tài liệu không được xử lý. Bật/tắt phải chạy lại vskr index.
+  contextual: false
+  contextual_model: qwen3.5:9b   # model Ollama sinh ngữ cảnh (chỉ dùng khi contextual: true)
+  # Lưu ý: nên giữ bằng llm.model; model khác làm Ollama đổi/nạp lại model, trên 8 GB VRAM mất hàng chục giây mỗi lần đổi.
+  # Dựng chỉ mục từ admin (_rebuild_index) không giữ khoá GPU, giống trích quan hệ (knowledge_graph.extract_relations),
+  # nên một lượt dựng contextual dài có thể chạm với câu hỏi đáp; cache giúp các lần dựng sau chỉ sinh đoạn mới.
+  contextual_neighbor_chars: 600 # số ký tự tối đa của đoạn trước và đoạn sau đưa vào lời nhắc
+  contextual_chunk_chars: 2000   # số ký tự tối đa của chính đoạn đưa vào lời nhắc (đoạn dài hơn bị cắt, tránh tràn num_ctx)
+  contextual_max_tokens: 160     # num_predict của lời gọi (~60 từ tiếng Việt)
   use_screen_text: true      # index các file screen_text.json (OCR) và captions.json (VLM) nếu có
   screen_text_filter:        # lọc chữ rác OCR lúc lập chỉ mục; screen_text.json gốc giữ nguyên
     enabled: true
@@ -183,6 +195,12 @@ retrieval:
   convex_alpha: 0.6          # trọng số điểm vector khi fusion: convex (BM25 nhận 1 - convex_alpha)
   graph_weight: 1.0          # trọng số bảng xếp hạng đồ thị ở chế độ hybrid_graph (dùng cho cả rrf và convex)
   clean_graph_concepts: false # bỏ qua nút khái niệm khẩu ngữ hoặc quá phổ biến (>35% số nguồn) khi tìm trên đồ thị
+  # HyDE (Gao 2022), thử nghiệm, TẮT, chưa đo. Bật thì với câu hỏi thường (không phải hỏi theo mốc) ở chế độ hybrid, Ollama viết một
+  # đoạn trả lời giả định ngắn; tìm bằng cả câu hỏi gốc và đoạn đó (nhúng như passage), gộp bằng RRF, lọc quyền xem rồi xếp hạng
+  # lại theo câu hỏi gốc. Đoạn giả định chỉ để tìm, không vào câu trả lời hay phản hồi. Thêm một lần gọi LLM mỗi câu hỏi.
+  hyde: false
+  hyde_model: qwen3.5:9b     # nên bằng llm.model (model khác làm Ollama nạp lại mỗi câu hỏi);  model Ollama viết đoạn giả định (chỉ dùng khi hyde: true)
+  hyde_max_tokens: 200       # num_predict của lời gọi (~80 từ tiếng Việt)
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng

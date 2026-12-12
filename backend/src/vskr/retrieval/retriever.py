@@ -95,18 +95,45 @@ class Retriever:
     def _get_reranker(self):
         return self._reranker or shared_reranker(self.cfg["rerank"])
 
-    def search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None, rerank=None):
+    def _search_hyde(self, query, hyde_passage, mode, top_k, experiment, allowed_sources):
+        """``_search`` bằng câu hỏi gốc, và nếu có ``hyde_passage`` (chế độ ``hybrid``) thì thêm một lượt tìm bằng
+        đoạn giả định (nhúng như passage) rồi gộp hai bảng xếp hạng bằng RRF (HyDE, Gao et al. 2022).
+
+        Đây là biến thể của HyDE gốc (một mẫu, kèm BM25 và RRF với câu hỏi). Cả hai lượt đã lọc ``allowed_sources``. Đoạn giả định chỉ dùng để tìm; kết quả trả về là các đoạn của chỉ mục
+        và không mang đoạn giả định.
+        """
+        hits = self._search(query, mode, top_k, experiment, allowed_sources)
+        if not hyde_passage or (mode or self.cfg.get("mode", "hybrid")) != "hybrid":
+            return hits
+        if not hits and self.cfg.get("min_vector_score") is not None:
+            # Câu hỏi gốc không qua cổng min_vector_score (không có nguồn): đoạn giả định (passage-passage, cosine cao
+            # hơn) không được cứu, nếu không câu hỏi ngoài chủ đề sẽ có nguồn không liên quan.
+            return hits
+        hyde_hits = self._search(hyde_passage, mode, top_k, experiment, allowed_sources, query_is_passage=True)
+        by_idx = {hit["idx"]: hit for hit in hyde_hits}
+        by_idx.update({hit["idx"]: hit for hit in hits})
+        fused = rrf_fuse([[hit["idx"] for hit in hits], [hit["idx"] for hit in hyde_hits]],
+                         k=self.cfg.get("rrf_k", 60))[:top_k]
+        return [{**by_idx[i], "score": score} for i, score in fused]
+
+    def search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None, rerank=None,
+               hyde_passage=None):
         """Như ``_search``; nếu ``retrieval.rerank.enabled`` thì lấy ``candidates`` đoạn đã lọc quyền,
         chấm lại bằng cross-encoder rồi trả về ``top_k``. Model lỗi thì giữ thứ tự cũ.
 
         ``rerank=False`` bỏ bước xếp hạng lại dù cấu hình bật: trang đồ thị cần điểm graph, còn trang
         đánh giá chạy hàng trăm lượt tìm nên không chờ nổi khoảng 28 giây mỗi lượt trên CPU.
+
+        ``hyde_passage`` là đoạn trả lời giả định do HyDE sinh (``retrieval/hyde.py``): ở chế độ ``hybrid`` đoạn này được
+        tìm thêm rồi gộp RRF với kết quả của câu hỏi gốc, trước khi xếp hạng lại. Bộ xếp hạng lại luôn chấm theo
+        ``query`` (câu hỏi gốc), không bao giờ theo đoạn giả định.
         """
         top_k = top_k or self.cfg.get("top_k", 5)
         rcfg = self.cfg.get("rerank") or {}
         if rerank is False or not rcfg.get("enabled"):
-            return self._search(query, mode, top_k, experiment, allowed_sources)
-        hits = self._search(query, mode, max(top_k, int(rcfg["candidates"])), experiment, allowed_sources)
+            return self._search_hyde(query, hyde_passage, mode, top_k, experiment, allowed_sources)
+        hits = self._search_hyde(query, hyde_passage, mode, max(top_k, int(rcfg["candidates"])), experiment,
+                                 allowed_sources)
         min_score = rcfg.get("min_score")
         if len(hits) > 1 or (min_score is not None and len(hits) == 1):
             scores = self._get_reranker().score(query, [hit["chunk"]["text"] for hit in hits])
@@ -190,13 +217,13 @@ class Retriever:
         picked = [anchor] + ranked[:top_k - 1]
         return [{"idx": i, "score": float(scores.get(i, 0.0)), "chunk": idx.chunks[i]} for i in by_time(picked)]
 
-    def _search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None):
+    def _search(self, query, mode=None, top_k=None, experiment=None, allowed_sources=None, query_is_passage=False):
         """Trả về tối đa ``top_k`` đoạn tốt nhất: ``[{"idx", "score", "chunk"}, ...]``, tốt nhất trước.
 
         ``mode`` mặc định lấy từ ``retrieval.mode``. Ở các chế độ có vector, nếu đặt
         ``retrieval.min_vector_score`` mà đoạn gần nhất vẫn thấp hơn ngưỡng thì trả về danh sách rỗng.
         ``experiment`` bật các tuỳ chọn thử nghiệm của graph (trọng số IDF, mở rộng theo nghĩa, PPR) cho
-        trang đánh giá.
+        trang đánh giá. ``query_is_passage`` nhúng ``query`` như passage thay vì như câu hỏi (đoạn giả định của HyDE).
         """
         mode = mode or self.cfg.get("mode", "hybrid")
         top_k = top_k or self.cfg.get("top_k", 5)
@@ -229,7 +256,7 @@ class Retriever:
             raise RuntimeError("Chỉ mục chưa có Đồ thị tri thức. Hãy chạy lại: vskr index")
         vec_scores = None
         if mode in ("vector", "hybrid", "hybrid_graph"):
-            q = self.embedder.encode_query(query)
+            q = self.embedder.encode_passage(query) if query_is_passage else self.embedder.encode_query(query)
             vec_scores = idx.vectors @ q
             if allowed_mask is not None:
                 vec_scores = vec_scores.copy()

@@ -198,14 +198,14 @@ class TestServiceHyde(unittest.TestCase):
 
     def test_chunk_context_never_reaches_sources_or_answer_prompt(self):
         self.service.index.chunks[0]["context"] = "NGỮ CẢNH RIÊNG"
-        with mock.patch("vskr.service.answer_question",
-                        return_value={"answer": "ok", "found": True, "cited": True, "no_sources": False,
-                                      "source_ns": [1]}) as answer:
+        # Dựng prompt thật (chỉ giả lời gọi Ollama) để kiểm ngữ cảnh không lọt vào tin nhắn gửi model trả lời.
+        with mock.patch("vskr.qa.call_ollama", return_value="Trả lời [1]") as llm:
             result = self.service.ask("khoá chính là gì", llm_lock=self.lock, hyde=False, admin=True)
         self.assertNotIn("NGỮ CẢNH RIÊNG", repr(result))
         self.assertEqual(result["sources"][0]["text"], self.service.index.chunks[0]["text"])
-        hits = answer.call_args.args[1]
-        self.assertTrue(all("NGỮ CẢNH RIÊNG" not in hit["chunk"]["text"] for hit in hits))
+        self.assertTrue(llm.called)
+        self.assertNotIn("NGỮ CẢNH RIÊNG", repr(llm.call_args))
+        self.assertIn(self.service.index.chunks[0]["text"][:20], repr(llm.call_args))
 
     def test_config_flag_enables(self):
         self.service.cfg["retrieval"]["hyde"] = True

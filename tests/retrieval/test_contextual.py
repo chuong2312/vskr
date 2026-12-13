@@ -177,9 +177,9 @@ class TestContextualIndex(unittest.TestCase):
         self.assertTrue(all("context" not in c for c in index_mod.load(self.cfg).chunks))
 
     def test_signature_unchanged_when_off_and_changes_when_on(self):
-        cfg_off = yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))["chunk"]
+        # models.yaml bật contextual từ 2026-12-13; tắt ở đây để kiểm chữ ký khi tắt vẫn bằng chỉ mục dựng trước khi có khoá.
+        cfg_off = dict(yaml.safe_load((ROOT / "configs" / "models.yaml").read_text(encoding="utf-8"))["chunk"], contextual=False)
         legacy = {k: v for k, v in cfg_off.items() if not k.startswith("contextual")}
-        self.assertIs(cfg_off["contextual"], False)
         self.assertEqual(chunk_signature(legacy), chunk_signature(cfg_off))
         on = dict(cfg_off, contextual=True)
         self.assertNotEqual(chunk_signature(on), chunk_signature(cfg_off))

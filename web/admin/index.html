@@ -190,7 +190,7 @@
         <p class="hint">Các cách tìm cơ bản luôn được so sánh. Chọn bên dưới nếu muốn đo riêng từng thử nghiệm; bật nhiều mục sẽ có thêm kết quả kết hợp.</p>
         <div class="graph-settings">
           <label><input id="eval-exp-idf" type="checkbox"> Ưu tiên khái niệm ít gặp (IDF)</label>
-          <label><input id="eval-exp-semantic" type="checkbox"> Mở rộng từ các đoạn gần nghĩa (E5)</label>
+          <label><input id="eval-exp-semantic" type="checkbox"> Mở rộng từ các đoạn gần nghĩa (embedding)</label>
           <label><input id="eval-exp-ppr" type="checkbox"> Lan điểm qua các liên kết (PPR)</label>
           <label for="eval-exp-damping">Mức điểm tiếp tục lan sang liên kết kế bên</label><input class="field" id="eval-exp-damping" type="number" min="0" max="0.99" step="0.05" value="0.5" disabled>
           <label for="eval-exp-seed">Điểm ban đầu dành cho nguồn khớp thẳng</label><input class="field" id="eval-exp-seed" type="number" min="0" max="1" step="0.01" value="0.05" disabled>
@@ -227,7 +227,7 @@
           <p class="hint">Mặc định cứ để tắt. Các thử nghiệm này đổi cách xếp nguồn; bạn có thể đo kết quả ở trang Đánh giá tìm nguồn.</p>
           <fieldset><legend>Cách xếp nguồn</legend>
             <label><input id="graph-idf" type="checkbox"> Ưu tiên khái niệm ít gặp (IDF)</label>
-            <label><input id="graph-semantic" type="checkbox"> Mở rộng từ đoạn gần nghĩa (E5)</label>
+            <label><input id="graph-semantic" type="checkbox"> Mở rộng từ đoạn gần nghĩa (embedding)</label>
             <label><input id="graph-ppr" type="checkbox"> Lan điểm qua các liên kết (PPR)</label>
             <label for="graph-damping">Mức điểm tiếp tục lan sang liên kết kế bên</label><input class="field" id="graph-damping" type="number" min="0" max="0.99" step="0.05" value="0.5" disabled>
             <label for="graph-seed">Điểm dành cho nguồn khớp thẳng</label><input class="field" id="graph-seed" type="number" min="0" max="1" step="0.01" value="0.05" disabled>

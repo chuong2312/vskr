@@ -169,6 +169,22 @@ class TestContextualIndex(unittest.TestCase):
         prompt = call.call_args_list[0].args[1][0]["content"]
         self.assertNotIn("mở SQL Server Management Studio</doan_can", prompt)
 
+    def test_ollama_down_is_reported_as_job_warning(self):
+        from vskr.api.handlers import jobs
+
+        def down(*_args, **_kwargs):
+            raise ConnectionError("Ollama tắt")
+
+        info, _emb, _call = self._build(reply=down)
+        self.assertEqual(info["contextual"]["with_context"], 0)
+        self.assertEqual(info["contextual"]["without_context"], 2)
+        warning = jobs._missing_context_warning(info)
+        self.assertIn("2 đoạn", warning)
+        self.assertIn("Ollama", warning)
+        ok_info, _emb, _call = self._build()
+        self.assertIsNone(jobs._missing_context_warning(ok_info))
+        self.assertIsNone(jobs._missing_context_warning({"chunk_count": 2}))  # contextual tắt
+
     def test_disabled_never_calls_ollama(self):
         self.cfg["chunk"]["contextual"] = False
         info, _emb, call = self._build()

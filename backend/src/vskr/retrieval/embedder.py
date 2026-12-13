@@ -1,4 +1,4 @@
-"""Mô hình nhúng văn bản (sentence-transformers, mặc định E5) dùng cho tìm kiếm theo nghĩa.
+"""Mô hình nhúng văn bản (sentence-transformers; từ 2026-12-13 cấu hình dùng bge-m3) dùng cho tìm kiếm theo nghĩa.
 
 Vector được chuẩn hoá về độ dài 1, nên tích vô hướng chính là độ tương đồng cosine.
 """

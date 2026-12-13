@@ -4,6 +4,8 @@
 **Việc hiện tại (2026-12-13): bật bge-m3 + Contextual Retrieval + `min_score` 0.0164 (nhánh `feat/enable-bge-m3-ctx-minscore`, chủ dự án duyệt "bật").** Kết quả đo ở [EXPERIMENTS-2026-12-13.md](EXPERIMENTS-2026-12-13.md); dữ liệu gốc ở `data/eval/experiments-2026-12-13/` (chỉ có ở máy, kèm `MANIFEST.sha256`).
 - Chờ chủ dự án: gộp PR, rồi dựng lại chỉ mục bằng `vskr index` (chỉ mục cũ dựng bằng E5 sẽ bị `Service` từ chối nạp). Cần Ollama chạy để sinh câu ngữ cảnh (khoảng 10 phút cho 218 đoạn nếu chưa có cache).
 - Việc sau khi dựng: đo lại `min_score` trên chỉ mục mới (ngưỡng hiện đo với E5 cũ) và đo lại câu trả lời 3 lần mỗi cấu hình kèm một bước giảm ý ngoài nguồn (báo cáo mục 9).
+- Lưu ý RAM: bge-m3 khoảng 2,3 GB. Dựng chỉ mục (job admin hoặc `vskr index`) trong lúc `vskr serve` đang chạy thì có hai bản bge-m3 cùng lúc (khoảng 4,6 GB, chưa tính reranker và Ollama); trên máy 11 GB nên tắt server khi chạy `vskr index`.
+- `knowledge_graph.link_threshold` (0.72, nối tài liệu với video) chọn theo thang cosine của E5; đo lại khi kho có tài liệu.
 - Thử ở vòng sau: multi-query và multilingual-e5-large (thắng trên tập đo nhưng không nổi trên tập chỉnh, báo cáo mục 7).
 
 **Việc trước (2026-12-12):**

@@ -43,8 +43,9 @@ class Service:
             )
         built_embedding = self.index.info.get("embedding") or {}
         keys = ("model", "revision", "query_prefix", "passage_prefix", "max_seq_length")
-        if any(built_embedding.get(key) != cfg["embedding"].get(key) for key in keys):
-            raise RuntimeError("Cấu hình embedding đã đổi (tiền tố hoặc tham số mã hóa). Chạy lại: vskr index")
+        # ``or None``: revision rỗng và thiếu khoá đều là "không ghim" (Embedder coi như nhau).
+        if any((built_embedding.get(key) or None) != (cfg["embedding"].get(key) or None) for key in keys):
+            raise RuntimeError("Cấu hình embedding đã đổi (bản model/revision, tiền tố hoặc tham số mã hóa). Chạy lại: vskr index")
         built_chunk = self.index.info.get("chunk")
         # So phần cấu hình quyết định kết quả: chỉ mục dựng trước khi có chunk.mode vẫn nạp được.
         same_chunking = index_mod.chunk_signature(built_chunk) == index_mod.chunk_signature(cfg["chunk"])

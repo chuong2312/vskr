@@ -347,6 +347,9 @@ def build(cfg, embedder, progress=None, output_dir=None):
         print(f"[contextual] {context_info['with_context']} đoạn có ngữ cảnh "
               f"({context_info['from_cache']} từ cache), {context_info['without_context']} đoạn không có, "
               f"bỏ qua {document_count} đoạn tài liệu")
+        if context_info["without_context"]:
+            print(f"[contextual] CẢNH BÁO: {context_info['without_context']} đoạn video không có câu ngữ cảnh (Ollama tắt "
+                  "hoặc lỗi?); tìm kiếm vẫn chạy nhưng kém hơn số đo. Chạy lại `vskr index` khi Ollama chạy để sinh nốt.")
     t0 = time.time()
     vectors = embedder.encode_passages([retrieval_text(c) for c in chunks])
     if progress:

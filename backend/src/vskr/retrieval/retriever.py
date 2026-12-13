@@ -56,7 +56,7 @@ class Retriever:
             return mask
 
     def _semantic_graph_terms(self, vector_scores, query, limit=5):
-        """Lấy khái niệm trong đồ thị của các đoạn gần nhất theo vector E5, dùng làm điểm neo mềm cho truy vấn graph."""
+        """Lấy khái niệm trong đồ thị của các đoạn gần nhất theo vector nhúng, dùng làm điểm neo mềm cho truy vấn graph."""
         cache_key = query.casefold().strip()
         if cache_key in self._semantic_terms_cache:
             return self._semantic_terms_cache[cache_key]

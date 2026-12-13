@@ -58,6 +58,31 @@ class TestIndexEmbeddingMismatch(unittest.TestCase):
                 Service(cfg)
         self.assertIn("vskr index", str(cm.exception))
 
+    def test_unpinned_index_still_loads_without_revision(self):
+        """Chỉ mục dựng trước khi có khoá revision vẫn nạp được khi cấu hình không ghim (kể cả revision rỗng)."""
+        from tests.test_integration import FakeEmbedder
+        from vskr.retrieval import index as index_mod
+        from vskr.config import video_dir
+        from vskr.service import Service
+        from vskr.util import write_json
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        cfg = load_config()
+        cfg["paths"]["data_dir"] = str(tmp)
+        cfg["chunk"]["min_chars"] = 5
+        cfg["chunk"]["contextual"] = False
+        cfg["knowledge_graph"]["extract_relations"] = False
+        vd = video_dir(cfg, "v")
+        write_json(vd / "meta.json", {"video_id": "v", "title": "T", "duration": 60, "url": "u"})
+        write_json(vd / "transcript.json", {"segments": [{"start": 0, "end": 30, "text": "nội dung đủ dài để thành chunk"}]})
+        cfg["embedding"] = {k: v for k, v in cfg["embedding"].items() if k != "revision"}
+        index_mod.build(cfg, FakeEmbedder())
+        for revision in (None, ""):
+            run_cfg = dict(cfg, embedding=dict(cfg["embedding"], revision=revision))
+            with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
+                self.assertEqual(len(Service(run_cfg).index.chunks), 1)
+
 
 class TestEmbedderRevision(unittest.TestCase):
     """Embedder truyền ``revision`` cho sentence-transformers khi cấu hình có ghim, không truyền khi bỏ trống."""

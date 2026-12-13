@@ -193,7 +193,9 @@ def _process_ingest_job(job_id, source):
             _run_slide_steps(cfg, job_id, video_id, warnings)
 
         _update_job(job_id, phase="index", message="Đang chia đoạn và lập chỉ mục…")
-        _rebuild_index(cfg, job_id=job_id)
+        context_warning = _missing_context_warning(_rebuild_index(cfg, job_id=job_id))
+        if context_warning:
+            warnings.append(context_warning)
         _update_job(job_id, phase="reload", message="Đang nạp lại chỉ mục…")
         _init_service(force=True)
         if state["service"] is None:
@@ -327,10 +329,19 @@ def _run_slide_steps(cfg, job_id, video_id, warnings):
             return
 
 
+def _missing_context_warning(info):
+    """Câu cảnh báo cho job khi ``chunk.contextual`` bật mà có đoạn video chưa có câu ngữ cảnh; không thiếu thì trả None."""
+    missing = ((info or {}).get("contextual") or {}).get("without_context", 0)
+    if not missing:
+        return None
+    return (f"Chưa sinh được câu ngữ cảnh cho {missing} đoạn (Ollama tắt hoặc lỗi?); tìm kiếm vẫn chạy nhưng kém hơn. "
+            "Hãy dựng lại chỉ mục khi Ollama đang chạy.")
+
+
 def _rebuild_index(cfg=None, job_id=None):
     """Dựng chỉ mục mới vào thư mục tạm rồi thay thư mục cũ; lỗi giữa chừng thì khôi phục bản cũ.
 
-    Chạy dưới ``_index_build_lock`` nên hai lần dựng không chồng lên nhau.
+    Chạy dưới ``_index_build_lock`` nên hai lần dựng không chồng lên nhau. Trả ``index_info`` của chỉ mục mới.
     """
     cfg = cfg or load_config()
     from ...retrieval import index as index_mod
@@ -345,7 +356,7 @@ def _rebuild_index(cfg=None, job_id=None):
             embedder = Embedder(cfg["embedding"])
             try:
                 progress = (lambda phase, message: _update_job(job_id, phase=phase, message=message)) if job_id else None
-                index_mod.build(cfg, embedder, progress=progress, output_dir=staging)
+                info = index_mod.build(cfg, embedder, progress=progress, output_dir=staging)
             finally:
                 embedder.close()
             moved_old = False
@@ -362,6 +373,7 @@ def _rebuild_index(cfg=None, job_id=None):
                 shutil.rmtree(backup, ignore_errors=True)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+    return info
 
 
 def _reserve_job_slot(owner_id, role_limits, ingest_cfg):

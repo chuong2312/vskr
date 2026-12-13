@@ -1,4 +1,4 @@
-"""Mô hình nhúng văn bản (sentence-transformers, mặc định E5) dùng cho tìm kiếm theo nghĩa.
+"""Mô hình nhúng văn bản (sentence-transformers; từ 2026-12-13 cấu hình dùng bge-m3) dùng cho tìm kiếm theo nghĩa.
 
 Vector được chuẩn hoá về độ dài 1, nên tích vô hướng chính là độ tương đồng cosine.
 """
@@ -14,7 +14,9 @@ class Embedder:
         from sentence_transformers import SentenceTransformer
 
         self.cfg = ecfg
-        self.model = SentenceTransformer(ecfg["model"], device=ecfg.get("device", "cpu"))
+        # revision ghim đúng bản model đã đo (mã commit trên Hugging Face); bỏ trống thì lấy bản mới nhất như trước.
+        kwargs = {"revision": ecfg["revision"]} if ecfg.get("revision") else {}
+        self.model = SentenceTransformer(ecfg["model"], device=ecfg.get("device", "cpu"), **kwargs)
         if ecfg.get("max_seq_length"):
             self.model.max_seq_length = int(ecfg["max_seq_length"])
 

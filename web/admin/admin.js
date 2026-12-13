@@ -878,7 +878,7 @@ function renderEvalResults(result) {
   const plainLabels = { hybrid_graph: "Kết hợp ý nghĩa + từ khóa + liên kết", hybrid: "Kết hợp ý nghĩa + từ khóa (mặc định)", vector: "Tìm theo ý nghĩa", bm25: "Tìm từ khóa", graph: "Tìm qua sơ đồ liên kết" };
   const labels = Object.fromEntries(Object.entries(rawLabels).map(([mode, label]) => [mode, plainLabels[mode] || String(label)
     .replace("Graph tăng trọng số từ hiếm (IDF)", "Kết hợp · ưu tiên chủ đề ít gặp")
-    .replace("Graph mở rộng khái niệm bằng embedding E5", "Kết hợp · mở rộng chủ đề gần nghĩa (E5)")
+    .replace("Graph mở rộng khái niệm bằng embedding", "Kết hợp · mở rộng chủ đề gần nghĩa (embedding)")
     .replace("Graph lan truyền điểm (PPR)", "Kết hợp · lan điểm qua liên kết (PPR)")]));
   body.innerHTML = Object.entries(labels).filter(([mode]) => result.summary[mode]).map(([mode, label]) => {
     const fact = result.summary[mode]?.fact;
@@ -888,7 +888,7 @@ function renderEvalResults(result) {
   const exp = result.retrieval_config?.experiments;
   const experimentLabel = exp
     ? ` · Tuỳ chọn thử nghiệm: ${[
-      exp.idf_weighting && "ưu tiên chủ đề ít gặp", exp.semantic_expansion && "mở rộng chủ đề gần nghĩa (E5)", exp.ppr && `lan điểm qua liên kết (PPR, mức ${exp.damping})`,
+      exp.idf_weighting && "ưu tiên chủ đề ít gặp", exp.semantic_expansion && "mở rộng chủ đề gần nghĩa (embedding)", exp.ppr && `lan điểm qua liên kết (PPR, mức ${exp.damping})`,
     ].filter(Boolean).join(", ") || "đã tắt"}`
     : "";
   const count = Number(result.question_count || 0);
@@ -1172,9 +1172,9 @@ function renderGraph(data) {
   }
   canvas.appendChild(svg);
   const activeExperiments = data.experiments ? [
-    data.experiments.idf_weighting && "IDF", data.experiments.semantic_expansion && "E5", data.experiments.ppr && "PPR",
+    data.experiments.idf_weighting && "IDF", data.experiments.semantic_expansion && "EMB", data.experiments.ppr && "PPR",
   ].filter(Boolean) : [];
-  const experimentNames = { IDF: "ưu tiên chủ đề ít gặp", E5: "mở rộng chủ đề gần nghĩa", PPR: "lan điểm qua liên kết" };
+  const experimentNames = { IDF: "ưu tiên chủ đề ít gặp", EMB: "mở rộng chủ đề gần nghĩa", PPR: "lan điểm qua liên kết" };
   const experimentStatus = activeExperiments.length ? ` · Tuỳ chọn đang bật: ${activeExperiments.map((name) => experimentNames[name] || name).join(" + ")}` : " · Tuỳ chọn thử nghiệm đang tắt";
   const hiddenNote = hiddenCooccurrences ? ` · đang ẩn ${hiddenCooccurrences} cạnh “cùng xuất hiện”` : "";
   $("#graph-status").textContent = `Sơ đồ có ${concepts.length}/${allConcepts.length} chủ đề và ${groups.length} nhóm nguồn liên quan (${sourceNodes.length} đoạn hoặc mục, ${edgeCount} đường nối)${hiddenNote}${experimentStatus}.`;

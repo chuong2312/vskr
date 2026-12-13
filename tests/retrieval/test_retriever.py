@@ -163,7 +163,7 @@ class TestRetrieverFusionAndCleanGraph(unittest.TestCase):
         self.assertEqual(rcfg["graph_weight"], 1.0)
         self.assertIs(rcfg["clean_graph_concepts"], False)
         rerank = rcfg["rerank"]
-        self.assertIsNone(rerank["min_score"])
+        self.assertEqual(rerank["min_score"], 0.0164)  # bật 2026-12-13 (docs/EXPERIMENTS-2026-12-13.md)
         self.assertIs(cfg["knowledge_graph"]["clean_concepts"], False)
         self.assertIs(cfg["knowledge_graph"]["preserve_relations"], False)
 

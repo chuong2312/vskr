@@ -154,11 +154,11 @@ chunk:
   use_code_text: true        # thêm chữ Qwen chép từ màn hình code (code_text.<cách dò>.json, vskr code_text) vào đoạn; bật 2026-12-05 (DECISIONS)
   code_text_method: diff     # cách dò của code_text khi use_code_text: true (diff | knn)
   code_text_replaces_ocr: true   # trong khoảng thời gian của nhóm code, bỏ chữ EasyOCR và chỉ dùng chữ Qwen (bật 2026-12-05)
-  # Contextual Retrieval (Anthropic 2024), thử nghiệm, TẮT, chưa đo. Bật thì lúc `vskr index` mỗi đoạn video được Ollama viết 1-2 câu
+  # Contextual Retrieval (Anthropic 2024), BẬT từ 2026-12-13 cùng embedding bge-m3 (docs/EXPERIMENTS-2026-12-13.md, DECISIONS). Lúc `vskr index` mỗi đoạn video được Ollama viết 1-2 câu
   # ngữ cảnh (đoạn nằm ở đâu, nói về gì trong bài) và câu đó được ghép vào trước chữ đoạn CHỈ khi nhúng vector và lập BM25
   # (chunk["context"]; chunk["text"] giữ nguyên). Mỗi đoạn một lần gọi LLM nên dựng chỉ mục chậm hơn nhiều; kết quả cache
   # ở <thư mục chỉ mục>/chunk_context.json. Đoạn tài liệu không được xử lý. Bật/tắt phải chạy lại vskr index.
-  contextual: false
+  contextual: true
   contextual_model: qwen3.5:9b   # model Ollama sinh ngữ cảnh (chỉ dùng khi contextual: true)
   # Lưu ý: nên giữ bằng llm.model; model khác làm Ollama đổi/nạp lại model, trên 8 GB VRAM mất hàng chục giây mỗi lần đổi.
   # Dựng chỉ mục từ admin (_rebuild_index) không giữ khoá GPU, giống trích quan hệ (knowledge_graph.extract_relations),
@@ -177,13 +177,17 @@ chunk:
     drop_long_numbers: true  # bỏ dòng có dãy ≥9 chữ số (mã số sinh viên trong khung chat)
     collapse_repeats: false  # gộp cụm 1..8 từ lặp vòng liên tiếp (>=4 lần; >=6 với số/ký hiệu đơn) trong chữ VLM/code_text, không áp cho chữ OCR slide (bật cần chạy lại vskr index)
 
+# Đổi từ E5-small sang bge-m3 ngày 2026-12-13 (docs/EXPERIMENTS-2026-12-13.md): kèm chunk.contextual, tập đo
+# Recall@5 83 -> 90/96 (+7/-0) với reranker fast8. bge-m3 không dùng tiền tố; 8192 token để không cắt đuôi đoạn dài
+# (ở 512 token có 96/218 đoạn bị cắt). Đổi bất kỳ khoá nào ở đây phải chạy lại vskr index.
 embedding:
-  model: intfloat/multilingual-e5-small
-  query_prefix: "query: "
-  passage_prefix: "passage: "
+  model: BAAI/bge-m3
+  revision: 5617a9f61b028005a4858fdac845db406aefb181   # ghim đúng bản đã đo
+  query_prefix: ""
+  passage_prefix: ""
   device: cpu                # cpu để khỏi tranh VRAM với LLM; đo rồi mới đổi
-  batch_size: 32
-  max_seq_length: 512
+  batch_size: 4              # lô nhỏ: đoạn dài tới ~2200 token, lô lớn trên CPU tốn nhiều RAM (không đổi kết quả vector)
+  max_seq_length: 8192
 
 retrieval:
   mode: hybrid               # kết hợp vector + BM25 bằng RRF; hybrid_graph (thêm đồ thị) thấp hơn trên bộ 36 câu đã duyệt
@@ -240,10 +244,12 @@ retrieval:
   # Bật từ 2026-12-12 với cấu hình nhanh "fast8" (8 ứng viên, 256 token, int8, lô 4). Đo trên tập đo 42 câu
   # (STATUS 2026-12-12): hạng 1 đúng 21 -> 32, câu trả lời đúng 27/25 -> 29/28 (chấm mù Opus/Sonnet), thời gian
   # trung vị mỗi câu 2,7 -> 6,2 giây. Bản đầy đủ (20 ứng viên, 512 token, FP32) cũng 32 nhưng 20,8 giây mỗi lần tìm.
-  rerank: {enabled: true, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 8, max_length: 256, device: cpu, quantize_int8: true, batch_size: 4, snippet_tokens: 256, min_score: null, retry_after_s: 300, warmup: true}
+  # min_score 0.0164 bật từ 2026-12-13: chọn trên tập chỉnh (<= 1 câu có đáp án bị chặn oan); tập đo chặn sớm 17/24 câu
+  # không có đáp án, chặn oan 2/96 câu có đáp án. Ngưỡng đo với cấu hình fast8 và embedding E5 cũ; đổi cấu hình rerank thì đo lại.
+  rerank: {enabled: true, model: BAAI/bge-reranker-v2-m3, revision: 953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e, candidates: 8, max_length: 256, device: cpu, quantize_int8: true, batch_size: 4, snippet_tokens: 256, min_score: 0.0164, retry_after_s: 300, warmup: true}
 
 knowledge_graph:
-  link_threshold: 0.72       # ngưỡng khởi đầu; cần điều chỉnh bằng dữ liệu và bộ câu hỏi thật
+  link_threshold: 0.72       # ngưỡng khởi đầu; cần điều chỉnh bằng dữ liệu và bộ câu hỏi thật. Chọn với thang cosine của E5 cũ (bge-m3 cho cosine thấp hơn): chỉ nối đoạn tài liệu với video, đo lại khi kho có tài liệu
   max_links_per_section: 2
   extract_relations: true    # Ollama trích quan hệ kèm câu bằng chứng khi dựng graph
   max_relation_chunks: 24    # tối đa 12 đoạn video + 12 mục tài liệu gửi qua Ollama mỗi lần lập chỉ mục

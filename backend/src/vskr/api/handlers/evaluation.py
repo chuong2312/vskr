@@ -154,7 +154,7 @@ def run_retrieval_evaluation(options: RetrievalExperiment = RetrievalExperiment(
     experiment_variants = []
     experiment_labels = {
         "idf_weighting": ("idf", "Graph tăng trọng số từ hiếm (IDF)"),
-        "semantic_expansion": ("e5", "Graph mở rộng khái niệm bằng embedding E5"),
+        "semantic_expansion": ("e5", "Graph mở rộng khái niệm bằng embedding"),
         "ppr": ("ppr", "Graph lan truyền điểm (PPR)"),
     }
     for option_name, enabled in selected.items():

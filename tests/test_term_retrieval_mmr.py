@@ -230,6 +230,7 @@ class TestCollapseRepeats(unittest.TestCase):
             },
         }
         cfg = load_config()
+        cfg["chunk"]["contextual"] = False  # bật contextual (2026-12-13) thì phải dựng lại chỉ mục, nên kiểm ở trạng thái tắt
         self.assertEqual(index_mod.chunk_signature(legacy_chunk), index_mod.chunk_signature(cfg["chunk"]))
         cfg_on = json.loads(json.dumps(cfg["chunk"]))
         cfg_on["screen_text_filter"]["collapse_repeats"] = True

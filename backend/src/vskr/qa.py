@@ -448,8 +448,11 @@ def call_ollama(lcfg, messages):
 
 
 def answer_question(question, hits, lcfg, *, term_weights=None, note=None):
-    """Trả về {answer, found, cited, no_sources, source_ns}.
-    source_ns: danh sách số nguồn (1-based) cần hiển thị; cited=False nghĩa là mô hình không dẫn nguồn."""
+    """Trả về {answer, found, cited, no_sources, source_ns} (thêm ``verify`` khi bước kiểm chạy).
+    source_ns: danh sách số nguồn (1-based) cần hiển thị; cited=False nghĩa là mô hình không dẫn nguồn.
+
+    ``llm.verify_answer: true`` thì sau khi trả lời, ``answer_check.verify_answer`` bỏ các câu không có nguồn xác nhận
+    (thêm một lần gọi Ollama). Câu hỏi theo mốc/khoảng thời gian (có ``note``) không qua bước này vì chưa đo."""
     if not hits:
         return {"answer": NOT_FOUND, "found": False, "cited": False, "no_sources": True, "source_ns": []}
     messages = build_messages(question, hits, num_ctx=lcfg.get("num_ctx", 4096),
@@ -458,7 +461,24 @@ def answer_question(question, hits, lcfg, *, term_weights=None, note=None):
     text = strip_think(raw)
     if is_not_found(text):
         return {"answer": text, "found": False, "cited": False, "no_sources": True, "source_ns": []}
-    cited = extract_citations(text, len(hits))
+    verify_info = None
+    if lcfg.get("verify_answer", False) and note is None:
+        from .answer_check import verify_answer
+
+        checked, verify_info = verify_answer(text, messages[1]["content"], lcfg)
+        if checked is None:
+            return {"answer": NOT_FOUND, "found": False, "cited": False, "no_sources": True, "source_ns": [],
+                    "verify": verify_info}
+        text = checked
+    result = _answer_result(text, len(hits))
+    if verify_info is not None:
+        result["verify"] = verify_info
+    return result
+
+
+def _answer_result(text, n_hits):
+    """Kết quả của một câu trả lời không phải câu "không tìm thấy": tách số nguồn được trích dẫn."""
+    cited = extract_citations(text, n_hits)
     if cited:
         return {"answer": text, "found": True, "cited": True, "no_sources": False, "source_ns": cited}
     return {

@@ -270,6 +270,11 @@ llm:
   # cũ, cắt đuôi và có thể bỏ hẳn các nguồn cuối (đo 2026-11-22: 17/36 câu đánh giá bị bỏ ít nhất 1 nguồn).
   context_packing: extract
   keep_alive: 30s              # nhả RAM/VRAM sớm sau khi trả lời
+  # Kiểm câu trả lời với nguồn (RARR 2022, VeriCite 2025), thử nghiệm, TẮT cho tới khi đo xong: sau khi trả lời, gọi
+  # Ollama thêm một lần (cùng model, temperature 0) đánh dấu từng câu có/không có nguồn, rồi bỏ câu không có nguồn;
+  # bỏ hết thì thành câu "không tìm thấy". Lỗi bước kiểm thì giữ nguyên câu trả lời. Câu hỏi theo mốc/khoảng thời gian
+  # không qua bước này. Model kiểm nhỏ chuyên dụng (MiniCheck, HHEM) không hỗ trợ tiếng Việt nên dùng chính llm.model.
+  verify_answer: false
   timeout_s: 300
 
 audit:

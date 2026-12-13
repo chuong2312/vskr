@@ -194,6 +194,7 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 | `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm; ingest tự chạy khi `code_text.ingest: true`, hoặc chạy tay), asr, screen_terms (thuật ngữ trên màn hình làm hotwords cho ASR, `asr.screen_hotwords`, mặc định bật), ocr, vlm, steps, documents |
 | `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever, reranker (xếp hạng lại, bật với cấu hình fast8) |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |
+| `backend/src/vskr/llm/` | gemini (gọi Gemini API qua HTTP: khoá trong `.env`, đếm lượt mỗi ngày, cache phản hồi; thử nghiệm, mặc định tắt) |
 | `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py` (có `PUT /api/feedback`), `admin.py`; `limits.py`; logic trong `handlers/` |
 | `backend/requirements/` | thư viện chia nhóm; `core.lock.txt` là phiên bản đã chốt cho `.venv` |
 | `web/user/`, `web/admin/`, `web/shared/` | trang người học (PWA), trang quản trị, file dùng chung |

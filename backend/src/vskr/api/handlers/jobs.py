@@ -147,6 +147,7 @@ def _process_ingest_job(job_id, source):
             meta = ingest_document(source["path"], cfg, document_id=source["document_id"])
             if source.get("owner_id"):
                 meta["owner_id"] = source["owner_id"]
+                meta["visibility"] = "private"  # nội dung mới của người học/khách: chỉ chủ sở hữu thấy tới khi admin duyệt
             if source.get("project_id"):
                 meta["project_id"] = source["project_id"]
             write_json(data_dir(cfg) / "documents" / source["document_id"] / "meta.json", meta)
@@ -160,6 +161,7 @@ def _process_ingest_job(job_id, source):
             video_id = meta["video_id"]
             if source.get("owner_id"):
                 meta["owner_id"] = source["owner_id"]
+                meta["visibility"] = "private"  # nội dung mới của người học/khách: chỉ chủ sở hữu thấy tới khi admin duyệt
             if source.get("project_id"):
                 meta["project_id"] = source["project_id"]
             write_json(video_dir(cfg, video_id) / "meta.json", meta)

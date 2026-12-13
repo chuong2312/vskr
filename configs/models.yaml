@@ -275,6 +275,9 @@ llm:
   # bỏ hết thì thành câu "không tìm thấy". Lỗi bước kiểm thì giữ nguyên câu trả lời. Câu hỏi theo mốc/khoảng thời gian
   # không qua bước này. Model kiểm nhỏ chuyên dụng (MiniCheck, HHEM) không hỗ trợ tiếng Việt nên dùng chính llm.model.
   verify_answer: false
+  # Cửa sổ Ollama (token) của lần trả lời và lần kiểm khi verify_answer bật: nguồn đã gần đầy num_ctx nên lần kiểm cần
+  # chỗ cho các câu; ngân sách nguồn vẫn theo num_ctx. 8192 như time_map_num_ctx (đo 2026-12-05: thêm ~0,2 GiB VRAM)
+  verify_num_ctx: 8192
   timeout_s: 300
 
 audit:

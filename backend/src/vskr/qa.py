@@ -457,12 +457,18 @@ def answer_question(question, hits, lcfg, *, term_weights=None, note=None):
         return {"answer": NOT_FOUND, "found": False, "cited": False, "no_sources": True, "source_ns": []}
     messages = build_messages(question, hits, num_ctx=lcfg.get("num_ctx", 4096),
                               packing=lcfg.get("context_packing", "extract"), term_weights=term_weights, note=note)
+    verify = lcfg.get("verify_answer", False) and note is None
+    if verify:
+        from .answer_check import verify_window
+
+        # Cửa sổ lớn hơn để lần kiểm (nguồn + các câu) vừa; ngân sách nguồn ở trên vẫn theo num_ctx.
+        lcfg = {**lcfg, "request_num_ctx": verify_window(lcfg)}
     raw = call_ollama(lcfg, messages)
     text = strip_think(raw)
     if is_not_found(text):
         return {"answer": text, "found": False, "cited": False, "no_sources": True, "source_ns": []}
     verify_info = None
-    if lcfg.get("verify_answer", False) and note is None:
+    if verify:
         from .answer_check import verify_answer
 
         checked, verify_info = verify_answer(text, messages[1]["content"], lcfg)

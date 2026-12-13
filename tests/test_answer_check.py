@@ -28,11 +28,31 @@ class TestSplitUnits(unittest.TestCase):
         answer = "Các bước như sau:\n```sql\nCREATE TABLE a (id int);\n```\n- Xong.\n- Chạy lệnh trên trong pgAdmin [1]."
         self.assertEqual(_checkable(answer), ["- Chạy lệnh trên trong pgAdmin [1]."])
 
+    def test_tables_and_headings_are_not_checked(self):
+        answer = ("## Cách tạo bảng trong PostgreSQL\n**Các bước thực hiện bài này**\n| Cột | Mô tả |\n|---|---|\n"
+                  "| id | khoá chính của bảng này [1] |\n**Khoá chính đặt bằng PRIMARY KEY trong bảng [2]**")
+        self.assertEqual(_checkable(answer), ["**Khoá chính đặt bằng PRIMARY KEY trong bảng [2]**"])
+
+    def test_no_split_after_abbreviation(self):
+        units = _checkable("Theo thầy giáo TS. Nguyễn Văn A thì khoá chính là bắt buộc [1]. Bảng cần tên rõ ràng [2].")
+        self.assertEqual(units, ["Theo thầy giáo TS. Nguyễn Văn A thì khoá chính là bắt buộc [1].",
+                                 "Bảng cần tên rõ ràng [2]."])
+
+    def test_decimal_and_numbered_list(self):
+        self.assertEqual(_checkable("1. Cài PostgreSQL bản 16.2 trên máy chủ [1]."),
+                         ["1. Cài PostgreSQL bản 16.2 trên máy chủ [1]."])
+
 
 class TestParseVerdicts(unittest.TestCase):
     def test_formats_and_out_of_range(self):
         text = "1: CÓ\n**2**: KHÔNG\n3. yes\n4) no\n9: CÓ\n1: KHÔNG"
         self.assertEqual(parse_verdicts(text, 4), {1: True, 2: False, 3: True, 4: False})
+
+    def test_prefix_and_negated_forms(self):
+        self.assertEqual(parse_verdicts("Câu 1: CÓ\n2: KHÔNG CÓ\n3 - Có.", 3), {1: True, 2: False, 3: True})
+
+    def test_copied_sentence_is_not_a_verdict(self):
+        self.assertEqual(parse_verdicts("3. Không cần đặt khoá chính\n2. Có thể dùng SERIAL", 3), {})
 
 
 class TestVerifyAnswer(unittest.TestCase):
@@ -77,6 +97,29 @@ class TestVerifyAnswer(unittest.TestCase):
             self.assertEqual(text, self.ANSWER)
             self.assertEqual(info["status"], status)
 
+    def test_no_citation_left_becomes_none(self):
+        call = mock.Mock(return_value="1: KHÔNG")
+        text, info = verify_answer("**Cách tạo bảng**\nTạo bảng bằng lệnh CREATE TABLE trong PostgreSQL [1].", "n", LCFG,
+                                   call=call)
+        self.assertIsNone(text)
+        self.assertTrue(info["all_removed"])
+
+    def test_verify_window_is_sent_and_fits_more(self):
+        call = mock.Mock(return_value="1: CÓ\n2: CÓ\n3: CÓ")
+        cfg = {**LCFG, "verify_num_ctx": 8192}
+        _, info = verify_answer(self.ANSWER, "x" * 9000, cfg, call=call)
+        self.assertEqual(info["status"], "checked")
+        self.assertEqual(call.call_args.args[0]["request_num_ctx"], 8192)
+        self.assertEqual(call.call_args.args[0]["num_predict"], 36)
+
+    def test_budget_keeps_512_token_reserve(self):
+        call = mock.Mock(return_value="1: CÓ\n2: CÓ\n3: CÓ")
+        cfg = {**LCFG, "verify_num_ctx": 8192}
+        overhead = len(verify_answer.__globals__["VERIFY_SYSTEM_PROMPT"]) + 300  # khung + các câu, ước rộng
+        _, info = verify_answer(self.ANSWER, "x" * ((8192 - 512 - 36) * 2 - overhead + 400), cfg, call=call)
+        self.assertEqual(info["status"], "too_long")
+        call.assert_not_called()
+
     def test_too_long_is_not_sent(self):
         call = mock.Mock()
         text, info = verify_answer(self.ANSWER, "x" * 9000, LCFG, call=call)
@@ -102,6 +145,13 @@ class TestAnswerQuestionHook(unittest.TestCase):
         self.assertEqual(res["answer"], "Dùng CREATE TABLE trong PostgreSQL để tạo bảng [1].")
         self.assertEqual(res["source_ns"], [1])
         self.assertEqual(res["verify"]["status"], "checked")
+
+    def test_on_uses_verify_window_for_both_calls(self):
+        _, call = self._ask(["Dùng CREATE TABLE trong PostgreSQL để tạo bảng [1].", "1: CÓ"], verify_answer=True,
+                            verify_num_ctx=8192)
+        self.assertEqual([c.args[0]["request_num_ctx"] for c in call.call_args_list], [8192, 8192])
+        prompt = call.call_args_list[0].args[1][1]["content"]
+        self.assertLessEqual(len(prompt) + len(qa.SYSTEM_PROMPT), qa.context_char_budget(4096))
 
     def test_on_all_removed_becomes_not_found(self):
         res, _ = self._ask(["Bảng luôn lưu trên ổ SSD riêng của máy chủ [2].", "1: KHÔNG"], verify_answer=True)

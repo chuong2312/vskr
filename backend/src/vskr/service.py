@@ -286,7 +286,7 @@ class Service:
 
         Gemini (``gemini.enabled``, ``llm.router``): với câu hỏi thường, sau khi Ollama trả lời (đã nhả khoá GPU), câu hỏi
         được chuyển lên Gemini khi Ollama từ chối dù có nguồn, hoặc khi ``deep=True`` ("Hỏi sâu") và vai trò được phép;
-        chỉ nguồn công khai được gửi đi. Kết quả có ``answered_by`` (``local``/``gemini``) và, khi bộ chọn đường chạy,
+        chỉ nguồn qua được ``visibility.shareable_outside`` (public không có chủ, hoặc admin đã duyệt) được gửi đi. Kết quả có ``answered_by`` (``local``/``gemini``) và, khi bộ chọn đường chạy,
         ``gemini`` (lý do, trạng thái, model; không có khoá).
         """
         t0 = time.time()

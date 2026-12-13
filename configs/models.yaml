@@ -293,6 +293,23 @@ gemini:
   escalate_on_refusal_roles: [admin]
   deep_roles: [admin]
 
+# Chia chương video (thử nghiệm, chạy tay bằng `vskr chapters`, chưa nối vào ingest): lời giảng + chữ slide có mốc
+# thời gian đưa cho LLM, LLM trả các mốc bắt đầu chương (Chapter-Llama, Ventura và cộng sự, CVPR 2025).
+chapters:
+  spoken_line_s: 20          # gộp các câu ASR liền nhau thành một dòng dài chừng này giây
+  screen_chars: 160          # cắt chữ màn hình của mỗi dòng ở chừng này ký tự
+  window_overlap: 0.15       # Ollama: tỉ lệ chồng lấn giữa hai cửa sổ liền nhau
+  merge_tol_s: 90            # hai mốc cách nhau ít hơn chừng này giây thì gộp (giữ mốc sớm); cũng là độ dài chương tối thiểu
+  num_predict: 600           # Ollama: số token tối đa mỗi lần trả lời (mỗi cửa sổ)
+  max_title_chars: 100       # cắt tiêu đề chương dài hơn
+  texttiling:                # mốc so sánh không dùng LLM (Hearst, Computational Linguistics 1997)
+    block_s: 30              # độ dài mỗi khối lời giảng (thay cho "câu giả" của bản gốc)
+    k: 6                     # số khối mỗi bên khi so độ giống từ vựng
+    stop_df: 0.5             # bỏ từ xuất hiện trong hơn tỉ lệ này số khối (từ chức năng, không có danh sách riêng cho tiếng Việt)
+    cutoff_sd: 0.5           # mốc khi độ sâu > trung bình + cutoff_sd * độ lệch chuẩn
+    min_gap_s: 120           # hai mốc gần hơn chừng này thì giữ mốc sâu hơn
+    title_terms: 3           # số từ khoá ghép vào tiêu đề tự đặt
+
 audit:
   max_bytes: 5000000         # file audit.jsonl chạm ngưỡng này (byte) thì xoay vòng sang audit.jsonl.1
   keep: 3                    # số bản cũ giữ lại (audit.jsonl.1 ... .3); bản cũ hơn bị xoá

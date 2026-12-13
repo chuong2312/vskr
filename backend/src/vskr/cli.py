@@ -5,7 +5,7 @@ from .config import load_config
 
 
 def main():
-    """Đọc tham số dòng lệnh và chạy lệnh tương ứng: doctor, ingest, asr, frames, slides, slide_ocr, slide_classify, code_text, ocr, vlm, index, doc, ask, serve, admin."""
+    """Đọc tham số dòng lệnh và chạy lệnh tương ứng: doctor, ingest, asr, frames, slides, slide_ocr, slide_classify, code_text, chapters, ocr, vlm, index, doc, ask, serve, admin."""
     ap = argparse.ArgumentParser(prog="vskr")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("doctor", help="kiểm tra môi trường")
@@ -49,6 +49,14 @@ def main():
     p.add_argument("--method", action="append", choices=["diff", "knn"],
                    help="cách dò đã chạy bằng vskr slides, slide_ocr và slide_classify, lặp lại được (mặc định: slide_change.method)")
     p.add_argument("--force", action="store_true")
+    p = sub.add_parser("chapters", help="chia chương video bằng lời giảng + chữ slide (thử nghiệm, kiểu Chapter-Llama): ghi chapters.json")
+    p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
+    p.add_argument("--llm", choices=("auto", "ollama", "gemini"), default="auto",
+                   help="auto: Gemini nếu bật, có khoá và video công khai, lỗi hoặc hết lượt thì Ollama; ollama; gemini (không quay về Ollama khi video không công khai)")
+    p.add_argument("--method", choices=("llm", "texttiling"), default="llm",
+                   help="llm (mặc định) hoặc texttiling (mốc so sánh không dùng LLM, Hearst 1997)")
+    p.add_argument("--out-stem", default="chapters",
+                   help="tên file kết quả: chapters (mặc định) hoặc chapters.<tên> để thử mà không ghi đè")
     p = sub.add_parser("ocr", help="đọc chữ trên frame bằng EasyOCR (chạy trong .venv-vlm, xem README)")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
     p.add_argument("--force", action="store_true")
@@ -114,6 +122,22 @@ def main():
         else:
             asr.run(cfg, video_ids, force=args.force, screen_hotwords=args.screen_hotwords,
                     out_stem=out_stem, word_timestamps=args.word_timestamps)
+    elif args.cmd == "chapters":
+        from .pipeline import chapters
+        from .retrieval.index import list_video_ids
+
+        try:
+            chapters.check_out_stem(args.out_stem)
+        except ValueError as exc:
+            ap.error(str(exc))
+        for vid in args.video or list_video_ids(cfg):
+            try:
+                res = chapters.run(cfg, vid, llm=args.llm, method=args.method, out_stem=args.out_stem)
+            except (ValueError, RuntimeError, OSError) as exc:
+                print(f"[chapters] {vid}: lỗi: {exc}")
+                continue
+            note = f" (Gemini không dùng được: {res['fallback']['reason']})" if res["fallback"] else ""
+            print(f"[chapters] {vid}: {len(res['chapters'])} chương, {res['llm'] or res['method']}{note}")
     elif args.cmd == "frames":
         from .pipeline import frames
         from .retrieval.index import list_video_ids

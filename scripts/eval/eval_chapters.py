@@ -28,8 +28,10 @@ from vskr.config import data_dir, load_config, video_dir
 
 
 def boundaries(chapters):
-    """Mốc ranh giới (giây) của một danh sách chương, bỏ chương đầu ở giây 0."""
-    return sorted({float(c["start"]) for c in chapters if float(c["start"]) > 0})
+    """Mốc ranh giới (giây) của một danh sách chương: bỏ chương đầu tiên (đầu video, kể cả khi người đánh dấu ghi
+    giây 5 thay vì 0), vì nó không phải chỗ chuyển chủ đề."""
+    starts = sorted({float(c["start"]) for c in chapters})
+    return starts[1:]
 
 
 def match_count(gold, pred, tol):

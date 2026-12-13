@@ -49,10 +49,10 @@ def main():
     p.add_argument("--method", action="append", choices=["diff", "knn"],
                    help="cách dò đã chạy bằng vskr slides, slide_ocr và slide_classify, lặp lại được (mặc định: slide_change.method)")
     p.add_argument("--force", action="store_true")
-    p = sub.add_parser("chapters", help="chia chương video bằng lời giảng + chữ slide (thử nghiệm, kiểu Chapter-Llama): ghi chapters.json")
+    p = sub.add_parser("chapters", help="chia chương video bằng lời giảng + chữ slide (thử nghiệm, kiểu Chapter-Llama): ghi chapters.json; dùng Ollama (GPU), đừng chạy khi đang nạp video")
     p.add_argument("--video", action="append", help="video_id (mặc định: tất cả)")
     p.add_argument("--llm", choices=("auto", "ollama", "gemini"), default="auto",
-                   help="auto: Gemini nếu bật, có khoá và video công khai, lỗi hoặc hết lượt thì Ollama; ollama; gemini (không quay về Ollama khi video không công khai)")
+                   help="auto: Gemini nếu bật, có khoá và video được gửi ra ngoài (public không chủ hoặc admin đã duyệt), không thì Ollama; ollama; gemini: báo lỗi nếu video không được gửi ra ngoài, còn Gemini lỗi hoặc hết lượt thì vẫn quay về Ollama (ghi ở fallback)")
     p.add_argument("--method", choices=("llm", "texttiling"), default="llm",
                    help="llm (mặc định) hoặc texttiling (mốc so sánh không dùng LLM, Hearst 1997)")
     p.add_argument("--out-stem", default="chapters",

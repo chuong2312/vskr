@@ -306,7 +306,8 @@ chapters:
     block_s: 30              # độ dài mỗi khối lời giảng (thay cho "câu giả" của bản gốc)
     k: 6                     # số khối mỗi bên khi so độ giống từ vựng
     stop_df: 0.5             # bỏ từ xuất hiện trong hơn tỉ lệ này số khối (từ chức năng, không có danh sách riêng cho tiếng Việt)
-    cutoff_sd: 0.5           # mốc khi độ sâu > trung bình + cutoff_sd * độ lệch chuẩn
+    cutoff_sd: 0.5           # mốc khi độ sâu > trung bình − cutoff_sd * độ lệch chuẩn (Hearst/NLTK: 0.5 = HC, 1 = LC)
+    smoothing_width: 1       # làm mượt điểm giống bằng trung bình trượt 2*width+1 khối trước khi tính độ sâu (0 = tắt)
     min_gap_s: 120           # hai mốc gần hơn chừng này thì giữ mốc sâu hơn
     title_terms: 3           # số từ khoá ghép vào tiêu đề tự đặt
 

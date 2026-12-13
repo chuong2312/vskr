@@ -3,7 +3,8 @@
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
 **Việc hiện tại (2026-12-14): ROADMAP bước 6, nối Gemini (chủ dự án duyệt 2026-12-14 "làm hết": kết nối Gemini → bộ chọn đường local/Gemini → chia chương; chỉ gửi nội dung công khai).**
 - PR 1 `feat/gemini-client`: `llm/gemini.py` gọi `generateContent` qua HTTP, khoá `GEMINI_API_KEY` trong `.env` (khoá của dự án ở gói miễn phí, xem trong AI Studio), `gemini.daily_budget` lượt/ngày, cache phản hồi, dòng báo trong `vskr doctor`. Mặc định tắt. Thử một lần gọi thật 2026-12-14 với `gemini-3.8-flash`: trả lời được, nhưng phần suy nghĩ tính vào `maxOutputTokens` nên phải đặt `thinking_level: low`.
-- Tiếp theo: PR 2 bộ chọn đường (Ollama trả lời trước; chỉ lên Gemini khi Ollama từ chối dù có nguồn hoặc admin bấm "Hỏi sâu"; chỉ nguồn công khai; khách không kích hoạt), PR 3 chia chương (kiểu Chapter-Llama, CVPR 2025), cần chủ dự án đánh dấu chương 2–3 video để đo.
+- PR 2 `feat/gemini-router` (trên PR 1): `llm/router.py` + `Service.ask(deep=...)`, `answered_by` trong response, ô "Hỏi sâu" ở màn Thử hỏi, ghi chú "do Gemini trả lời" ở trang người học. Chỉ gửi nguồn `visibility: public` (học liệu thật 2026-12-14: 2 video public, 1 private). Chưa đo chất lượng; bước kiểm câu trả lời (`feat/answer-verify`) chưa áp cho câu của Gemini.
+- Kế hoạch ban đầu: PR 2 bộ chọn đường (Ollama trả lời trước; chỉ lên Gemini khi Ollama từ chối dù có nguồn hoặc admin bấm "Hỏi sâu"; chỉ nguồn công khai; khách không kích hoạt), PR 3 chia chương (kiểu Chapter-Llama, CVPR 2025), cần chủ dự án đánh dấu chương 2–3 video để đo.
 - `min_score` đo lại trên chỉ mục bge-m3 + ctx (2026-12-14): giữ 0.0164 (chủ dự án chọn; 0.0242 không chặn thêm câu nào trên tập chỉnh mà chặn oan thêm 1).
 - Đo bước kiểm câu trả lời (nhánh `feat/answer-verify`, đăng ký trước `data/eval/drafts/verify-prereg-2026-12-14.json`) tạm dừng ở 58/120 câu lần a theo yêu cầu chủ dự án; chạy lại `verify-answers-2026-12-14.py` thì tiếp từ câu 59.
 

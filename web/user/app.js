@@ -968,6 +968,9 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
   } else if (result.found && state.sources.length) {
     root.append(make("p", "coverage-note", coverageNoteText(state.sources, scope)));
   }
+  if (result.answered_by === "gemini") {
+    root.append(make("p", "coverage-note", "Câu này do Gemini (Google) trả lời từ các nguồn công khai ở trên."));
+  }
   const actions = make("div", "answer-actions");
   const copy = make("button", "answer-action", "Sao chép");
   copy.type = "button";

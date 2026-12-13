@@ -74,10 +74,10 @@ def gemini_report(cfg):
     from .llm import gemini
 
     gcfg = cfg.get("gemini") or {}
-    key = "có khoá" if gemini.api_key() else f"CHƯA có {gemini.API_KEY_ENV} trong .env"
-    state = "bật" if gcfg.get("enabled") else "tắt"
     if not gcfg:
         return "Gemini      : không có mục gemini trong models.yaml"
+    key = "có khoá" if gemini.api_key() else f"CHƯA có {gemini.API_KEY_ENV} trong .env"
+    state = "bật" if gcfg.get("enabled") else "tắt"
     usage = gemini.usage_today(cfg)
     return (f"Gemini      : {state}, {gcfg.get('model')}, {key}, hôm nay đã gọi {usage['used']}/{usage['budget']} lượt"
             f" (ngày {usage['date']} giờ Thái Bình Dương)")

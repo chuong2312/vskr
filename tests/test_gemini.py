@@ -49,7 +49,7 @@ class TestGemini(unittest.TestCase):
         kwargs = post.call_args.kwargs
         self.assertEqual(url, "https://gemini.test/v1beta/models/gemini-x:generateContent")
         self.assertNotIn(KEY, url)
-        self.assertEqual(kwargs["headers"]["x-goog-api-key"], KEY)
+        self.assertEqual(kwargs["headers"], {"x-goog-api-key": KEY, "Content-Type": "application/json"})
         body = kwargs["json"]
         self.assertEqual(body["systemInstruction"], {"parts": [{"text": "Luật hệ thống"}]})
         self.assertEqual(body["contents"], [{"role": "user", "parts": [{"text": "Câu hỏi"}]}])
@@ -116,6 +116,64 @@ class TestGemini(unittest.TestCase):
             gemini.generate(cfg, MESSAGES, post=mock.Mock(return_value=_Resp(500)))
         out = gemini.generate(cfg, MESSAGES, post=mock.Mock(return_value=_ok()))
         self.assertFalse(out["cached"])
+
+    def test_truncated_answer_is_not_cached(self):
+        cfg = _cfg(self.tmp, daily_budget=10)
+        post = mock.Mock(return_value=_ok(finish="MAX_TOKENS"))
+        gemini.generate(cfg, MESSAGES, post=post)
+        self.assertFalse(gemini.generate(cfg, MESSAGES, post=post)["cached"])
+        self.assertEqual(post.call_count, 2)
+
+    def test_bad_usage_file_counts_from_zero(self):
+        cfg = _cfg(self.tmp, cache=False)
+        path = Path(self.tmp) / "gemini" / "usage.json"
+        path.parent.mkdir(parents=True)
+        for content in ("[]", "{hỏng"):
+            path.write_text(content, encoding="utf-8")
+            with self.assertLogs("vskr.llm.gemini", "WARNING"):
+                self.assertEqual(gemini.usage_today(cfg)["used"], 0)
+        path.write_text(json.dumps({gemini._today(): "nhiều"}), encoding="utf-8")
+        self.assertEqual(gemini.usage_today(cfg)["used"], 0)
+
+    def test_plain_http_only_for_loopback(self):
+        post = mock.Mock(return_value=_ok())
+        with self.assertRaises(gemini.GeminiError):
+            gemini.generate(_cfg(self.tmp, base_url="http://gemini.test"), MESSAGES, post=post)
+        post.assert_not_called()
+        gemini.generate(_cfg(self.tmp, base_url="http://127.0.0.1:9"), MESSAGES, post=post)
+        self.assertEqual(post.call_count, 1)
+
+    def test_connect_error_refunds_the_call(self):
+        class ConnectError(Exception):
+            pass
+
+        cfg = _cfg(self.tmp, cache=False)
+        with self.assertRaises(gemini.GeminiError) as ctx:
+            gemini.generate(cfg, MESSAGES, post=mock.Mock(side_effect=ConnectError("x")))
+        self.assertTrue(ctx.exception.__suppress_context__)
+        self.assertEqual(gemini.usage_today(cfg)["used"], 0)
+
+    def test_concurrent_same_request(self):
+        import threading
+
+        cfg = _cfg(self.tmp, daily_budget=50)
+        post = mock.Mock(return_value=_ok())
+        errors = []
+
+        def run():
+            try:
+                gemini.generate({**cfg, "gemini": {**cfg["gemini"]}}, MESSAGES, post=post)
+            except Exception as exc:  # noqa: BLE001 - test gom mọi lỗi
+                errors.append(exc)
+
+        threads = [threading.Thread(target=run) for _ in range(8)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(gemini.usage_today(cfg)["used"], post.call_count)
+        self.assertEqual(list((Path(self.tmp) / "gemini" / "cache").glob("*.tmp")), [])
 
 
 class TestDoctorReport(unittest.TestCase):

@@ -1,4 +1,4 @@
-# Trạng thái dự án (cập nhật 2026-12-13)
+# Trạng thái dự án (cập nhật 2026-12-14)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
 **Việc hiện tại (2026-12-14): ROADMAP bước 6, nối Gemini (chủ dự án duyệt 2026-12-14 "làm hết": kết nối Gemini → bộ chọn đường local/Gemini → chia chương; chỉ gửi nội dung công khai).**

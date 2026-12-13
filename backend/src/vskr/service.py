@@ -15,7 +15,8 @@ from .qa import answer_question, build_time_note
 from .retrieval.retriever import Retriever
 from .retrieval.time_query import code_screen_ranges, parse_time_query
 from .util import fmt_time, source_link
-from .access.visibility import is_visible
+from .access.visibility import is_visible, shareable_outside
+from .llm import gemini, router
 
 
 class ModelBusyError(RuntimeError):
@@ -223,9 +224,43 @@ class Service:
             if llm_lock is not None:
                 llm_lock.release()
 
+    def _source_metadata(self, chunk):
+        """Metadata của video/tài liệu chứa ``chunk`` (đoạn cũ chưa có chủ trong meta thì lấy ``owner_id`` của đoạn)."""
+        source_id = chunk.get("video_id") or chunk.get("document_id")
+        metadata = (self.meta if chunk.get("video_id") else self.document_meta).get(source_id, {})
+        if not metadata.get("owner") and not metadata.get("owner_id") and chunk.get("owner_id"):
+            metadata = {**metadata, "owner_id": chunk["owner_id"]}
+        return metadata
+
+    def _ask_gemini(self, question, res, hits, reason, *, term_weights=None):
+        """Hỏi Gemini với các nguồn được gửi ra ngoài trong ``hits`` (``visibility.shareable_outside``); trả
+        ``(res, hits, info)``. Mọi lỗi ở bước này đều giữ kết quả local: câu trả lời đã có không được mất vì Gemini."""
+        public = [hit for hit in hits if shareable_outside(self._source_metadata(hit["chunk"]))]
+        info = {"reason": reason}
+        if not public:
+            info["status"] = "not_public"
+            return res, hits, info
+        try:
+            g_res, g_info = router.ask_gemini(self.cfg, question, public, term_weights=term_weights)
+        except gemini.QuotaExceeded as exc:
+            info.update(status="quota", error=str(exc))
+            return res, hits, info
+        except gemini.GeminiError as exc:
+            logging.warning("Gemini lỗi, giữ câu trả lời local: %s", exc)
+            info.update(status="error", error=str(exc))
+            return res, hits, info
+        except Exception as exc:  # cấu hình thiếu khoá, lỗi ghi file đếm lượt...: chỉ báo tên lỗi, không lộ chi tiết
+            logging.exception("Bộ chọn đường Gemini lỗi, giữ câu trả lời local")
+            info.update(status="error", error=type(exc).__name__)
+            return res, hits, info
+        info.update(g_info)
+        if g_res is None:
+            return res, hits, info
+        return g_res, public, info
+
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
-            time_video_id=None, time_from=None, time_to=None, guest=False, hyde=None):
+            time_video_id=None, time_from=None, time_to=None, guest=False, hyde=None, deep=False):
         """Tìm nguồn rồi gọi LLM trả lời, chỉ trên những nguồn người hỏi được phép xem.
 
         Nguồn được lọc theo quyền xem (``owner_id``, ``shared_only``, ``admin``) và theo ``project_id``
@@ -248,6 +283,11 @@ class Service:
         ``hyde`` bật/tắt HyDE cho riêng lời gọi này (``None`` theo ``retrieval.hyde``). HyDE chỉ chạy với câu hỏi
         thường (không có mốc thời gian) ở chế độ ``hybrid``: lời gọi Ollama sinh đoạn giả định chạy dưới ``llm_lock``
         (lấy rồi nhả trước khi tìm, không giữ lồng với lần lấy khoá trả lời) và đoạn giả định không nằm trong kết quả.
+
+        Gemini (``gemini.enabled``, ``llm.router``): với câu hỏi thường, sau khi Ollama trả lời (đã nhả khoá GPU), câu hỏi
+        được chuyển lên Gemini khi Ollama từ chối dù có nguồn, hoặc khi ``deep=True`` ("Hỏi sâu") và vai trò được phép;
+        chỉ nguồn công khai được gửi đi. Kết quả có ``answered_by`` (``local``/``gemini``) và, khi bộ chọn đường chạy,
+        ``gemini`` (lý do, trạng thái, model; không có khoá).
         """
         t0 = time.time()
         retriever = self.retriever
@@ -336,6 +376,17 @@ class Service:
             if llm_lock is not None:
                 llm_lock.release()
         t2 = time.time()
+        answered_by = "local"
+        gemini_info = None
+        if plan is None and note is None:
+            role = "admin" if admin else ("guest" if guest else "user")
+            reason = router.escalation_reason(self.cfg, res, hits, role=role, deep=deep)
+            if reason:
+                res, hits, gemini_info = self._ask_gemini(question, res, hits, reason,
+                                                          term_weights=retriever.index.bm25.idf)
+                if gemini_info.get("status") == "answered":
+                    answered_by = "gemini"
+        t3 = time.time()
         sources = []
         for n in res["source_ns"]:
             c = hits[n - 1]["chunk"]
@@ -400,7 +451,11 @@ class Service:
             "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
             "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing},
+            "answered_by": answered_by,
         }
+        if gemini_info is not None:
+            payload["gemini"] = gemini_info
+            payload["timing"]["gemini_s"] = round(t3 - t2, 2)
         if hyde_s is not None:
             payload["timing"]["hyde_s"] = hyde_s
         if part_summaries:

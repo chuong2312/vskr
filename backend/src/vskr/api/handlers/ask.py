@@ -26,6 +26,7 @@ class AskRequest(BaseModel):
     video_id: Optional[str] = Field(default=None, max_length=256)
     time_from: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     time_to: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    deep: bool = False  # "Hỏi sâu": chuyển lên Gemini (chỉ luồng quản trị, vai trò trong gemini.deep_roles)
 
 
 _CONTEXT_REFERENCE = re.compile(
@@ -127,7 +128,7 @@ def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=Fal
                                owner_id=owner_id, shared_only=shared_only, allowed_sources=call_allowed_sources,
                                project_id=project_id, admin=admin,
                                time_video_id=call_time_video_id, time_from=call_time_from, time_to=call_time_to,
-                               guest=guest)
+                               guest=guest, deep=bool(req.deep) if use_request_mode else False)
         finally:
             _release_service(service)
     except HTTPException:

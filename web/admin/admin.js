@@ -446,6 +446,11 @@ function renderResult(d) {
   const box = $("#result");
   box.style.display = "block";
   let html = `<div class="answer ${d.found ? "" : "nf"}">${linkify(d.answer, d.sources)}</div>`;
+  if (d.answered_by === "gemini") html += `<div class="why"><strong>Trả lời bởi Gemini</strong> (${esc(d.gemini?.model || "")}) từ các nguồn công khai bên dưới.</div>`;
+  if (d.gemini && d.answered_by !== "gemini") {
+    const why = { refused: "Gemini cũng không tìm thấy", truncated: "câu trả lời của Gemini bị cắt", no_citation: "Gemini không ghi nguồn", bad_citation: "Gemini trích số nguồn không có", not_public: "không có nguồn công khai để gửi", quota: "hết lượt Gemini", error: "Gemini lỗi" }[d.gemini.status] || d.gemini.status;
+    html += `<div class="warn">Đã thử hỏi Gemini nhưng giữ câu trả lời của máy: ${esc(why)}.${d.gemini.error ? ` (${esc(d.gemini.error)})` : ""}</div>`;
+  }
   if (d.matched_concepts && d.matched_concepts.length) html += `<div class="why"><strong>Chủ đề khớp trong câu hỏi:</strong> ${d.matched_concepts.map(esc).join(", ")}</div>`;
   if (d.found && !d.cited) html += `<div class="warn">Mô hình không ghi rõ nguồn cho câu trả lời này. Dưới đây là các đoạn gần nhất tìm được, hãy tự đối chiếu.</div>`;
   if (d.sources.length) {
@@ -828,6 +833,7 @@ $("#form").addEventListener("submit", async (e) => {
       video_id: videoId,
       time_from: timeFrom,
       time_to: timeTo,
+      deep: $("#ask-deep").checked,
     };
     const r = await adminFetch("/api/admin/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     const d = await r.json();

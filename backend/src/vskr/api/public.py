@@ -640,6 +640,8 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
             "found": result["found"], "cited": False if no_sources else result["cited"],
             "sources": [] if no_sources else sources,
         }
+        if result.get("answered_by") == "gemini" and not no_sources:
+            response["answered_by"] = "gemini"  # giao diện ghi chú "do Gemini trả lời"; chi tiết Gemini chỉ admin thấy
         if not no_sources and result.get("part_summaries"):
             part_summaries = []
             for part in result["part_summaries"]:

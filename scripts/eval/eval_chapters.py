@@ -27,11 +27,14 @@ from datetime import datetime, timezone
 from vskr.config import data_dir, load_config, video_dir
 
 
+FIRST_CHAPTER_MAX_S = 30.0
+
+
 def boundaries(chapters):
-    """Mốc ranh giới (giây) của một danh sách chương: bỏ chương đầu tiên (đầu video, kể cả khi người đánh dấu ghi
-    giây 5 thay vì 0), vì nó không phải chỗ chuyển chủ đề."""
-    starts = sorted({float(c["start"]) for c in chapters})
-    return starts[1:]
+    """Mốc ranh giới (giây) của một danh sách chương: bỏ mốc trong ``FIRST_CHAPTER_MAX_S`` giây đầu (chương mở đầu
+    video, kể cả khi người đánh dấu ghi giây 5 thay vì 0), vì đó không phải chỗ chuyển chủ đề. Chương đầu bắt đầu muộn
+    hơn (người đánh dấu bỏ qua phần mở đầu) vẫn được tính là một ranh giới."""
+    return sorted({float(c["start"]) for c in chapters if float(c["start"]) > FIRST_CHAPTER_MAX_S})
 
 
 def match_count(gold, pred, tol):

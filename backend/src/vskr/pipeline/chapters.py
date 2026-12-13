@@ -28,7 +28,7 @@ from .. import qa
 from ..access.visibility import shareable_outside
 from ..config import video_dir
 from ..llm import gemini
-from ..util import fmt_time, read_json, write_json
+from ..util import _SAFE_VIDEO_ID, fmt_time, read_json, write_json
 
 log = logging.getLogger(__name__)
 
@@ -431,7 +431,7 @@ def texttiling_marks(segments, duration, tcfg):
 def run(cfg, video_id, llm="auto", method="llm", out_stem="chapters"):
     """Chia chương một video và ghi ``<out_stem>.json``. Trả nội dung đã ghi."""
     check_out_stem(out_stem)
-    if not re.fullmatch(r"[\w.-]+", str(video_id)) or str(video_id).strip(".") == "":
+    if not _SAFE_VIDEO_ID.fullmatch(str(video_id)):
         raise ValueError("video_id không hợp lệ.")
     if method not in METHODS:
         raise ValueError(f"--method phải là một trong {METHODS}.")

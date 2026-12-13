@@ -147,8 +147,9 @@ class LlmRoutingTests(unittest.TestCase):
         self.assertEqual(message.count("END UNTRUSTED TIMELINE"), 1)
 
     def test_video_id_is_checked(self):
-        with self.assertRaises(ValueError):
-            chapters.run(self.cfg, "../x")
+        for bad in ("../x", "..", "bài-1", "a.b"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                chapters.run(self.cfg, bad)
 
     def test_gemini_unavailable_uses_ollama(self):
         write_video(self.tmp.name)
@@ -257,6 +258,8 @@ class EvalTests(unittest.TestCase):
     def test_first_chapter_is_never_a_boundary(self):
         self.assertEqual(eval_chapters.boundaries([{"start": 5}, {"start": 300}]), [300.0])
         self.assertEqual(eval_chapters.boundaries([{"start": 0}]), [])
+        # Chương đầu bắt đầu muộn (người đánh dấu bỏ phần mở đầu) vẫn là một ranh giới thật.
+        self.assertEqual(eval_chapters.boundaries([{"start": 300}, {"start": 600}]), [300.0, 600.0])
 
     def test_match_and_prf(self):
         self.assertEqual(eval_chapters.match_count([100, 200, 300], [95, 140, 205, 500], 10), 2)

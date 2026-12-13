@@ -42,7 +42,7 @@ class Service:
                 f"'{cfg['embedding']['model']}'. Chạy lại: vskr index"
             )
         built_embedding = self.index.info.get("embedding") or {}
-        keys = ("model", "query_prefix", "passage_prefix", "max_seq_length")
+        keys = ("model", "revision", "query_prefix", "passage_prefix", "max_seq_length")
         if any(built_embedding.get(key) != cfg["embedding"].get(key) for key in keys):
             raise RuntimeError("Cấu hình embedding đã đổi (tiền tố hoặc tham số mã hóa). Chạy lại: vskr index")
         built_chunk = self.index.info.get("chunk")

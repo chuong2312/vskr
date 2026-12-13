@@ -14,7 +14,9 @@ class Embedder:
         from sentence_transformers import SentenceTransformer
 
         self.cfg = ecfg
-        self.model = SentenceTransformer(ecfg["model"], device=ecfg.get("device", "cpu"))
+        # revision ghim đúng bản model đã đo (mã commit trên Hugging Face); bỏ trống thì lấy bản mới nhất như trước.
+        kwargs = {"revision": ecfg["revision"]} if ecfg.get("revision") else {}
+        self.model = SentenceTransformer(ecfg["model"], device=ecfg.get("device", "cpu"), **kwargs)
         if ecfg.get("max_seq_length"):
             self.model.max_seq_length = int(ecfg["max_seq_length"])
 

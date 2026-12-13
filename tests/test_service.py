@@ -25,13 +25,57 @@ class TestIndexEmbeddingMismatch(unittest.TestCase):
             write_json(vd / "transcript.json", {"segments": [{"start": 0, "end": 30, "text": "nội dung đủ dài để thành chunk"}]})
             cfg["chunk"]["min_chars"] = 5
             index_mod.build(cfg, FakeEmbedder())
-            cfg["embedding"] = dict(cfg["embedding"], model="BAAI/bge-m3")  # đổi model mà chưa index lại
+            cfg["embedding"] = dict(cfg["embedding"], model="intfloat/multilingual-e5-small")  # đổi model mà chưa index lại
             with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
                 with self.assertRaises(RuntimeError) as cm:
                     Service(cfg)
             self.assertIn("index", str(cm.exception))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_service_refuses_index_built_with_another_revision(self):
+        from tests.test_integration import FakeEmbedder
+        from vskr.retrieval import index as index_mod
+        from vskr.config import video_dir
+        from vskr.service import Service
+        from vskr.util import write_json
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        cfg = load_config()
+        cfg["paths"]["data_dir"] = str(tmp)
+        cfg["chunk"]["min_chars"] = 5
+        cfg["chunk"]["contextual"] = False
+        cfg["knowledge_graph"]["extract_relations"] = False
+        vd = video_dir(cfg, "v")
+        write_json(vd / "meta.json", {"video_id": "v", "title": "T", "duration": 60, "url": "u"})
+        write_json(vd / "transcript.json", {"segments": [{"start": 0, "end": 30, "text": "nội dung đủ dài để thành chunk"}]})
+        cfg["embedding"] = dict(cfg["embedding"], revision="aaa")
+        index_mod.build(cfg, FakeEmbedder())
+        cfg["embedding"] = dict(cfg["embedding"], revision="bbb")  # cùng tên model, khác bản đã ghim
+        with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
+            with self.assertRaises(RuntimeError) as cm:
+                Service(cfg)
+        self.assertIn("vskr index", str(cm.exception))
+
+
+class TestEmbedderRevision(unittest.TestCase):
+    """Embedder truyền ``revision`` cho sentence-transformers khi cấu hình có ghim, không truyền khi bỏ trống."""
+
+    def _kwargs(self, ecfg):
+        from vskr.retrieval.embedder import Embedder
+
+        with mock.patch("sentence_transformers.SentenceTransformer") as st:
+            Embedder(ecfg)
+        return st.call_args.kwargs
+
+    def test_pinned_revision_is_passed(self):
+        kwargs = self._kwargs({"model": "BAAI/bge-m3", "revision": "abc123", "device": "cpu"})
+        self.assertEqual(kwargs.get("revision"), "abc123")
+
+    def test_no_revision_keeps_old_behaviour(self):
+        kwargs = self._kwargs({"model": "intfloat/multilingual-e5-small", "device": "cpu"})
+        self.assertNotIn("revision", kwargs)
 
 
 class TestIndexChunkCompatibility(unittest.TestCase):

@@ -9,7 +9,7 @@
   lặp lại được (ROADMAP mục 8, dòng 6).
 
 Gói miễn phí cho Google dùng nội dung gửi lên để cải thiện sản phẩm (trang giá của Google), nên bên gọi chỉ được gửi
-nội dung công khai (ROADMAP mục 2; quy tắc ở ``llm.router``).
+học liệu qua ``access.visibility.shareable_outside`` (ROADMAP mục 2).
 """
 import datetime
 import fcntl

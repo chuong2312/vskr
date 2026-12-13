@@ -47,7 +47,8 @@ class TestAdminVisibility(unittest.TestCase):
                                        headers={"Origin": "http://localhost", "X-CSRF-Token": login.json()["csrf_token"]})
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json(), {"id": "v1", "visibility": "public"})
-                self.assertEqual(json.loads(self.meta_path.read_text(encoding="utf-8"))["visibility"], "public")
+                saved = json.loads(self.meta_path.read_text(encoding="utf-8"))
+                self.assertEqual((saved["visibility"], saved["visibility_set_by"]), ("public", "admin"))
                 last = audit.recent_events(1)[-1]
                 self.assertEqual((last["event"], last["target_id"], last["kind"], last["visibility"]),
                                  ("content.visibility", "v1", "video", "public"))

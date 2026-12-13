@@ -59,6 +59,7 @@ def set_content_visibility(kind: str, item_id: str, payload: VisibilityPayload):
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta = read_json(meta_path)
     meta["visibility"] = payload.visibility
+    meta["visibility_set_by"] = "admin"  # dấu admin đã duyệt: visibility.shareable_outside chỉ tin public có dấu này
     write_json(meta_path, meta)
     service = handlers.runtime.state.get("service")
     if service is not None:

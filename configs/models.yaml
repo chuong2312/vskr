@@ -272,6 +272,19 @@ llm:
   keep_alive: 30s              # nhả RAM/VRAM sớm sau khi trả lời
   timeout_s: 300
 
+# Gemini API (Google), thử nghiệm, TẮT mặc định. Khoá đặt trong .env: GEMINI_API_KEY=... (không ghi ở đây, repo công khai).
+# Gói miễn phí cho Google dùng nội dung gửi lên để cải thiện sản phẩm, nên chỉ gửi nội dung công khai (ROADMAP mục 2).
+gemini:
+  enabled: false
+  base_url: https://generativelanguage.googleapis.com   # host cố định
+  model: gemini-3.8-flash      # có gói miễn phí (trang giá Google, 2026-12-14)
+  temperature: 0.1
+  max_output_tokens: 2048      # tính cả phần suy nghĩ của model
+  thinking_level: low          # để mặc định thì phần suy nghĩ ăn hết maxOutputTokens (thử 2026-12-14)
+  timeout_s: 60
+  daily_budget: 20             # số lần gọi thật tối đa mỗi ngày (giờ Thái Bình Dương); hết thì dùng Ollama
+  cache: true                  # lưu phản hồi ở <data_dir>/gemini/cache, hỏi lại đúng yêu cầu cũ không tốn lượt
+
 audit:
   max_bytes: 5000000         # file audit.jsonl chạm ngưỡng này (byte) thì xoay vòng sang audit.jsonl.1
   keep: 3                    # số bản cũ giữ lại (audit.jsonl.1 ... .3); bản cũ hơn bị xoá

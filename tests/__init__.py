@@ -23,3 +23,7 @@ atexit.register(shutil.rmtree, TEST_DATA_DIR, ignore_errors=True)
 # Cổng 9 (discard) không có dịch vụ nào lắng nghe, nên kết nối bị từ chối ngay.
 OFFLINE_OLLAMA_URL = "http://127.0.0.1:9"
 os.environ["VSKR__LLM__BASE_URL"] = OFFLINE_OLLAMA_URL
+# Gemini cũng vậy: test không bao giờ gọi Google thật, kể cả khi .env có GEMINI_API_KEY.
+os.environ["VSKR__GEMINI__BASE_URL"] = OFFLINE_OLLAMA_URL
+# Chuỗi rỗng (không xoá biến): load_dotenv(override=False) không nạp lại khoá từ .env khi biến đã có.
+os.environ["GEMINI_API_KEY"] = ""

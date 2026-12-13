@@ -52,7 +52,7 @@ từ việc ẩn nút hoặc đường dẫn trong giao diện.
 | `POST` | `/api/my/content/{kind}/{id}/visibility` | Chủ nội dung | Chỉ chuyển `private` hoặc `pending`; admin duyệt sang `public`. |
 | `DELETE` | `/api/my/content/{kind}/{id}` | Chủ nội dung | Chỉ xóa nội dung do danh tính hiện tại tạo. |
 | `GET` | `/api/admin/content` | Admin session | Liệt kê nội dung theo visibility, ưu tiên nội dung chờ duyệt. |
-| `POST` | `/api/admin/content/{kind}/{id}/visibility` | Admin session + CSRF | Duyệt, từ chối hoặc thay đổi visibility; ghi audit. |
+| `POST` | `/api/admin/content/{kind}/{id}/visibility` | Admin session + CSRF | Duyệt, từ chối hoặc thay đổi visibility; ghi audit. Ghi thêm `visibility_set_by: admin` (chủ nội dung đổi thì ghi `owner`); chỉ học liệu `public` không có chủ hoặc có dấu admin này mới được gửi ra dịch vụ ngoài như Gemini (`visibility.shareable_outside`). |
 | `GET` | `/api/library` | Admin session | Có job, trạng thái, URL nguồn, filename và thông tin quản lý; chỉ hiển thị cho admin. Loại đường dẫn filesystem, exception/stack trace và chuỗi lỗi thô. |
 | `POST` | `/api/jobs/{job_id}/retry` | Admin session + CSRF | Chỉ trả ID/trạng thái tác vụ mới; không trả nguồn hoặc đường dẫn trên đĩa. |
 | `DELETE` | `/api/jobs/{job_id}` | Admin session + CSRF | Kết quả xóa tối thiểu; không phản chiếu `_source` hoặc path. |

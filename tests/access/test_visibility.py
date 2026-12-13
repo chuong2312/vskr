@@ -1,6 +1,6 @@
 import unittest
 
-from vskr.access.visibility import is_visible
+from vskr.access.visibility import is_visible, shareable_outside
 
 
 class TestVisibilityMatrix(unittest.TestCase):
@@ -26,6 +26,22 @@ class TestVisibilityMatrix(unittest.TestCase):
     def test_shared_only_guest_scope_excludes_its_own_private_content(self):
         own_private = {"owner_id": "guest-a", "visibility": "private"}
         self.assertFalse(is_visible(own_private, "guest-a", shared_only=True))
+
+
+class TestShareableOutside(unittest.TestCase):
+    def test_only_unowned_or_admin_approved_public(self):
+        cases = [
+            ({"visibility": "public"}, True),  # học liệu admin nạp, không có chủ
+            ({"visibility": "public", "owner_id": "u1"}, False),  # có chủ, public không qua duyệt
+            ({"visibility": "public", "owner_id": "u1", "visibility_set_by": "admin"}, True),
+            ({"visibility": "public", "owner": "u1", "visibility_set_by": "owner"}, False),
+            ({"visibility": "pending", "visibility_set_by": "admin"}, False),
+            ({"visibility": "private"}, False),
+            ({}, False),
+        ]
+        for meta, expected in cases:
+            with self.subTest(meta=meta):
+                self.assertEqual(shareable_outside(meta), expected)
 
 
 if __name__ == "__main__":

@@ -69,6 +69,20 @@ EGRESS_TARGETS = (("169.254.169.254", 80, True), ("10.0.0.1", 80, True), ("192.1
 _BLOCKED_ERRNOS = {errno.EPERM, errno.EACCES, errno.EHOSTUNREACH}
 
 
+def gemini_report(cfg):
+    """Dòng báo Gemini của ``vskr doctor``: bật/tắt, có khoá chưa, số lượt hôm nay. Không gọi Google, không in khoá."""
+    from .llm import gemini
+
+    gcfg = cfg.get("gemini") or {}
+    if not gcfg:
+        return "Gemini      : không có mục gemini trong models.yaml"
+    key = "có khoá" if gemini.api_key() else f"CHƯA có {gemini.API_KEY_ENV} trong .env"
+    state = "bật" if gcfg.get("enabled") else "tắt"
+    usage = gemini.usage_today(cfg)
+    return (f"Gemini      : {state}, {gcfg.get('model')}, {key}, hôm nay đã gọi {usage['used']}/{usage['budget']} lượt"
+            f" (ngày {usage['date']} giờ Thái Bình Dương)")
+
+
 def default_gateway(route_file="/proc/net/route"):
     """IPv4 của gateway mặc định đọc từ /proc/net/route, hoặc None nếu không có."""
     try:
@@ -219,5 +233,6 @@ def main(cfg, gpu_test=False, egress=False):
         print(ollama_report(cfg, [m["name"] for m in r.json().get("models", [])]))
     except Exception:
         print(f"Ollama      : không kết nối được tại {cfg['llm'].get('base_url')} (chưa chạy hoặc chưa cài)")
+    print(gemini_report(cfg))
     if gpu_test:
         _gpu_test(cfg)

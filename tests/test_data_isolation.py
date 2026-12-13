@@ -38,6 +38,13 @@ class TestDataIsolation(unittest.TestCase):
         self.assertEqual(lcfg["base_url"], OFFLINE_OLLAMA_URL)
         self.assertNotIn("11434", ollama_url(lcfg, "/api/chat"))
 
+    def test_suite_never_reaches_the_real_gemini(self):
+        # Khoá trong .env không được lọt vào test, và host Gemini là cổng chết.
+        from vskr.llm import gemini
+
+        self.assertIsNone(gemini.api_key())
+        self.assertEqual(load_config()["gemini"]["base_url"], OFFLINE_OLLAMA_URL)
+
 
 if __name__ == "__main__":
     unittest.main()

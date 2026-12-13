@@ -552,6 +552,7 @@ def request_visibility(kind: str, item_id: str, payload: VisibilityPayload,
     if (meta.get("owner") or meta.get("owner_id")) != (user.get("owner") or user.get("user_id")):
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta["visibility"] = payload.visibility
+    meta["visibility_set_by"] = "owner"
     write_json(meta_path, meta)
     service = handlers.runtime.state.get("service")
     if service is not None:

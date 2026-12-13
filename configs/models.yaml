@@ -286,10 +286,11 @@ gemini:
   cache: true                  # lưu phản hồi ở <data_dir>/gemini/cache, hỏi lại đúng yêu cầu cũ không tốn lượt
   # Bộ chọn đường (llm.router): Ollama trả lời trước; chỉ hỏi Gemini khi Ollama từ chối dù đã tìm được nguồn
   # (vai trò trong escalate_on_refusal_roles) hoặc khi bấm "Hỏi sâu" (deep_roles). Khách không bao giờ kích hoạt.
-  # Chỉ nguồn công khai được gửi; câu hỏi của người hỏi cũng được gửi kèm, nên bỏ "user" nếu không muốn câu hỏi của
-  # người học rời máy.
+  # Chỉ học liệu public không có chủ hoặc admin đã duyệt được gửi (visibility.shareable_outside); câu hỏi của người hỏi
+  # cũng được gửi kèm, nên mặc định chỉ admin. Thêm "user" thì câu hỏi của người học bị Ollama từ chối sẽ rời máy.
+  # Lần gọi Gemini giữ một chỗ hỏi đồng thời (limits.ask_concurrent) tới timeout_s giây.
   num_ctx: 32768               # ngân sách nguồn gửi Gemini (token, ước 2 ký tự/token như qa.context_char_budget)
-  escalate_on_refusal_roles: [admin, user]
+  escalate_on_refusal_roles: [admin]
   deep_roles: [admin]
 
 audit:

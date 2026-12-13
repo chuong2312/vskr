@@ -38,7 +38,7 @@ class TestEscalationReason(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_rules(self):
-        cfg = _cfg(escalate_on_refusal_roles=["admin", "user"], deep_roles=["admin"])
+        cfg = _cfg(escalate_on_refusal_roles=["admin", "user"], deep_roles=["admin"])  # mặc định chỉ admin
         reason = lambda res, hits, role, deep=False: router.escalation_reason(cfg, res, hits, role=role, deep=deep)
         self.assertEqual(reason(REFUSED, HITS, "user"), "local_refused")
         self.assertIsNone(reason(REFUSED, [], "user"))  # cổng min_score chặn: ngoài học liệu
@@ -56,7 +56,7 @@ class TestEscalationReason(unittest.TestCase):
         gcfg = load_config()["gemini"]
         self.assertIs(gcfg["enabled"], False)
         self.assertEqual(gcfg["deep_roles"], ["admin"])
-        self.assertNotIn("guest", gcfg["escalate_on_refusal_roles"])
+        self.assertEqual(gcfg["escalate_on_refusal_roles"], ["admin"])
 
 
 class TestAskGemini(unittest.TestCase):
@@ -75,7 +75,8 @@ class TestAskGemini(unittest.TestCase):
         for text, finish, status in (("Không tìm thấy thông tin này trong video.", "STOP", "refused"),
                                      ("Khoá chính [1] là", "MAX_TOKENS", "truncated"),
                                      ("Khoá chính xác định bản ghi.", "STOP", "no_citation"),
-                                     ("Khoá chính [1], theo [7].", "STOP", "bad_citation")):
+                                     ("Khoá chính [1], theo [7].", "STOP", "bad_citation"),
+                                     ("Khoá chính [1-2].", "STOP", "no_citation")):
             res, info, _ = self._ask(text, finish)
             self.assertIsNone(res, text)
             self.assertEqual(info["status"], status)
@@ -90,7 +91,7 @@ class TestServiceRouting(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.cfg = _cfg()
+        self.cfg = _cfg(escalate_on_refusal_roles=["admin", "user"])
         self.cfg["paths"]["data_dir"] = str(self.tmp)
         self.cfg["chunk"]["min_chars"] = 5
         self.cfg["chunk"]["contextual"] = False
@@ -141,6 +142,26 @@ class TestServiceRouting(unittest.TestCase):
         result, generate = self._ask(gemini_out=_out("x [1]."), admin=True)
         generate.assert_not_called()
         self.assertEqual(result["gemini"]["status"], "not_public")
+
+    def test_owned_public_without_admin_approval_is_not_sent(self):
+        for meta in ({"visibility": "public", "owner_id": "u2"},
+                     {"visibility": "public", "owner_id": "u2", "visibility_set_by": "owner"}):
+            self.service.meta["pub"] = {"video_id": "pub", "title": "T", "duration": 60, "url": "u", **meta}
+            result, generate = self._ask(gemini_out=_out("x [1]."), admin=True)
+            generate.assert_not_called()
+            self.assertEqual(result["gemini"]["status"], "not_public")
+        self.service.meta["pub"]["visibility_set_by"] = "admin"
+        result, generate = self._ask(gemini_out=_out("Khoá chính [1]."), admin=True)
+        self.assertEqual(result["answered_by"], "gemini")
+
+    def test_unexpected_error_keeps_local_answer_without_details(self):
+        self.service.cfg = {**self.service.cfg, "gemini": {k: v for k, v in self.service.cfg["gemini"].items()
+                                                            if k != "num_ctx"}}
+        with self.assertLogs(level="ERROR"):
+            result, _ = self._ask(gemini_out=_out("x [1]."), admin=True)
+        self.assertEqual((result["answered_by"], result["gemini"]["status"], result["gemini"]["error"]),
+                         ("local", "error", "KeyError"))
+        self.assertEqual(result["answer"], REFUSED["answer"])
 
     def test_quota_or_error_keeps_local_answer(self):
         for error, status in ((gemini.QuotaExceeded("hết"), "quota"), (gemini.GeminiError("lỗi"), "error")):

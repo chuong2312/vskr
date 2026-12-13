@@ -6,9 +6,13 @@ Lúc nào hỏi Gemini (``escalation_reason``):
 - ``deep``: người hỏi bấm "Hỏi sâu" (vai trò ở ``gemini.deep_roles``, mặc định chỉ admin).
 Khách không bao giờ kích hoạt Gemini. Câu hỏi theo mốc/khoảng thời gian chưa qua Gemini (chưa đo).
 
-Chỉ nguồn công khai được gửi đi: ``Service`` lọc bằng ``visibility.is_visible(meta, None)``, tức chỉ học liệu có
-``visibility: public`` (thiếu trường này là riêng tư); không còn nguồn công khai nào thì không gọi. Câu trả lời của Gemini phải có trích dẫn và mọi số [n] phải là nguồn có thật, không thì giữ câu
+Chỉ nguồn qua ``visibility.shareable_outside`` được gửi đi (``public`` không có chủ, hoặc admin đã duyệt công khai);
+không còn nguồn nào như vậy thì không gọi. Câu trả lời của Gemini phải có trích dẫn và mọi số [n] phải là nguồn có thật, không thì giữ câu
 trả lời local (ROADMAP mục 2.3, bước 4). Lỗi, hết lượt hay mất mạng cũng giữ câu trả lời local.
+
+Hạn chế đã biết: chỉ kiểm số trích dẫn, chưa kiểm nội dung từng câu với nguồn (bước kiểm ``answer_check`` ở nhánh
+riêng, chưa gộp); câu Gemini diễn đạt kiểu "tài liệu không đề cập… [1]" vẫn được coi là trả lời. Trích dẫn dạng
+"[1-3]" không được đọc (giống ``qa.extract_citations``).
 """
 import re
 

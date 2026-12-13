@@ -15,7 +15,7 @@ from .qa import answer_question, build_time_note
 from .retrieval.retriever import Retriever
 from .retrieval.time_query import code_screen_ranges, parse_time_query
 from .util import fmt_time, source_link
-from .access.visibility import is_visible
+from .access.visibility import is_visible, shareable_outside
 from .llm import gemini, router
 
 
@@ -233,8 +233,9 @@ class Service:
         return metadata
 
     def _ask_gemini(self, question, res, hits, reason, *, term_weights=None):
-        """Hỏi Gemini với các nguồn công khai trong ``hits``; trả ``(res, hits, info)``, giữ kết quả local nếu không được."""
-        public = [hit for hit in hits if is_visible(self._source_metadata(hit["chunk"]), None)]
+        """Hỏi Gemini với các nguồn được gửi ra ngoài trong ``hits`` (``visibility.shareable_outside``); trả
+        ``(res, hits, info)``. Mọi lỗi ở bước này đều giữ kết quả local: câu trả lời đã có không được mất vì Gemini."""
+        public = [hit for hit in hits if shareable_outside(self._source_metadata(hit["chunk"]))]
         info = {"reason": reason}
         if not public:
             info["status"] = "not_public"
@@ -244,9 +245,13 @@ class Service:
         except gemini.QuotaExceeded as exc:
             info.update(status="quota", error=str(exc))
             return res, hits, info
-        except (gemini.GeminiError, ValueError) as exc:
+        except gemini.GeminiError as exc:
             logging.warning("Gemini lỗi, giữ câu trả lời local: %s", exc)
             info.update(status="error", error=str(exc))
+            return res, hits, info
+        except Exception as exc:  # cấu hình thiếu khoá, lỗi ghi file đếm lượt...: chỉ báo tên lỗi, không lộ chi tiết
+            logging.exception("Bộ chọn đường Gemini lỗi, giữ câu trả lời local")
+            info.update(status="error", error=type(exc).__name__)
             return res, hits, info
         info.update(g_info)
         if g_res is None:

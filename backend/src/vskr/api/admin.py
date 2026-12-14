@@ -6,6 +6,7 @@ liệu đều được ghi audit.
 """
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -29,7 +30,11 @@ class VisibilityPayload(BaseModel):
 
 @router.get("/api/admin/content")
 def content():
-    """Mọi video và tài liệu kèm loại chủ sở hữu (khách hoặc mã người học) và trạng thái quyền xem, cho trang duyệt nội dung."""
+    """Mọi video và tài liệu kèm loại chủ sở hữu (khách hoặc mã người học) và trạng thái quyền xem, cho trang duyệt nội dung.
+
+    Thêm thông tin cho thẻ trong hàng chờ: video có thời lượng, nguồn (``upload``/``url``), có file để xem trong trang
+    không và đường dẫn gốc; tài liệu có loại file (đuôi tên file, viết hoa); ``submitted_at`` là lúc chủ gửi duyệt.
+    """
     cfg = load_config()
     result = []
     roots = (("video", data_dir(cfg) / "videos"), ("document", data_dir(cfg) / "documents"))
@@ -42,12 +47,19 @@ def content():
             except (OSError, ValueError):
                 continue
             owner = meta.get("owner") or meta.get("owner_id")
-            result.append({"kind": kind, "id": meta.get("video_id") if kind == "video" else meta.get("document_id"),
-                           "title": meta.get("title"), "owner": ("guest" if str(owner).startswith("g:") else
-                           ("user:" + str(owner).split(":", 1)[-1] if owner else None)),
-                           "visibility": meta.get("visibility", "public" if not owner else "private"),
-                           "review_note": meta.get("review_note"),
-                           "created_at": meta.get("created_at")})
+            item = {"kind": kind, "id": meta.get("video_id") if kind == "video" else meta.get("document_id"),
+                    "title": meta.get("title"), "owner": ("guest" if str(owner).startswith("g:") else
+                    ("user:" + str(owner).split(":", 1)[-1] if owner else None)),
+                    "visibility": meta.get("visibility", "public" if not owner else "private"),
+                    "review_note": meta.get("review_note"),
+                    "created_at": meta.get("created_at"),
+                    "submitted_at": meta.get("submitted_at")}
+            if kind == "video":
+                item.update(duration=meta.get("duration"), source_type=meta.get("source_type"),
+                            has_video_file=bool(meta.get("has_video_file")), url=meta.get("url"))
+            else:
+                item["file_type"] = Path(str(meta.get("filename") or "")).suffix.lstrip(".").upper() or None
+            result.append(item)
     return sorted(result, key=lambda item: item["visibility"] != "pending")
 
 

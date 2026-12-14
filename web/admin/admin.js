@@ -582,25 +582,6 @@ async function refreshVideos(selectVideoId = null) {
   setupPlayer();
 }
 
-/** Hỏi lại trạng thái một tác vụ nạp học liệu cho tới khi xong hoặc lỗi. */
-async function waitForIngest(jobId) {
-  while (true) {
-    const r = await adminFetch(`/api/jobs/${encodeURIComponent(jobId)}`);
-    const job = await r.json();
-    if (!r.ok) throw new Error(job.detail || r.statusText);
-    $("#pipeline-status").textContent = `${job.phase || ""}: ${job.message || "Đang xử lý…"}`;
-    await loadLibrary(false);
-    if (job.status === "error") throw new Error(job.message || "Xử lý nội dung thất bại.");
-    if (job.status === "done") {
-      await refreshVideos(job.video_id);
-      $("#pipeline-status").textContent = `Đã thêm “${job.title || job.video_id || "nội dung"}”. Có thể hỏi đáp ngay.`;
-      await loadLibrary(false);
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-  }
-}
-
 async function showDocumentSection(source) {
   try {
     const r = await adminFetch(source.link);
@@ -613,147 +594,218 @@ async function showDocumentSection(source) {
 }
 
 let libraryItems = [];
-let libraryKindFilter = "all";
-function renderLibraryTable() {
-  const title = $("#library-filter-title")?.value.trim().toLocaleLowerCase("vi") || "";
-  const statusFilter = $("#library-filter-status")?.value || "all";
-  const counts = { all: libraryItems.length, video: libraryItems.filter((x) => x.kind === "video").length, document: libraryItems.filter((x) => x.kind === "document").length };
-  Object.entries(counts).forEach(([key, value]) => { const node = $(`#count-${key}`); if (node) node.textContent = String(value); });
-  const filtered = libraryItems.filter((item) => {
-    const state = item.status?.state || "processing";
-    return (libraryKindFilter === "all" || item.kind === libraryKindFilter)
-      && (statusFilter === "all" || state === statusFilter)
-      && (!title || String(item.title || "").toLocaleLowerCase("vi").includes(title));
-  });
-  const list = $("#library-list");
-  if (!filtered.length) { list.innerHTML = `<p class="library-empty">${libraryItems.length ? "Không có học liệu phù hợp với bộ lọc." : "Chưa có video hoặc tài liệu. Hãy chọn Thêm học liệu để bắt đầu."}</p>`; return; }
-  const rows = filtered.map((item) => {
-    const jobId = item.job_id || (String(item.id).startsWith("job:") ? item.id.slice(4) : "");
-    const status = item.status || {};
-    const extra = item.kind === "document" ? (item.sections ? `${item.sections} mục` : "—") : item.duration ? fmt(item.duration) : "—";
-    const rawStatus = item.visibility ? ({
-      pending: "Chờ duyệt",
-      public: "Công khai",
-      private: "Riêng tư",
-    }[item.visibility] || item.visibility) : (status.label || status.state || "Chưa rõ");
-    const statusText = status.state === "ready" || rawStatus === "Đã chia mục" ? "Sẵn sàng để hỏi" : rawStatus.includes("lập chỉ mục") ? rawStatus.replace("lập chỉ mục", "chuẩn bị nội dung để tìm") : rawStatus;
-    const stateClass = status.state === "ready" || rawStatus === "Đã chia mục" ? "ready" : status.state === "error" ? "error" : "processing";
-    const actions = [];
-    const isJobOnly = String(item.id).startsWith("job:");
-    if (status.state === "error" && jobId) actions.push(`<button class="small-action" data-retry="${esc(jobId)}" type="button">Thử lại</button>`);
-    if (isJobOnly) {
-      if (status.state === "error") actions.push(`<button class="small-action danger" data-delete-job="${esc(jobId)}" type="button">Xóa tác vụ</button>`);
-      else actions.push(`<span class="hint">Đang xử lý</span>`);
-    } else {
-      if (item.visibility === "pending") actions.push(`<button class="small-action" data-visibility="${esc(item.kind)}:${esc(item.id)}:public" type="button">Duyệt công khai</button>`);
-      // Nội dung có chủ: trả lại (hoặc gỡ công khai) phải kèm lý do để người gửi biết vì sao.
-      if (item.visibility !== "private") actions.push(`<button class="small-action" data-visibility="${esc(item.kind)}:${esc(item.id)}:private"${item.owner ? ' data-needs-note="1"' : ""} type="button">${item.visibility === "pending" ? "Trả lại" : "Gỡ công khai"}</button>`);
-      actions.push(`<button class="small-action danger" data-delete="${esc(item.kind)}:${esc(item.id)}" type="button">Xóa</button>`);
-    }
-    return `<article class="library-item"><div class="library-title-cell"><span class="library-thumb" aria-hidden="true">${item.kind === "document" ? "▤" : "▶"}</span><span class="item-text"><span class="item-title">${esc(item.title || "Học liệu chưa có tên")}</span>${item.review_note ? `<small class="review-note">Lý do đã báo người gửi: ${esc(item.review_note)}</small>` : ""}</span></div><span>${item.kind === "document" ? "Tài liệu" : "Video"}</span><span class="state ${stateClass}">${esc(statusText)}</span><span>${esc(extra)}</span><span class="library-actions">${actions.join("")}</span></article>`;
-  }).join("");
-  list.innerHTML = `<div class="library-table-head" aria-hidden="true"><span>Tiêu đề</span><span>Loại</span><span>Trạng thái</span><span>Thời lượng / Số mục</span><span>Thao tác</span></div>${rows}`;
+let moderationFilter = "pending";
+let selectedKey = "";
+const MODERATION_LABELS = { pending: "Chờ duyệt", public: "Công khai", private: "Riêng tư", returned: "Đã trả lại" };
+/** Nhóm lọc của một học liệu: nội dung riêng tư có lý do admin đã ghi là "đã trả lại". */
+function moderationState(item) {
+  if (item.visibility === "private" && item.review_note) return "returned";
+  return ["pending", "public"].includes(item.visibility) ? item.visibility : "private";
 }
-/** Bảng duyệt nội dung: mọi video/tài liệu kèm chủ sở hữu và quyền xem; đổi quyền xem hoặc xoá ngay tại bảng. */
+const itemKey = (item) => `${item.kind}:${item.id}`;
+/** Người gửi hiện bằng 4 ký tự đầu của mã người học, không hiện tên. */
+function ownerLabel(owner) {
+  if (!owner) return "Nội dung có sẵn";
+  if (owner === "guest") return "Khách";
+  return `Người học #${String(owner).replace(/^user:/, "").slice(0, 4)}`;
+}
+const relativeTime = new Intl.RelativeTimeFormat("vi", { numeric: "auto" });
+/** "2 giờ trước", "hôm qua"… (chữ thường, để đứng sau "Gửi"); rỗng nếu không có mốc thời gian hợp lệ. */
+function timeAgo(value) {
+  const at = new Date(value || "").getTime();
+  if (Number.isNaN(at)) return "";
+  const minutes = Math.round((at - Date.now()) / 60000);
+  if (minutes > -1) return "vừa xong";
+  const hours = Math.round(minutes / 60);
+  const text = minutes > -60 ? relativeTime.format(minutes, "minute")
+    : hours > -24 ? relativeTime.format(hours, "hour") : relativeTime.format(Math.round(hours / 24), "day");
+  return text.toLocaleLowerCase("vi");
+}
+function itemFacts(item) {
+  if (item.kind === "document") return [item.file_type ? `Tài liệu ${item.file_type}` : "Tài liệu"];
+  const facts = [item.source_type === "url" ? "Video từ đường dẫn" : "Video tải lên"];
+  if (Number.isFinite(Number(item.duration)) && Number(item.duration) > 0) facts.push(fmt(Number(item.duration)));
+  return facts;
+}
+function updatePendingBadge(count) {
+  const badge = $("#nav-pending-count");
+  badge.hidden = !count;
+  badge.innerHTML = count ? `<span aria-hidden="true">${count}</span><span class="visually-hidden">, ${count} nội dung chờ duyệt</span>` : "";
+}
+function queueCard(item) {
+  const key = itemKey(item);
+  const state = moderationState(item);
+  const when = state === "pending" && item.submitted_at ? `Gửi ${timeAgo(item.submitted_at)}`
+    : state === "returned" ? `Lý do: ${item.review_note}` : "";
+  return `<li><button type="button" class="queue-card" data-select="${esc(key)}"${key === selectedKey ? ' aria-current="true"' : ""}>`
+    + `<strong>${esc(item.title || "Học liệu chưa có tên")}</strong>`
+    + `<span class="queue-facts">${esc([...itemFacts(item), ownerLabel(item.owner)].join(" · "))}</span>`
+    + `${when ? `<span class="queue-when">${esc(when)}</span>` : ""}</button></li>`;
+}
+/** Vẽ lại bộ lọc, hàng chờ và (khi nội dung đang chọn đổi) khung xem xét. */
+function renderLibraryTable() {
+  const query = $("#library-filter-title").value.trim().toLocaleLowerCase("vi");
+  const counts = { pending: 0, public: 0, private: 0, returned: 0 };
+  libraryItems.forEach((item) => { counts[moderationState(item)] += 1; });
+  $("#count-pending").textContent = String(counts.pending);
+  updatePendingBadge(counts.pending);
+  document.querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.filter === moderationFilter)));
+  const visible = libraryItems.filter((item) => moderationState(item) === moderationFilter
+    && (!query || String(item.title || "").toLocaleLowerCase("vi").includes(query)))
+    // Chờ duyệt: gửi mới nhất lên đầu (chưa có mốc gửi thì xuống cuối); các nhóm khác theo tên.
+    .sort((a, b) => (moderationFilter === "pending" ? String(b.submitted_at || "").localeCompare(String(a.submitted_at || "")) : 0)
+      || String(a.title || "").localeCompare(String(b.title || ""), "vi"));
+  if (!visible.some((item) => itemKey(item) === selectedKey)) selectedKey = "";
+  const empty = query ? "Không có học liệu khớp tên đã tìm."
+    : { pending: "Không có nội dung chờ duyệt.", public: "Chưa có nội dung công khai.", private: "Không có nội dung riêng tư.", returned: "Chưa trả lại nội dung nào." }[moderationFilter];
+  $("#library-list").innerHTML = visible.length ? visible.map(queueCard).join("") : `<li class="queue-empty">${esc(empty)}</li>`;
+  renderReviewPanel(visible.find((item) => itemKey(item) === selectedKey));
+}
+/** Khung xem xét: xem trước nội dung, danh sách tự kiểm (không lưu), lý do và nút duyệt/trả lại/gỡ/xoá. */
+function renderReviewPanel(item) {
+  const panel = $("#review-panel");
+  const signature = item ? `${itemKey(item)}|${item.visibility}|${item.review_note || ""}` : "";
+  if (panel.dataset.signature === signature && panel.childElementCount) return;  // giữ video đang phát khi tải lại danh sách
+  panel.dataset.signature = signature;
+  if (!item) { panel.innerHTML = `<p class="review-empty">Chọn một nội dung ở danh sách bên trái để xem và duyệt.</p>`; return; }
+  const state = moderationState(item);
+  const owned = Boolean(item.owner);
+  // Server chỉ phát file của video tải lên (handlers.library.uploaded_video_file); video lấy từ đường dẫn thì mở link gốc.
+  const hasFile = item.kind === "video" && item.source_type === "upload" && Boolean(item.has_video_file);
+  const sourceLink = item.kind === "video" ? VskrUrlSafety.safeHttpUrl(item.url || "") : "";
+  // Server ghi content.view khi admin tải được file video/mục tài liệu chưa công khai (B1); dòng báo chỉ hiện sau khi tải xong.
+  const logged = item.visibility !== "public" && (hasFile || item.kind === "document");
+  const preview = item.kind === "document"
+    ? `<div class="review-doc"><p class="review-doc-title">Mục 1</p><pre id="review-doc-text">Đang tải…</pre></div>`
+    : hasFile
+      ? `<video class="review-video" controls playsinline preload="metadata" src="${esc(VskrUrlSafety.safeSameOriginPath(`/api/videos/${encodeURIComponent(item.id)}/file`))}"></video>`
+      : `<div class="review-video review-video-msg"><p>Video lấy từ đường dẫn, không phát được trong trang.</p>${sourceLink ? `<a href="${esc(sourceLink)}" target="_blank" rel="noopener noreferrer">Mở video gốc</a>` : ""}</div>`;
+  const details = [
+    ["Người gửi", ownerLabel(item.owner)],
+    ["Loại", itemFacts(item).join(" · ")],
+    ...(state === "pending" && item.submitted_at ? [["Gửi duyệt", displayTime(item.submitted_at)]] : []),
+    ...(item.review_note ? [["Lý do đã báo người gửi", item.review_note]] : []),
+  ].map(([term, value]) => `<dt>${esc(term)}</dt><dd>${esc(value)}</dd>`).join("");
+  const checks = item.kind === "video"
+    ? ["Đúng nội dung môn học", "Không có mã số, số điện thoại, tên riêng", "Âm thanh nghe rõ"]
+    : ["Đúng nội dung môn học", "Không có mã số, số điện thoại, tên riêng", "Chữ đọc được"];
+  const needsReason = owned && (state === "pending" || state === "public");
+  const actions = [];
+  if (state === "pending") {
+    actions.push(`<button type="button" class="review-approve" data-review="public"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8"></path></svg>Duyệt công khai</button>`);
+    actions.push(`<button type="button" class="review-return" data-review="private">${owned ? "Trả lại cho người gửi" : "Đưa về riêng tư"}</button>`);
+  } else if (state === "public") {
+    actions.push(`<button type="button" class="review-return" data-review="private">Gỡ công khai</button>`);
+  }
+  panel.innerHTML = `<div class="review-head"><div><h3>${esc(item.title || "Học liệu chưa có tên")}</h3><p>${esc(itemFacts(item).join(" · "))}</p></div><span class="state ${state}">${esc(MODERATION_LABELS[state])}</span></div>`
+    + (logged ? `<p class="review-logged" hidden><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2.5 10S5.5 4.5 10 4.5 17.5 10 17.5 10 14.5 15.5 10 15.5 2.5 10 2.5 10z"></path><circle cx="10" cy="10" r="2.3"></circle></svg>Bạn đang xem nội dung chưa công khai. Việc xem được ghi vào nhật ký.</p>` : "")
+    + `<div class="review-body">${preview}<dl class="review-details">${details}</dl></div>`
+    + (state === "pending" ? `<fieldset class="review-checks"><legend>Kiểm tra trước khi duyệt</legend>${checks.map((text) => `<label><input type="checkbox">${esc(text)}</label>`).join("")}</fieldset>` : "")
+    + (needsReason ? `<div class="review-reason"><label for="review-reason">Lý do gửi người học <span>(bắt buộc khi ${state === "public" ? "gỡ công khai" : "trả lại"})</span></label><textarea id="review-reason" rows="2" maxlength="500" aria-describedby="review-reason-error" placeholder="Ví dụ: phần cuối mất tiếng, bạn tải bản rõ hơn nhé."></textarea><p class="review-reason-error" id="review-reason-error"></p></div>` : "")
+    + `<div class="review-actions">${actions.join("")}${state === "pending" ? `<span class="hint">Chỉ nội dung đã duyệt công khai mới được gửi lên Gemini.</span>` : ""}`
+    + `<button type="button" class="small-action danger review-delete" data-review="delete">Xóa</button></div>`;
+  const showLogged = () => { if (panel.dataset.signature === signature) panel.querySelector(".review-logged")?.removeAttribute("hidden"); };
+  panel.querySelector("video")?.addEventListener("loadedmetadata", showLogged, { once: true });
+  if (item.kind === "document") loadDocumentPreview(item, signature, showLogged);
+}
+async function loadDocumentPreview(item, signature, onLoaded) {
+  const box = $("#review-doc-text");
+  try {
+    const r = await adminFetch(`/api/documents/${encodeURIComponent(item.id)}/sections/1`);
+    const data = await r.json();
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (r.statusText || `HTTP ${r.status}`));
+    if ($("#review-panel").dataset.signature === signature) { box.textContent = data.text || ""; onLoaded(); }
+  } catch (err) {
+    if ($("#review-panel").dataset.signature === signature) box.textContent = `Không tải được nội dung: ${err.message}`;
+  }
+}
+/** Trang kiểm duyệt: mọi video/tài liệu kèm chủ sở hữu và quyền xem. */
 async function loadLibrary(showLoading = true) {
   const list = $("#library-list");
-  if (showLoading) list.innerHTML = `<p class="hint">Đang tải thư viện…</p>`;
+  if (showLoading) list.innerHTML = `<li class="queue-empty">Đang tải học liệu…</li>`;
   try {
     const r = await adminFetch("/api/admin/content");
     const items = await r.json();
     if (!r.ok) throw new Error(items.detail || r.statusText);
-    libraryItems = (Array.isArray(items) ? items : []).map((item) => ({
-      ...item,
-      id: item.id || item.video_id || item.document_id,
-      status: item.status || { state: "ready", label: item.visibility || "ready" },
-    }));
-    $("#welcome-guide").hidden = libraryItems.some((item) => item.status?.state === "ready" || item.status?.label === "Đã chia mục");
+    libraryItems = (Array.isArray(items) ? items : []).map((item) => ({ ...item, id: item.id || item.video_id || item.document_id }));
+    $("#welcome-guide").hidden = libraryItems.length > 0;
     renderLibraryTable();
-  } catch (err) { list.innerHTML = `<p class="err">Không tải được thư viện: ${esc(err.message)}</p>`; }
+  } catch (err) { list.innerHTML = `<li class="queue-empty err">Không tải được học liệu: ${esc(err.message)}</li>`; }
 }
 
-$("#library-list").addEventListener("click", async (e) => {
-  const retry = e.target.closest("[data-retry]");
-  const removeJob = e.target.closest("[data-delete-job]");
-  const remove = e.target.closest("[data-delete]");
-  const visibility = e.target.closest("[data-visibility]");
-  const action = retry || removeJob || remove || visibility;
-  if (action?.disabled) return;
-  if (remove) {
-    const [kind] = remove.dataset.delete.split(":");
-    const title = remove.closest(".library-item")?.querySelector(".item-title")?.textContent || "nội dung này";
-    const kindLabel = kind === "document" ? "tài liệu" : "video";
-    if (!window.confirm(`Xóa ${kindLabel} “${title}” khỏi thư viện và chỉ mục?`)) return;
-  }
-  if (removeJob && !window.confirm("Xóa tác vụ lỗi cùng file nguồn liên quan? Hành động này không thể hoàn tác.")) return;
-  if (action) action.disabled = true;
-  try {
-    let r;
-    if (retry) r = await adminFetch(`/api/jobs/${encodeURIComponent(retry.dataset.retry)}/retry`, { method: "POST" });
-    else if (removeJob) r = await adminFetch(`/api/jobs/${encodeURIComponent(removeJob.dataset.deleteJob)}`, { method: "DELETE" });
-    else if (visibility) {
-      const [kind, id, nextVisibility] = visibility.dataset.visibility.split(":");
-      let note = "";
-      if (visibility.dataset.needsNote) {
-        const answer = window.prompt(`${visibility.textContent.trim()}: ghi lý do (bắt buộc, người gửi sẽ thấy)`, "");
-        if (answer === null) { action.disabled = false; return; }
-        note = answer.trim().slice(0, 500);
-        if (!note) {
-          $("#pipeline-status").textContent = "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại hoặc gỡ công khai.";
-          action.disabled = false;
-          return;
-        }
+$("#library-list").addEventListener("click", (e) => {
+  const card = e.target.closest("[data-select]");
+  if (!card) return;
+  selectedKey = card.dataset.select;
+  renderLibraryTable();
+  $("#review-panel h3")?.setAttribute("tabindex", "-1");
+  // Hàng chờ vừa được vẽ lại: đưa focus về thẻ đang chọn (màn hẹp thì sang tiêu đề khung xem xét nằm bên dưới).
+  if (window.matchMedia("(max-width: 900px)").matches) $("#review-panel h3")?.focus();
+  else $(`#library-list [data-select="${CSS.escape(selectedKey)}"]`)?.focus();
+});
+
+$("#review-panel").addEventListener("click", async (e) => {
+  const action = e.target.closest("[data-review]");
+  const item = libraryItems.find((entry) => itemKey(entry) === selectedKey);
+  if (!action || !item || action.disabled) return;
+  const title = item.title || "nội dung này";
+  const kind = action.dataset.review;
+  let body;
+  if (kind === "delete") {
+    if (!window.confirm(`Xóa ${item.kind === "document" ? "tài liệu" : "video"} “${title}” khỏi thư viện và chỉ mục?`)) return;
+  } else {
+    body = { visibility: kind };
+    const reasonBox = $("#review-reason");
+    if (kind === "private" && reasonBox) {
+      const note = reasonBox.value.trim();
+      if (!note) {
+        $("#review-reason-error").textContent = "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại hoặc gỡ công khai.";
+        reasonBox.setAttribute("aria-invalid", "true");
+        reasonBox.focus();
+        return;
       }
-      r = await adminFetch(`/api/admin/content/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/visibility`, {
+      body.note = note;
+    }
+  }
+  const buttons = [...$("#review-panel").querySelectorAll("[data-review]")];
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    const r = kind === "delete"
+      ? await adminFetch(`/api/${item.kind === "document" ? "documents" : "videos"}/${encodeURIComponent(item.id)}`, { method: "DELETE" })
+      : await adminFetch(`/api/admin/content/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}/visibility`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(note ? { visibility: nextVisibility, note } : { visibility: nextVisibility }),
+        body: JSON.stringify(body),
       });
-    } else if (remove) {
-      const [kind, id] = remove.dataset.delete.split(":");
-      r = await adminFetch(`/api/${kind === "document" ? "documents" : "videos"}/${encodeURIComponent(id)}`, { method: "DELETE" });
-    } else return;
     const data = await r.json();
     // detail của lỗi kiểm tra dữ liệu (FastAPI) là mảng; chỉ hiện khi là chuỗi để không in "[object Object]".
     if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (r.statusText || `HTTP ${r.status}`));
-    if (retry) await waitForIngest(data.job_id);
-    else if (visibility) $("#pipeline-status").textContent = "Đã cập nhật trạng thái kiểm duyệt.";
-    else $("#pipeline-status").textContent = "Đã xóa nội dung.";
-    await loadLibrary();
-    await refreshVideos();
+    $("#pipeline-status").textContent = kind === "delete" ? `Đã xóa “${title}”.`
+      : kind === "public" ? `Đã duyệt công khai “${title}”.`
+        : item.visibility === "public" ? `Đã gỡ công khai “${title}”.` : `Đã trả lại “${title}”.`;
   } catch (err) {
     $("#pipeline-status").textContent = `Thao tác thất bại: ${err.message}`;
-    await loadLibrary();
-    await refreshVideos();
-  } finally {
-    if (action?.isConnected) action.disabled = false;
+    buttons.forEach((button) => { if (button.isConnected) button.disabled = false; });
+    return;
   }
+  await loadLibrary(false);
+  // Nội dung vừa đổi trạng thái rời khỏi bộ lọc: focus sang thẻ đầu hàng chờ, hết thẻ thì sang khung xem xét.
+  ($("#library-list [data-select]") || $("#review-panel")).focus();
+  // Danh sách video của mục Thử hỏi; lỗi ở đây không làm thao tác vừa xong thành thất bại.
+  try { await refreshVideos(); } catch { $("#pipeline-status").textContent += " Chưa cập nhật được danh sách video ở mục Thử hỏi."; }
+});
+$("#review-panel").addEventListener("input", (e) => {
+  if (e.target.id !== "review-reason") return;
+  e.target.removeAttribute("aria-invalid");
+  $("#review-reason-error").textContent = "";
 });
 
 $("#refresh-library").addEventListener("click", () => loadLibrary());
-$("#apply-library-filter").addEventListener("click", renderLibraryTable);
 $("#library-filter-title").addEventListener("input", renderLibraryTable);
-$("#library-filter-status").addEventListener("change", renderLibraryTable);
-document.querySelectorAll("[data-kind]").forEach((button) => button.addEventListener("click", () => {
-  libraryKindFilter = button.dataset.kind;
-  document.querySelectorAll("[data-kind]").forEach((tab) => {
-    const selected = tab === button;
-    tab.setAttribute("aria-selected", String(selected));
-    tab.tabIndex = selected ? 0 : -1;
-  });
-  $("#library-list").setAttribute("aria-labelledby", button.id);
+document.querySelectorAll("[data-filter]").forEach((button) => button.addEventListener("click", () => {
+  moderationFilter = button.dataset.filter;
   renderLibraryTable();
 }));
-document.querySelector(".library-tabs").addEventListener("keydown", (event) => {
-  const tabs = [...document.querySelectorAll("[role=tab][data-kind]")];
-  const currentIndex = tabs.indexOf(document.activeElement);
-  if (currentIndex < 0 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
-    : (currentIndex + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;
-  tabs[nextIndex].focus();
-  tabs[nextIndex].click();
-});
 /** Đổi chuỗi mm:ss, h:mm:ss hoặc số giây (>= 0) sang số giây; trả null nếu rỗng, NaN nếu sai định dạng. */
 function parseAskTimeInput(raw) {
   const text = String(raw ?? "").trim();
@@ -1259,3 +1311,4 @@ $("#graph-path-list").addEventListener("click", (e) => {
 });
 
 loadDashboard();
+loadLibrary(false);  // số nội dung chờ duyệt trên menu, ngay khi mở trang

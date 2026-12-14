@@ -304,7 +304,7 @@ def admin_login_asset(asset_path: str):
 def public_videos(user=Depends(accounts.optional_learner_or_admin)):
     """Danh sách video người gọi được xem; khách chỉ thấy phần dùng chung."""
     return handlers.library.public_videos(owner_id=user.get("owner") or user.get("user_id"),
-                                  shared_only=bool(user.get("guest")))
+                                  shared_only=bool(user.get("guest")), admin=bool(user.get("admin")))
 
 
 @router.get("/api/projects")
@@ -347,7 +347,7 @@ def public_catalog(scope: str | None = Query(default=None),
     if scope is not None:
         raise HTTPException(422, "Phạm vi thư viện không hợp lệ.")
     return handlers.library.public_catalog(owner_id=owner_id, shared_only=bool(user.get("guest")),
-                                   project_id=project_id)
+                                   project_id=project_id, admin=bool(user.get("admin")))
 
 
 @router.post("/api/ingest", status_code=202)
@@ -424,9 +424,12 @@ def public_document_section(document_id: str, section: int, user=Depends(account
     """Nội dung một mục tài liệu, nếu người gọi được phép xem."""
     owner_id = user.get("user_id")
     shared_only = user.get("guest", False)
-    if not handlers.library.indexed_and_visible("document", document_id, owner_id=owner_id, shared_only=shared_only):
+    admin = bool(user.get("admin"))
+    if not handlers.library.indexed_and_visible("document", document_id, owner_id=owner_id, shared_only=shared_only,
+                                                admin=admin):
         raise HTTPException(404, "Không tìm thấy mục tài liệu.")
-    return handlers.library.document_section(document_id, section, owner_id=owner_id, shared_only=shared_only)
+    return handlers.library.document_section(document_id, section, owner_id=owner_id, shared_only=shared_only,
+                                             admin=admin)
 
 
 @router.get("/api/videos/{video_id}/file")
@@ -434,9 +437,11 @@ def public_video_file(video_id: str, user=Depends(accounts.optional_learner_or_a
     """Phát file video đã tải lên, nếu người gọi được phép xem."""
     owner_id = user.get("user_id")
     shared_only = user.get("guest", False)
-    if not handlers.library.indexed_and_visible("video", video_id, owner_id=owner_id, shared_only=shared_only):
+    admin = bool(user.get("admin"))
+    if not handlers.library.indexed_and_visible("video", video_id, owner_id=owner_id, shared_only=shared_only,
+                                                admin=admin):
         raise HTTPException(404, "Không tìm thấy video.")
-    return handlers.library.uploaded_video_file(video_id, owner_id=owner_id, shared_only=shared_only)
+    return handlers.library.uploaded_video_file(video_id, owner_id=owner_id, shared_only=shared_only, admin=admin)
 
 
 @router.get("/api/status")

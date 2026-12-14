@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import data_dir, load_config
 
 _lock = threading.Lock()
+_recent_once: dict[tuple, float] = {}  # (event, kind, target_id) -> lúc ghi gần nhất, cho write_event_once
 
 
 def _rotate(path: Path, keep: int) -> None:
@@ -52,6 +54,26 @@ def write_event(event: str, *, actor: str = "admin", target_id: str | None = Non
                 handle.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
     except OSError:
         logging.exception("Could not append VSKR audit event %s", event)
+
+
+def write_event_once(event: str, *, window_s: float, target_id: str | None = None, kind: str | None = None,
+                     **fields) -> None:
+    """Như ``write_event`` nhưng bỏ qua khi cùng ``event``, ``kind``, ``target_id`` đã ghi trong ``window_s`` giây.
+
+    Dùng cho sự kiện lặp lại theo từng request, ví dụ admin phát một video (trình duyệt gửi nhiều request Range).
+    Bộ nhớ chỉ nằm trong RAM của tiến trình: khởi động lại server thì lần xem kế tiếp được ghi lại.
+    """
+    key = (event, kind, target_id)
+    now = time.monotonic()
+    with _lock:
+        last = _recent_once.get(key)
+        if last is not None and now - last < window_s:
+            return
+        _recent_once[key] = now
+        if len(_recent_once) > 1000:
+            for old_key in [k for k, at in _recent_once.items() if now - at >= window_s]:
+                del _recent_once[old_key]
+    write_event(event, target_id=target_id, kind=kind, **fields)
 
 
 def recent_events(limit: int = 200) -> list[dict]:

@@ -171,23 +171,34 @@ function stopJobPolling() {
   state.jobPollTimer = null;
 }
 
-/** Hỏi lại trạng thái tác vụ của mình khi hộp thoại thêm nội dung đang mở; tác vụ vừa xong thì tải lại thư viện. */
+/** Có cửa sổ nào đang cần trạng thái tác vụ không: hộp thêm nội dung hoặc trang Thư viện. */
+function jobViewsOpen() {
+  return contentDialog.open || libraryDialog.open;
+}
+function stopJobPollingWhenIdle() {
+  if (!jobViewsOpen()) stopJobPolling();
+}
+
+/** Hỏi lại trạng thái tác vụ của mình khi hộp thêm nội dung hoặc trang Thư viện đang mở; tác vụ vừa xong thì tải lại thư viện. */
 async function refreshMyJobs() {
-  if (!contentDialog.open || state.jobPollInFlight) return;
+  if (!jobViewsOpen() || state.jobPollInFlight) return;
   state.jobPollInFlight = true;
   try {
     const jobs = await request("/api/my/jobs");
     if (!Array.isArray(jobs)) throw new Error("Máy chủ trả về trạng thái tác vụ không hợp lệ.");
-    if (!contentDialog.open) return;
+    if (!jobViewsOpen()) return;
     const previousStatuses = new Map(state.jobs.map((job) => [job.job_id, job.status]));
     state.jobs = jobs;
     renderContentJobs();
     renderLibraryBadge();
+    renderLibraryCards();
     const completed = state.jobs.find((job) =>
       job.status === "done" && ["queued", "running"].includes(previousStatuses.get(job.job_id)));
     if (completed) {
       showToast(`${completed.title || "Nội dung"} đã xử lý xong.`);
       await loadLibrary();
+      // Trang Thư viện đang mở ở "Của tôi" thì tải lại để thẻ đang xử lý thành thẻ nội dung.
+      if (libraryDialog.open && libraryDialogScope === "mine") await renderLibraryDialog("mine");
     }
     if (state.jobs.some((job) => job.status === "queued" || job.status === "running")) {
       if (!state.jobPollTimer) state.jobPollTimer = setInterval(refreshMyJobs, 2000);
@@ -364,17 +375,49 @@ async function submitForReview(kind, item, button) {
     if (button.isConnected) { button.disabled = false; button.textContent = label; }
   }
 }
-function libraryRow(kind, item, scope) {
-  const row = make("div", "library-item");
-  const icon = make("span", "library-item-icon", kind === "video" ? "▶" : "▤");
-  icon.setAttribute("aria-hidden", "true");
-  const body = make("span", "library-item-body");
-  body.append(
-    make("strong", "library-item-title", item.title || (kind === "video" ? "Bài giảng" : "Tài liệu")),
-    make("small", "library-item-meta", kind === "video" ? `Video  ·  ${formatTime(item.duration || 0)}` : "Tài liệu"),
-  );
-  if (scope === "mine") {
-    const status = ownStatus(item);
+/** Biểu tượng ở ảnh nhỏ của thẻ Thư viện: chuỗi cố định trong mã, không chứa dữ liệu người dùng. */
+const LIBRARY_ICONS = {
+  video: '<rect x="3" y="5" width="10" height="10" rx="1.5"></rect><path d="M13 9l4-2.5v7L13 11"></path>',
+  document: '<path d="M6 3h6l3 3v11H6zM12 3v3h3M8 10h5M8 13h5"></path>',
+};
+let libraryEntries = [];      // nội dung của tab đang mở, giữ lại để lọc mà không gọi lại máy chủ
+let libraryLoaded = false;    // false khi đang tải, khi lỗi hoặc khi khách mở "Của tôi": lúc đó không vẽ thẻ
+let libraryLoadToken = 0;     // mỗi lần tải một số mới; bản trả về của lần tải cũ bị bỏ
+let libraryKind = "all";
+
+/** Bỏ dấu và chữ hoa, để gõ "chi muc" vẫn tìm ra "Chỉ mục", "de cuong" ra "Đề cương". */
+function foldText(text) {
+  return String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/[đĐ]/g, "d").toLocaleLowerCase("vi");
+}
+function libraryTitle(kind, item) {
+  return item.title || (kind === "video" ? "Bài giảng" : "Tài liệu");
+}
+function libraryThumb(kind, badgeText) {
+  const thumb = make("div", `library-thumb ${kind}`);
+  thumb.innerHTML = `<svg width="34" height="34" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${LIBRARY_ICONS[kind]}</svg>`;
+  if (badgeText) thumb.append(make("span", "library-thumb-badge", badgeText));
+  return thumb;
+}
+/** Nhãn ở góc ảnh nhỏ: thời lượng video; loại file và số mục của tài liệu (máy chủ đếm mục, không đếm trang). */
+function libraryBadge(kind, item) {
+  if (kind === "video") return Number(item.duration) > 0 ? formatTime(item.duration) : "";
+  return [item.file_type, Number(item.sections) > 0 ? `${item.sections} mục` : ""].filter(Boolean).join(" · ");
+}
+/** Dòng phụ "Video · N chương · Tên dự án": chỉ ghi số chương khi video đã được chia chương, tên dự án chỉ biết với dự án của mình. */
+function libraryMeta(kind, item) {
+  const project = (state.projects || []).find((entry) => entry.project_id && entry.project_id === item.project_id);
+  const chapters = kind === "video" && Number(item.chapter_count) > 0 ? `${item.chapter_count} chương` : "";
+  return [kind === "video" ? "Video" : "Tài liệu", chapters, project?.name || ""].filter(Boolean).join(" · ");
+}
+function libraryCard(kind, item, scope) {
+  const status = scope === "mine" ? ownStatus(item) : null;
+  const title = libraryTitle(kind, item);
+  const card = make("article", status === "returned" ? "library-card is-returned" : "library-card");
+  const body = make("div", "library-card-body");
+  body.append(make("h3", "library-item-title", title), make("p", "library-item-meta", libraryMeta(kind, item)));
+  const actions = make("div", "library-card-actions");
+  if (status) {
     body.append(statusPill(status));
     if (status === "returned") {
       const note = make("p", "library-review-note");
@@ -385,46 +428,101 @@ function libraryRow(kind, item, scope) {
       const submit = make("button", "small-button library-submit", status === "returned" ? "Gửi duyệt lại" : "Gửi duyệt công khai");
       submit.type = "button";
       submit.addEventListener("click", () => submitForReview(kind, item, submit));
-      body.append(submit);
+      actions.append(submit);
     }
   }
-  row.append(icon, body);
   if (kind === "video") {
-    const open = make("button", "small-button", "Xem");
+    const open = make("button", "small-button library-open", "Xem");
     open.type = "button";
+    open.setAttribute("aria-label", `Xem ${title}`);
     open.addEventListener("click", () => { libraryDialog.close(); beginConversationWithSource(item); });
-    row.append(open);
+    actions.append(open);
   }
-  return row;
+  if (actions.children.length) body.append(actions);
+  card.append(libraryThumb(kind, libraryBadge(kind, item)), body);
+  return card;
 }
-/** Hộp Thư viện: "Của tôi" theo dự án đang mở, kèm trạng thái duyệt; "Thư viện chung" là mọi nội dung đã công khai.
- * Mọi lần đổi tab (bấm tab, mở hộp, tải lại sau khi gửi duyệt) đều đi qua đây để nhãn tab luôn khớp danh sách. */
+/** Thẻ của nội dung đang chờ hoặc đang xử lý. Máy chủ chỉ báo bước đang chạy, không báo phần trăm,
+ * nên thanh tiến độ không có giá trị (chạy liên tục) thay vì một con số tự đặt. */
+function libraryJobCard(job) {
+  const kind = job.document_id ? "document" : "video";
+  const title = job.title || "Nội dung mới";
+  const card = make("article", "library-card is-processing");
+  const body = make("div", "library-card-body");
+  const progress = make("progress", "library-job-progress");
+  progress.max = 1;
+  progress.setAttribute("aria-label", `Tiến độ xử lý ${title}`);
+  body.append(
+    make("h3", "library-item-title", title),
+    make("p", "library-item-meta", job.message || (job.status === "queued" ? "Đang chờ xử lý…" : "Đang xử lý…")),
+    progress,
+  );
+  card.append(libraryThumb(kind, ""), body);
+  return card;
+}
+/** Tác vụ đang chờ/đang chạy của dự án đang mở, trừ nội dung đã có thẻ (lúc vừa nạp xong chỉ mục). */
+function libraryActiveJobs() {
+  const shown = new Set(libraryEntries.map((entry) => `${entry.kind}:${entry.kind === "video" ? entry.item.video_id : entry.item.document_id}`));
+  return (state.jobs || []).filter((job) => (job.status === "queued" || job.status === "running")
+    && (!job.project_id || job.project_id === state.currentProjectId)
+    && !(job.video_id && shown.has(`video:${job.video_id}`))
+    && !(job.document_id && shown.has(`document:${job.document_id}`)));
+}
+/** Vẽ lại lưới thẻ của tab đang mở theo ô tìm và bộ lọc Video/Tài liệu; không gọi lại máy chủ. */
+function renderLibraryCards() {
+  if (!libraryLoaded) return;
+  const query = foldText($("#library-filter").value).trim();
+  const matches = (kind, title) => (libraryKind === "all" || libraryKind === kind) && (!query || foldText(title).includes(query));
+  const jobs = libraryDialogScope === "mine" ? libraryActiveJobs() : [];
+  const cards = [
+    ...jobs.filter((job) => matches(job.document_id ? "document" : "video", job.title || "Nội dung mới")).map(libraryJobCard),
+    ...libraryEntries.filter((entry) => matches(entry.kind, libraryTitle(entry.kind, entry.item)))
+      .map((entry) => libraryCard(entry.kind, entry.item, libraryDialogScope)),
+  ];
+  const list = $("#library-dialog-list");
+  list.replaceChildren(...cards);
+  if (cards.length) return;
+  const message = libraryEntries.length || jobs.length ? "Không có nội dung khớp bộ lọc."
+    : libraryDialogScope === "mine" ? "Bạn chưa thêm nội dung nào." : "Chưa có nội dung công khai.";
+  list.append(make("p", "muted library-empty", message));
+}
+function setLibraryKind(kind) {
+  libraryKind = kind;
+  document.querySelectorAll(".library-kind[data-library-kind]").forEach((chip) =>
+    chip.setAttribute("aria-pressed", String(chip.dataset.libraryKind === kind)));
+  renderLibraryCards();
+}
+/** Trang Thư viện: "Của tôi" theo dự án đang mở, kèm trạng thái duyệt và nội dung đang xử lý; "Thư viện chung" là mọi nội dung đã công khai.
+ * Mọi lần đổi tab (bấm tab, mở trang, tải lại sau khi gửi duyệt) đều đi qua đây để nhãn tab luôn khớp danh sách. */
 async function renderLibraryDialog(scope = libraryDialogScope) {
   libraryDialogScope = scope;
+  const token = ++libraryLoadToken;
+  libraryLoaded = false;
+  libraryEntries = [];
   document.querySelectorAll(".library-tab[data-library-tab]").forEach((item) =>
-    item.setAttribute("aria-selected", String(item.dataset.libraryTab === scope)));
+    item.setAttribute("aria-pressed", String(item.dataset.libraryTab === scope)));
   const list = $("#library-dialog-list");
   $("#library-dialog-status").textContent = "";
   if (scope === "mine") $("#library-mine-count").textContent = "";  // bỏ số cũ (có thể của dự án khác) trong lúc tải
   if (scope === "mine" && !state.signedIn) {
     // Khách không có danh sách riêng: /api/catalog?scope=mine luôn trả rỗng khi chưa đăng nhập.
-    list.replaceChildren(make("p", "muted", "Đăng nhập để thêm video, tài liệu riêng và gửi admin duyệt công khai."));
+    list.replaceChildren(make("p", "muted library-empty", "Đăng nhập để thêm video, tài liệu riêng và gửi admin duyệt công khai."));
     return;
   }
-  list.replaceChildren(make("p", "muted", "Đang tải thư viện…"));
+  list.replaceChildren(make("p", "muted library-empty", "Đang tải thư viện…"));
   try {
     const query = scope === "mine" ? `scope=mine&project_id=${encodeURIComponent(state.currentProjectId || "")}` : "scope=public";
     const catalog = await request(`/api/catalog?${query}`);
-    if (libraryDialogScope !== scope) return;  // người dùng đã chuyển tab trong lúc chờ
-    const rows = [
-      ...(catalog.videos || []).map((video) => libraryRow("video", video, scope)),
-      ...(catalog.documents || []).map((documentItem) => libraryRow("document", documentItem, scope)),
+    if (token !== libraryLoadToken) return;  // đã có lần tải mới hơn (người dùng chuyển tab hoặc gửi duyệt) trong lúc chờ
+    libraryEntries = [
+      ...(catalog.videos || []).map((item) => ({ kind: "video", item })),
+      ...(catalog.documents || []).map((item) => ({ kind: "document", item })),
     ];
-    if (scope === "mine") $("#library-mine-count").textContent = ` · ${rows.length}`;
-    list.replaceChildren(...rows);
-    if (!rows.length) list.append(make("p", "muted", scope === "mine" ? "Bạn chưa thêm nội dung nào." : "Chưa có nội dung công khai."));
+    libraryLoaded = true;
+    if (scope === "mine") $("#library-mine-count").textContent = ` · ${libraryEntries.length}`;
+    renderLibraryCards();
   } catch (error) {
-    if (libraryDialogScope === scope) list.replaceChildren(make("p", "request-status error", error.message || "Không tải được thư viện."));
+    if (token === libraryLoadToken) list.replaceChildren(make("p", "request-status error", error.message || "Không tải được thư viện."));
   }
 }
 
@@ -1556,6 +1654,7 @@ function setAccountView(session, { preserveCurrentThread = false } = {}) {
   $("#history-section").hidden = !signedIn;
   $("#guest-history-cta").hidden = signedIn;
   $("#guest-add-notice").hidden = signedIn;
+  $("#library-add-content").hidden = !signedIn;  // khách không thêm nội dung riêng (tab "Của tôi" mời đăng nhập)
   // Ô chọn dự án như bản demo: chỉ người đã đăng nhập (khách không thêm nội dung riêng nên không cần dự án).
   const projectSection = $("#project-section");
   if (projectSection) projectSection.hidden = !signedIn;
@@ -2079,18 +2178,23 @@ $("#sidebar-logout").addEventListener("click", () => {
 $("#sidebar-library").addEventListener("click", () => {
   libraryDialog.showModal();
   renderLibraryDialog(state.signedIn ? "mine" : "public");
+  if (state.signedIn) refreshMyJobs();  // thẻ "đang xử lý" và hỏi lại mỗi 2 giây khi còn tác vụ chạy
   closeDrawer({ restoreFocus: false });
 });
 document.querySelectorAll(".library-tab[data-library-tab]").forEach((tab) =>
   tab.addEventListener("click", () => renderLibraryDialog(tab.dataset.libraryTab)));
+document.querySelectorAll(".library-kind[data-library-kind]").forEach((chip) =>
+  chip.addEventListener("click", () => setLibraryKind(chip.dataset.libraryKind)));
+$("#library-filter").addEventListener("input", renderLibraryCards);
+$("#library-add-content").addEventListener("click", () => openContentDialog());
 $("#close-content-dialog").addEventListener("click", () => contentDialog.close());
-contentDialog.addEventListener("close", stopJobPolling);
+contentDialog.addEventListener("close", stopJobPollingWhenIdle);
+libraryDialog.addEventListener("close", stopJobPollingWhenIdle);
 projectDialog.addEventListener("click", (event) => { if (event.target === projectDialog) projectDialog.close(); });
 $("#close-library-dialog").addEventListener("click", () => libraryDialog.close());
 $("#close-conversation-source").addEventListener("click", () => $("#conversation-source-dialog").close());
-for (const dialog of [contentDialog, libraryDialog]) {
-  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
-}
+// Thư viện là trang toàn màn hình, không có nền mờ để bấm ra ngoài: đóng bằng nút × hoặc phím Esc.
+contentDialog.addEventListener("click", (event) => { if (event.target === contentDialog) contentDialog.close(); });
 $("#conversation-source-dialog").addEventListener("click", (event) => {
   if (event.target === $("#conversation-source-dialog")) $("#conversation-source-dialog").close();
 });

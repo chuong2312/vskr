@@ -1,7 +1,33 @@
 # Trạng thái dự án (cập nhật 2026-12-14)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-14): ROADMAP bước 6, nối Gemini (chủ dự án duyệt 2026-12-14 "làm hết": kết nối Gemini → bộ chọn đường local/Gemini → chia chương; chỉ gửi nội dung công khai).**
+**Việc hiện tại (2026-12-14, phiên chiều): làm lại giao diện theo bản demo xanh trời–trắng và chặt quy tắc riêng tư (chủ dự án duyệt kế hoạch: "Bạn cứ làm giống với bản demo là được").** Kế hoạch gồm A1–A4 (giao diện) và B1–B5 (quyền xem, duyệt). Mỗi PR có một agent độc lập review; tác giả không tự review.
+- Đã gộp:
+  - #82 (B1): admin mở được video và mục tài liệu chưa công khai; mỗi lần mở ghi `content.view` vào nhật ký, một lần trong `audit.view_window_s` giây.
+  - #83 (B2): `/api/my/jobs` lọc trước khi cắt; dọn job xong sau `jobs.keep_done_days` ngày.
+  - #84 (A1): màu xanh trời, font Be Vietnam Pro tự host ở `web/shared/fonts/`.
+  - #85 (A2): bố cục máy tính.
+  - #86 + #88 (A3): bố cục điện thoại và sửa theo review.
+  - #87 + #89 (B3): trả lại hoặc gỡ công khai nội dung có chủ phải ghi lý do (`review_note`); chỉ chủ và admin thấy lý do; audit có `has_note`.
+  - #90 (A4): trang "Học liệu" của admin thành trang kiểm duyệt (bộ lọc theo trạng thái, hàng chờ, khung xem xét, ô lý do), số chờ duyệt ở menu. `/api/admin/content` thêm thời lượng, nguồn, loại file và `submitted_at`; chủ gửi duyệt thì ghi `submitted_at`. Bản sửa theo review độc lập đã vào trước khi gộp.
+  - #91 (B4): hộp Thư viện của người học hiện trạng thái duyệt, lý do admin trả lại, nút gửi duyệt. "Thư viện chung" không lọc theo dự án.
+- Chờ gộp, theo đúng thứ tự (ba PR nối nhau vì cùng sửa số phiên bản PWA):
+  1. #92: bản sửa theo review của #91 (giữ đúng tab khi tải chồng và khi gửi duyệt xong; khách được mời đăng nhập; PWA v35/r18).
+  2. #94 (B5, chủ dự án: "làm cho nó giống với demo đi"):
+     - route `GET /api/videos/{id}/outline` (quyền như file video);
+     - ba tab Chương / Lời giảng / Chữ trên màn hình ở khung video;
+     - "Chương tự động" ở trang kiểm duyệt của admin;
+     - bật lại ô chọn "Dự án" (ẩn từ fe21c07, 2026-11-16);
+     - PWA v36/r19.
+     Chữ màn hình lấy đúng phần chữ mà chỉ mục dùng (`index.screen_sources`). Tab Chương còn trống cho tới khi chạy `vskr chapters --video <id> --llm ollama` (chưa video nào có `chapters.json`).
+  3. #95: trang Thư viện theo bản demo Library (lưới thẻ, ô tìm không dấu, bộ lọc Video/Tài liệu, thẻ nội dung đang xử lý, khung "Ai xem được"). `/api/catalog` thêm `chapter_count` và `file_type`. PWA v37/r20.
+  Cả ba đã qua review độc lập.
+- Còn tồn, ngoài phạm vi: các nút tab trong `role="tablist"` ở hộp Thêm nội dung và hộp chọn nguồn chưa có `role="tab"` và chưa đi được bằng phím mũi tên (tab của Thư viện và khung video đã đổi sang nút bật/tắt `aria-pressed`).
+- Viền ô nhập giữ màu demo (#d6e8f5), độ tương phản dưới 3:1 (chủ dự án chọn làm giống demo).
+- Chờ chủ dự án trả lời: email tác giả hiện trong commit của repo công khai.
+- Lưu ý quy trình: ba lần bản sửa theo review được đẩy lên sau khi PR đã gộp (#86 → #88, #87 → #89, #91 → #92). Từ nay trong mô tả PR ghi rõ "đang chờ review độc lập" cho tới khi bản sửa đã đẩy.
+
+**Việc trước (2026-12-14, phiên sáng): ROADMAP bước 6, nối Gemini (chủ dự án duyệt 2026-12-14 "làm hết": kết nối Gemini → bộ chọn đường local/Gemini → chia chương; chỉ gửi nội dung công khai).**
 - PR 1 `feat/gemini-client`: `llm/gemini.py` gọi `generateContent` qua HTTP, khoá `GEMINI_API_KEY` trong `.env` (khoá của dự án ở gói miễn phí, xem trong AI Studio), `gemini.daily_budget` lượt/ngày, cache phản hồi, dòng báo trong `vskr doctor`. Mặc định tắt. Thử một lần gọi thật 2026-12-14 với `gemini-3.8-flash`: trả lời được, nhưng phần suy nghĩ tính vào `maxOutputTokens` nên phải đặt `thinking_level: low`.
 - PR 2 `feat/gemini-router` (trên PR 1): `llm/router.py` + `Service.ask(deep=...)`, `answered_by` trong response, ô "Hỏi sâu" ở màn Thử hỏi, ghi chú "do Gemini trả lời" ở trang người học. Chỉ gửi học liệu qua `visibility.shareable_outside` (public không có chủ hoặc admin đã duyệt; học liệu thật 2026-12-14: 1 video public không chủ, 1 video có chủ đang public chưa có dấu duyệt, 1 private). Mặc định chỉ admin kích hoạt (câu hỏi cũng được gửi đi). PR #79 sửa lỗi video người học tải lên bị ghi public ngay. Chưa đo chất lượng; bước kiểm câu trả lời (`feat/answer-verify`) chưa áp cho câu của Gemini.
 - PR 3 `feat/chapters` (#81; PR 1 #78, PR 2 #80 và #79 đã gộp 2026-12-14) đã có code (`pipeline/chapters.py`, `vskr chapters`, `scripts/eval/eval_chapters.py`; chưa nối vào ingest), chờ chủ dự án đánh dấu chương 2–3 video theo định dạng `scripts/eval/chapters-gold.example.jsonl` (lưu ở `data/eval/chapters-gold.jsonl`) để đo. Lệnh đo: `vskr chapters --video <id> --llm ollama --out-stem chapters.ollama`, `vskr chapters --video <id> --method texttiling --out-stem chapters.texttiling` (thêm bản `--llm gemini` khi video công khai và đã bật Gemini), rồi `python scripts/eval/eval_chapters.py --stems chapters.ollama,chapters.texttiling`.

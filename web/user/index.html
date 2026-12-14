@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/shared/fonts.css">
   <link rel="stylesheet" href="/shared/tokens.css">
-  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r18">
+  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r19">
   <title>VSKR — Hỏi đáp bài giảng</title>
 </head>
 <body>
@@ -142,6 +142,15 @@
             <div class="timeline-heading"><h3>Vị trí nguồn trong video</h3><span id="timeline-range" class="muted"></span></div>
             <div id="timeline" class="timeline" aria-label="Mốc thời gian của nguồn trả lời"></div>
             <p id="timeline-empty" class="timeline-empty">Mốc nguồn sẽ hiện ở đây sau khi bạn đặt câu hỏi.</p>
+            <section id="video-outline" class="video-outline" aria-label="Nội dung video">
+              <div class="outline-tabs" role="group" aria-label="Xem nội dung video theo">
+                <button class="outline-tab" type="button" data-outline-tab="chapters" aria-pressed="true">Chương</button>
+                <button class="outline-tab" type="button" data-outline-tab="transcript" aria-pressed="false">Lời giảng</button>
+                <button class="outline-tab" type="button" data-outline-tab="screen" aria-pressed="false">Chữ trên màn hình</button>
+              </div>
+              <p id="outline-status" class="outline-status" role="status" aria-live="polite"></p>
+              <ol id="outline-list" class="outline-list" aria-label="Chương"></ol>
+            </section>
             <button id="ask-current-segment" class="small-button ask-segment-button" type="button">Hỏi về đoạn đang xem</button>
           </div>
         </section>
@@ -311,6 +320,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/user/assets/app.js?v=chat-shell-r18"></script>
+  <script type="module" src="/user/assets/app.js?v=chat-shell-r19"></script>
 </body>
 </html>

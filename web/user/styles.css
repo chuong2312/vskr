@@ -955,3 +955,23 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
   .library-status.returned { background:#7f1d1d; color:#fecaca; }
   .library-visibility-help { background:#081726; }
 }
+
+/* B5 (2026-12-14): tab Chương / Lời giảng / Chữ trên màn hình ở khung video, như bản demo (nút dạng phân đoạn).
+   Màu nền lấy từ token nên chế độ tối tự đổi theo. */
+.video-outline { display:flex; flex-direction:column; gap:8px; margin-top:16px; }
+.outline-tabs { display:flex; gap:4px; padding:4px; border-radius:12px; background:var(--canvas); }
+.outline-tab { flex:1; min-height:36px; padding:0 6px; border:0; border-radius:9px; background:transparent; color:var(--muted); font-size:.8rem; cursor:pointer; }
+.outline-tab[aria-pressed="true"] { background:var(--surface); color:var(--brand-hover); font-weight:600; box-shadow:0 1px 3px #0b254014; }
+.outline-tab:focus-visible { outline:2px solid var(--brand); outline-offset:1px; }
+.outline-status { margin:0; color:var(--muted); font-size:.8rem; }
+.outline-status:empty { display:none; }
+.outline-list { position:relative; display:flex; flex-direction:column; gap:2px; max-height:min(46vh, 420px); margin:0; padding:0; overflow-y:auto; list-style:none; overscroll-behavior:contain; }
+.outline-list:empty { display:none; }
+.outline-item { display:flex; align-items:flex-start; gap:12px; width:100%; padding:8px 10px; border:0; border-radius:10px; background:transparent; color:var(--ink); font-size:.86rem; line-height:1.45; text-align:left; cursor:pointer; }
+.outline-item:hover { background:var(--canvas); }
+.outline-item:focus-visible { outline:2px solid var(--brand); outline-offset:-2px; }
+.outline-item[aria-current="true"] { background:var(--soft); color:var(--brand-hover); font-weight:600; }
+.outline-time { flex:none; width:48px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.outline-item[aria-current="true"] .outline-time { color:inherit; }
+.outline-text { min-width:0; white-space:pre-line; overflow-wrap:anywhere; }
+.outline-code { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:.78rem; white-space:pre-wrap; }

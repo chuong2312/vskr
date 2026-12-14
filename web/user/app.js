@@ -323,44 +323,98 @@ function openContentDialog() {
   const selected = document.querySelector(".content-tab[data-content-tab][aria-selected='true']")?.dataset.contentTab || "link";
   $(`#content-${selected === "link" ? "video-url" : selected === "upload" ? "video-file" : "document-file"}`).focus();
 }
+/** Trạng thái duyệt của nội dung của chính người xem (catalog chỉ trả visibility/review_note cho chủ). */
+const OWN_STATUS = {
+  public: { label: "Công khai · admin đã duyệt", icon: '<circle cx="10" cy="10" r="6.5"></circle><path d="M3.5 10h13M10 3.5c2 2 2 11 0 13M10 3.5c-2 2-2 11 0 13"></path>' },
+  pending: { label: "Chờ duyệt · đợi admin xem", icon: '<circle cx="10" cy="10" r="6.5"></circle><path d="M10 6.5V10l2.5 1.5"></path>' },
+  returned: { label: "Chưa được duyệt · đã về riêng tư", icon: '<path d="M5 5l10 10M15 5 5 15"></path>' },
+  private: { label: "Riêng tư", icon: '<rect x="5" y="9" width="10" height="7.5" rx="1.5"></rect><path d="M7 9V7a3 3 0 0 1 6 0v2"></path>' },
+};
+function ownStatus(item) {
+  if (item.visibility === "private" && item.review_note) return "returned";
+  return OWN_STATUS[item.visibility] ? item.visibility : "private";
+}
+function statusPill(status) {
+  const pill = make("span", `library-status ${status}`);
+  // Biểu tượng là chuỗi cố định trong mã, không chứa dữ liệu người dùng.
+  pill.innerHTML = `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">${OWN_STATUS[status].icon}</svg>`;
+  pill.append(OWN_STATUS[status].label);
+  return pill;
+}
+/** Gửi một nội dung riêng tư (hoặc bị trả lại) cho admin duyệt công khai, rồi tải lại danh sách. */
+async function submitForReview(kind, item, button) {
+  const status = $("#library-dialog-status");
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Đang gửi…";
+  status.className = "request-status";
+  try {
+    const id = kind === "video" ? item.video_id : item.document_id;
+    await request(`/api/my/content/${kind}/${encodeURIComponent(id)}/visibility`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visibility: "pending" }),
+    });
+    await renderLibraryDialog("mine");
+    status.textContent = `Đã gửi “${item.title || "nội dung"}” cho admin duyệt.`;
+  } catch (error) {
+    status.className = "request-status error";
+    status.textContent = error.message || "Không gửi được. Hãy thử lại.";
+    if (button.isConnected) { button.disabled = false; button.textContent = label; }
+  }
+}
+function libraryRow(kind, item, scope) {
+  const row = make("div", "library-item");
+  const icon = make("span", "library-item-icon", kind === "video" ? "▶" : "▤");
+  icon.setAttribute("aria-hidden", "true");
+  const body = make("span", "library-item-body");
+  body.append(
+    make("strong", "library-item-title", item.title || (kind === "video" ? "Bài giảng" : "Tài liệu")),
+    make("small", "library-item-meta", kind === "video" ? `Video  ·  ${formatTime(item.duration || 0)}` : "Tài liệu"),
+  );
+  if (scope === "mine") {
+    const status = ownStatus(item);
+    body.append(statusPill(status));
+    if (status === "returned") {
+      const note = make("p", "library-review-note");
+      note.append(make("strong", "", "Lý do của admin: "), item.review_note);
+      body.append(note);
+    }
+    if (status === "private" || status === "returned") {
+      const submit = make("button", "small-button library-submit", status === "returned" ? "Gửi duyệt lại" : "Gửi duyệt công khai");
+      submit.type = "button";
+      submit.addEventListener("click", () => submitForReview(kind, item, submit));
+      body.append(submit);
+    }
+  }
+  row.append(icon, body);
+  if (kind === "video") {
+    const open = make("button", "small-button", "Xem");
+    open.type = "button";
+    open.addEventListener("click", () => { libraryDialog.close(); beginConversationWithSource(item); });
+    row.append(open);
+  }
+  return row;
+}
+/** Hộp Thư viện: "Của tôi" theo dự án đang mở, kèm trạng thái duyệt; "Thư viện chung" là mọi nội dung đã công khai. */
 async function renderLibraryDialog(scope = libraryDialogScope) {
   libraryDialogScope = scope;
   const list = $("#library-dialog-list");
-  list.replaceChildren();
-  list.append(make("p", "muted", "Đang tải thư viện…"));
+  list.replaceChildren(make("p", "muted", "Đang tải thư viện…"));
+  $("#library-dialog-status").textContent = "";
   try {
-    const catalog = await request(`/api/catalog?scope=${encodeURIComponent(scope)}&project_id=${encodeURIComponent(state.currentProjectId || "")}`);
-    list.replaceChildren();
-    for (const video of catalog.videos || []) {
-    const item = make("div", "library-item");
-    const icon = make("span", "library-item-icon", "▶");
-    icon.setAttribute("aria-hidden", "true");
-    const details = make("span");
-    details.append(
-      make("strong", "library-item-title", video.title || "Bài giảng"),
-      make("small", "library-item-meta", `${formatTime(video.duration || 0)}  ·  ${scope === "mine" ? "Riêng tư" : "Công khai"}`),
-    );
-    const button = make("button", "small-button", "Xem");
-    button.type = "button";
-    button.addEventListener("click", () => { libraryDialog.close(); beginConversationWithSource(video); });
-    item.append(icon, details, button);
-      list.append(item);
-    }
-    for (const documentItem of catalog.documents || []) {
-    const item = make("div", "library-item");
-    const icon = make("span", "library-item-icon", "▤");
-    icon.setAttribute("aria-hidden", "true");
-    const details = make("span");
-    details.append(
-      make("strong", "library-item-title", documentItem.title || "Tài liệu"),
-      make("small", "library-item-meta", `Tài liệu  ·  ${scope === "mine" ? "Riêng tư" : "Công khai"}`),
-    );
-    item.append(icon, details);
-      list.append(item);
-    }
-    if (!list.children.length) list.append(make("p", "muted", "Chưa có nội dung trong thư viện."));
+    const query = scope === "mine" ? `scope=mine&project_id=${encodeURIComponent(state.currentProjectId || "")}` : "scope=public";
+    const catalog = await request(`/api/catalog?${query}`);
+    if (libraryDialogScope !== scope) return;  // người dùng đã chuyển tab trong lúc chờ
+    const rows = [
+      ...(catalog.videos || []).map((video) => libraryRow("video", video, scope)),
+      ...(catalog.documents || []).map((documentItem) => libraryRow("document", documentItem, scope)),
+    ];
+    if (scope === "mine") $("#library-mine-count").textContent = ` · ${rows.length}`;
+    list.replaceChildren(...rows);
+    if (!rows.length) list.append(make("p", "muted", scope === "mine" ? "Bạn chưa thêm nội dung nào." : "Chưa có nội dung công khai."));
   } catch (error) {
-    list.replaceChildren(make("p", "request-status error", error.message || "Không tải được thư viện."));
+    if (libraryDialogScope === scope) list.replaceChildren(make("p", "request-status error", error.message || "Không tải được thư viện."));
   }
 }
 
@@ -1923,6 +1977,8 @@ $("#sidebar-logout").addEventListener("click", () => {
 });
 $("#sidebar-library").addEventListener("click", () => {
   libraryDialog.showModal();
+  document.querySelectorAll(".library-tab[data-library-tab]").forEach((item) =>
+    item.setAttribute("aria-selected", String(item.dataset.libraryTab === "mine")));
   renderLibraryDialog("mine");
   closeDrawer({ restoreFocus: false });
 });

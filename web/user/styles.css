@@ -925,3 +925,33 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
   .privacy-note { display:none; }
   .study-panel { padding-bottom:0; }
 }
+
+/* B4 (2026-12-14): hộp Thư viện hiện trạng thái duyệt nội dung của tôi, lý do admin trả lại và nút gửi duyệt (theo bản demo Library). */
+.library-dialog .dialog-heading { align-items:flex-start; }
+.dialog-subtitle { margin:2px 0 0; color:var(--muted); font-size:.8rem; }
+.library-dialog .library-item { align-items:start; }
+.library-item-body { display:flex; flex-direction:column; align-items:flex-start; gap:5px; min-width:0; }
+.library-item-title { overflow-wrap:anywhere; }
+.library-item-meta { margin-top:0; }
+.library-status { display:inline-flex; align-items:center; gap:5px; padding:2px 9px; border-radius:12px; background:var(--soft); color:var(--ink); font-size:.72rem; font-weight:600; }
+.library-status svg { flex:none; }
+.library-status.public { background:#dcfce7; color:#14532d; }
+.library-status.pending { background:#fff4db; color:#8a4b00; }
+.library-status.returned { background:#fee2e2; color:#7f1d1d; }
+.library-review-note { margin:0; color:var(--ink); font-size:.76rem; line-height:1.45; overflow-wrap:anywhere; }
+.library-dialog .library-submit { min-height:36px; border-color:var(--brand); color:var(--brand); }
+.library-dialog .library-submit:disabled { opacity:.6; cursor:default; }
+#library-dialog-status:empty { display:none; }
+#library-dialog-status { margin:0 0 10px; }
+.library-visibility-help { margin-top:14px; padding:10px 12px; border-radius:12px; background:var(--canvas); font-size:.78rem; }
+.library-visibility-help summary { min-height:28px; color:var(--ink); font-weight:600; cursor:pointer; }
+.library-visibility-help dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 12px; margin:8px 0; }
+.library-visibility-help dt { font-weight:600; }
+.library-visibility-help dd { margin:0; color:var(--muted); }
+.library-visibility-help p { margin:0; color:var(--muted); }
+@media (prefers-color-scheme: dark) {
+  .library-status.public { background:#14532d; color:#bbf7d0; }
+  .library-status.pending { background:#3a2f12; color:#f3d68a; }
+  .library-status.returned { background:#7f1d1d; color:#fecaca; }
+  .library-visibility-help { background:#081726; }
+}

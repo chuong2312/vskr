@@ -18,6 +18,7 @@ from ...retrieval.index import load_meta
 from ...pipeline.ingest import resolve_source
 from ...time_range import SummaryCache
 from ...util import is_youtube_host, read_json
+from ...access import audit
 from ...access.visibility import is_visible
 from .runtime import _index_build_lock, _init_service, _jobs, _jobs_lock, state
 from .jobs import _forget_jobs, _rebuild_index
@@ -205,8 +206,18 @@ def delete_document(document_id: str):
     return {"deleted": document_id, "already_absent": False, "ready": state["service"] is not None}
 
 
-def document_section(document_id: str, section: int, owner_id=None, *, shared_only=False):
-    """Nội dung một mục tài liệu nếu người xem được phép thấy; không thì 404, không tiết lộ tài liệu có tồn tại hay không."""
+def _log_admin_view(cfg, meta, kind: str, item_id: str, admin: bool) -> None:
+    """Admin mở học liệu chưa công khai (riêng tư hoặc chờ duyệt) thì ghi ``content.view`` vào audit.
+
+    Một video được phát bằng nhiều request Range, nên mỗi mục chỉ ghi một lần trong ``audit.view_window_s`` giây.
+    """
+    if admin and not is_visible(meta, None):
+        audit.write_event_once("content.view", window_s=float(cfg["audit"]["view_window_s"]),
+                               target_id=item_id, kind=kind)
+
+
+def document_section(document_id: str, section: int, owner_id=None, *, shared_only=False, admin=False):
+    """Nội dung một mục tài liệu nếu người xem được phép thấy (admin thấy hết); không thì 404, không tiết lộ tài liệu có tồn tại hay không."""
     cfg = load_config()
     root = (data_dir(cfg) / "documents").resolve()
     doc_dir = (root / document_id).resolve()
@@ -216,17 +227,18 @@ def document_section(document_id: str, section: int, owner_id=None, *, shared_on
     if not meta_path.is_file() or not sections_path.is_file():
         raise HTTPException(404, "Không tìm thấy tài liệu.")
     meta = read_json(meta_path)
-    if not _meta_is_visible(meta, owner_id, shared_only=shared_only):
+    if not _meta_is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
         raise HTTPException(404, "Không tìm thấy mục tài liệu.")
     chunks = read_json(sections_path).get("chunks", [])
     match = next((c for c in chunks if c.get("section") == section), None)
     if match is None:
         raise HTTPException(404, "Không tìm thấy mục tài liệu.")
+    _log_admin_view(cfg, meta, "document", document_id, admin)
     return {"document_id": document_id, "title": meta.get("title"), "section": section, "text": match["text"]}
 
 
-def uploaded_video_file(video_id: str, owner_id=None, *, shared_only=False):
-    """File video đã tải lên nếu người xem được phép thấy; không thì 404."""
+def uploaded_video_file(video_id: str, owner_id=None, *, shared_only=False, admin=False):
+    """File video đã tải lên nếu người xem được phép thấy (admin thấy hết); không thì 404."""
     cfg = load_config()
     video_root = videos_dir(cfg).resolve()
     vdir = video_dir(cfg, video_id)
@@ -236,23 +248,24 @@ def uploaded_video_file(video_id: str, owner_id=None, *, shared_only=False):
     if not meta_path.is_file():
         raise HTTPException(404, "Không tìm thấy video.")
     meta = read_json(meta_path)
-    if not _meta_is_visible(meta, owner_id, shared_only=shared_only):
+    if not _meta_is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
         raise HTTPException(404, "Không tìm thấy video.")
     if meta.get("source_type") != "upload" or not meta.get("has_video_file"):
         raise HTTPException(404, "Video này không có file upload để phát trực tiếp.")
     source_path = resolve_source(vdir, meta)
     if source_path is None or not source_path.resolve().is_relative_to(vdir.resolve()):
         raise HTTPException(404, "File video không còn trên máy.")
+    _log_admin_view(cfg, meta, "video", video_id, admin)
     media_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
     return FileResponse(source_path, media_type=media_type)
 
 
-def _meta_is_visible(meta, owner_id=None, *, shared_only=False):
-    return is_visible(meta, owner_id, shared_only=shared_only)
+def _meta_is_visible(meta, owner_id=None, *, shared_only=False, admin=False):
+    return is_visible(meta, owner_id, shared_only=shared_only, admin=admin)
 
 
-def indexed_and_visible(kind: str, source_id: str, owner_id=None, *, shared_only=False) -> bool:
-    """Học liệu (``kind`` là "video" hoặc "document") đã có trong chỉ mục và người xem được phép thấy.
+def indexed_and_visible(kind: str, source_id: str, owner_id=None, *, shared_only=False, admin=False) -> bool:
+    """Học liệu (``kind`` là "video" hoặc "document") đã có trong chỉ mục và người xem được phép thấy (admin thấy hết).
 
     Metadata cũ chưa ghi chủ sở hữu thì lấy ``owner_id`` từ đoạn đã lập chỉ mục.
     """
@@ -265,7 +278,7 @@ def indexed_and_visible(kind: str, source_id: str, owner_id=None, *, shared_only
     return any(
         chunk.get(id_key) == source_id
         and _meta_is_visible(item if has_owner else {**item, "owner_id": chunk.get("owner_id")},
-                             owner_id, shared_only=shared_only)
+                             owner_id, shared_only=shared_only, admin=admin)
         for chunk in service.index.chunks
     )
 
@@ -287,8 +300,8 @@ def source_is_visible(source_type: str, source_id: str | None, owner_id=None, *,
                 and indexed_and_visible("document", source_id, owner_id, shared_only=shared_only))
 
 
-def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project_id=None):
-    """Video người xem được thấy, kèm link phát (file tải lên, YouTube hoặc URL gốc đã làm sạch); lọc theo chủ sở hữu hoặc project nếu cần."""
+def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project_id=None, admin=False):
+    """Video người xem được thấy (admin thấy hết), kèm link phát (file tải lên, YouTube hoặc URL gốc đã làm sạch); lọc theo chủ sở hữu hoặc project nếu cần."""
     if state["service"] is None:
         _init_service()
     service = state["service"]
@@ -309,7 +322,7 @@ def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project
         visibility_meta = meta if (meta.get("owner") or meta.get("owner_id")) else {
             **meta, "owner_id": item_owner,
         }
-        if not _meta_is_visible(visibility_meta, owner_id, shared_only=shared_only):
+        if not _meta_is_visible(visibility_meta, owner_id, shared_only=shared_only, admin=admin):
             continue
         item_project = meta.get("project_id")
         if project_id and item_owner and item_project != project_id:
@@ -336,10 +349,10 @@ def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project
     return result
 
 
-def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, project_id=None):
+def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, project_id=None, admin=False):
     """Thư viện cho app người học: video và tài liệu người xem được thấy, cùng bộ lọc như ``public_videos``."""
     videos = public_videos(owner_id=owner_id, shared_only=shared_only, owned_only=owned_only,
-                           project_id=project_id)
+                           project_id=project_id, admin=admin)
     cfg = load_config()
     from ...pipeline.documents import list_documents
 
@@ -360,7 +373,7 @@ def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, projec
         visibility_meta = item if (item.get("owner") or item.get("owner_id")) else {
             **item, "owner_id": item_owner,
         }
-        if not _meta_is_visible(visibility_meta, owner_id, shared_only=shared_only):
+        if not _meta_is_visible(visibility_meta, owner_id, shared_only=shared_only, admin=admin):
             continue
         item_project = item.get("project_id")
         if project_id and item_owner and item_project != project_id:

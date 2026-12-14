@@ -167,15 +167,20 @@ class Service:
             limit = min(limit, int(self.cfg["limits"]["guest"]["time_max_windows"]))
         return limit
 
-    def _range_too_long(self, window, n_windows, mode, t0, guest=False):
-        """Kết quả khi khoảng cần quá số phần cho phép: không gọi LLM, chỉ nhắc người học thu hẹp khoảng."""
+    def _range_too_long(self, window, n_windows, mode, t0, guest=False, overview=False):
+        """Kết quả khi khoảng cần quá số phần cho phép: không gọi LLM, chỉ nhắc người học thu hẹp khoảng.
+
+        ``overview``: khoảng là cả video do câu tổng quan (không phải khoảng người học hỏi), dùng câu nhắc riêng.
+        """
         start, end, _ = window
+        message = time_range.overview_too_long_message if overview else time_range.too_long_message
         return {
-            "answer": time_range.too_long_message(start, end, n_windows, self._max_windows(guest), guest=guest),
+            "answer": message(start, end, n_windows, self._max_windows(guest), guest=guest),
             "found": False, "cited": False, "no_sources": False, "notice": True, "sources": [],
             "matched_concepts": [], "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": {"start": start, "end": end},
-            "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "windows": n_windows, "calls": 0},
+            "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "windows": n_windows, "calls": 0,
+                       **({"route": "overview"} if overview else {})},
         }
 
     def _range_llm_cfg(self):
@@ -322,6 +327,7 @@ class Service:
         retriever = self.retriever
         if retriever is None:
             retriever = Retriever(self.index, self.embedder, self.cfg["retrieval"])
+        caller_allowed = None if allowed_sources is None else set(allowed_sources)  # trước khi lọc quyền xem
         visible_sources = set()
         for chunk in self.index.chunks:
             source_id = chunk.get("video_id") or chunk.get("document_id")
@@ -345,10 +351,13 @@ class Service:
         if (window is None and self.cfg["retrieval"].get("overview_route", False)
                 and time_from is None and is_overview_question(question)):
             # Câu tổng quan không có mốc thời gian: coi cả video là một khoảng, đi đường theo khoảng sẵn có.
-            if not time_video_id:
+            if time_video_id:
+                window = self._overview_window(question, time_video_id)
+                overview = window is not None
+            elif project_id is not None or caller_allowed is None or len(caller_allowed) != 1:
+                # Hỏi trên cả thư viện hoặc cả dự án (không chọn đúng một nguồn): cần chọn một video.
                 return self._overview_need_video(mode, t0)
-            window = self._overview_window(question, time_video_id)
-            overview = window is not None
+            # Chọn đúng một tài liệu: giữ tìm kiếm thường.
         note = None
         answer_lcfg = self.cfg["llm"]
         plan = None
@@ -369,7 +378,7 @@ class Service:
                                             int(self.cfg["retrieval"]["time_max_code_ranges"]))
             plan = self._plan_range(time_video_id, start, end, allowed_sources)
             if plan is not None and len(plan) > self._max_windows(guest):
-                return self._range_too_long(window, len(plan), mode, t0, guest=guest)
+                return self._range_too_long(window, len(plan), mode, t0, guest=guest, overview=overview)
             if plan is not None and len(plan) == 1:
                 # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
                 complete_note = build_time_note(start, end, ranges, complete=True)

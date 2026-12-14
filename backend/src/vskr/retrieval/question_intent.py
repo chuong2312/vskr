@@ -18,7 +18,8 @@ def fold(text: str) -> str:
 # Cụm báo hiệu câu tổng quan (đã bỏ dấu). Không đứng một mình "chinh"/"phan": phải đi cùng cụm cố định.
 _OVERVIEW_PHRASES = re.compile(
     r"\b(?:"
-    r"tom tat|tong quan|y chinh|noi dung chinh|diem chinh|"
+    r"tom tat|tom luoc|tong quan|tong ket|y chinh|noi dung chinh|diem chinh|chu de chinh|chu de gi|"
+    r"nhung gi da hoc|dieu quan trong nhat|"
     r"(?:bai giang|video|bai hoc|buoi hoc|bai) (?:nay )?(?:noi|hoc|day|trinh bay) (?:ve )?(?:nhung )?(?:gi|nao)|"
     r"theo tung phan|cac phan chinh|khai niem quan trong nhat"
     r")\b"
@@ -27,16 +28,16 @@ _OVERVIEW_PHRASES = re.compile(
 # Từ đệm thường đi kèm câu tổng quan. Còn từ nào ngoài danh sách này (sau khi bỏ cụm tổng quan) nghĩa là người hỏi
 # nêu chủ đề cụ thể ("phần nói về B-tree", "thuật toán Dijkstra") nên không phải câu tổng quan.
 _FILLER_PHRASES = re.compile(
-    r"\b(?:la gi|nhu the nao|the nao|bai giang|bai hoc|buoi hoc|noi dung|toan bo|tat ca|vui long|ngan gon|"
+    r"\b(?:la gi|nhu the nao|the nao|tai lieu|bai giang|bai hoc|buoi hoc|noi dung|toan bo|tat ca|vui long|ngan gon|"
     r"giai thich|cho (?:minh|toi|em)|giup (?:minh|toi|em)|hay)\b"
 )
 _FILLER_WORDS = {
     "la", "gi", "cua", "nay", "video", "bai", "trong", "cho", "minh", "toi", "em", "ban", "giup", "hay", "xin",
     "ngan", "gon", "chi", "tiet", "nhanh", "mot", "nhung", "nao", "vay", "a", "nhe", "di", "duoc", "khong", "co",
-    "va", "ve", "toan", "bo", "cac", "tung", "phan",
+    "va", "ve", "voi", "toan", "bo", "cac", "tung", "phan",
 }
 # "ve"/"phan"/"cac"/"tung" chỉ được bỏ khi đứng cạnh nhau như "về các phần": xem ``_has_specific_topic``.
-_GENERIC_ADJACENT = re.compile(r"\b(?:ve (?:cac )?(?:phan|noi dung|video|bai giang|bai)|phan nay)\b")
+_GENERIC_ADJACENT = re.compile(r"\b(?:ve (?:cac )?(?:phan|noi dung|video|tai lieu|bai giang|bai hoc|buoi hoc|bai)|phan nay)\b")
 
 
 def _has_specific_topic(folded: str) -> bool:

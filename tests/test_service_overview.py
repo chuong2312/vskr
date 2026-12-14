@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.test_integration import FakeEmbedder
+from vskr import time_range
 from vskr.config import load_config, video_dir
 from vskr.retrieval import index as index_mod
 from vskr.service import Service
@@ -105,10 +106,116 @@ class TestOverviewRoute(unittest.TestCase):
             self.assertIsNone(result["time_window"])
             self.assertNotIn("route", result["timing"])
 
+    def test_single_document_scope_keeps_normal_search(self):
+        result, _, by_time, plain = self._ask("Tóm tắt tài liệu này", allowed_sources={"doc-1"})
+        plain.assert_called_once()
+        by_time.assert_not_called()
+        self.assertNotIn("notice", result)
+        self.assertNotIn("route", result["timing"])
+
+    def test_library_and_project_scope_get_the_choose_video_notice(self):
+        for kwargs in ({}, {"allowed_sources": {"pub", "doc-1"}}, {"project_id": "p1"}):
+            result, llm_called, _, plain = self._ask(OVERVIEW, **kwargs)
+            self.assertFalse(llm_called, kwargs)
+            plain.assert_not_called()
+            self.assertTrue(result["notice"], kwargs)
+
     def test_specific_topic_summary_is_not_routed(self):
         _, _, by_time, plain = self._ask("Tóm tắt phần nói về B-tree", time_video_id="pub")
         by_time.assert_not_called()
         plain.assert_called_once()
+
+
+class TestOverviewMapReduce(unittest.TestCase):
+    """Đường map_reduce với câu tổng quan (num_ctx nhỏ để cả video cần nhiều phần)."""
+
+    DURATION = 1000
+    SMALL_CTX = 2000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.cfg = load_config()
+        cls.cfg["paths"]["data_dir"] = str(cls.tmp)
+        cls.cfg["chunk"]["min_chars"] = 5
+        cls.cfg["chunk"]["code_text_method"] = "diff"
+        cls.cfg["knowledge_graph"]["extract_relations"] = False
+        cls.cfg["retrieval"]["rerank"]["enabled"] = False
+        cls.cfg["retrieval"]["time_range_mode"] = "map_reduce"
+        cls.cfg["retrieval"]["time_max_windows"] = 40
+        cls.cfg["retrieval"]["time_answer_budget_ctx"] = cls.SMALL_CTX
+        cls.cfg["llm"]["num_ctx"] = cls.SMALL_CTX
+        cls.cfg["retrieval"]["overview_route"] = True
+        for vid, extra in (("pub", {"visibility": "public"}), ("priv", {"owner_id": "bob", "visibility": "private"})):
+            vdir = video_dir(cls.cfg, vid)
+            write_json(vdir / "meta.json", {"video_id": vid, "title": vid, "duration": cls.DURATION, "url": "u", **extra})
+            write_json(vdir / "transcript.json", {"segments": [
+                {"start": t, "end": t + 10, "text": f"{vid} giảng chủ đề số{t // 10} " + "cơ sở dữ liệu " * 12}
+                for t in range(0, cls.DURATION, 10)]})
+        index_mod.build(cls.cfg, FakeEmbedder())
+        with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
+            cls.service = Service(cls.cfg)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
+        self.saved_guest = self.cfg["limits"]["guest"]["time_max_windows"]
+        self.addCleanup(self.cfg["limits"]["guest"].__setitem__, "time_max_windows", self.saved_guest)
+        self.map_calls, self.reduce_calls = [], []
+
+    def _fake_llm(self, lcfg, messages):
+        if messages[0]["content"].startswith("Bạn tóm tắt"):
+            self.map_calls.append(messages)
+            return "Giảng viên giải thích truy vấn."
+        self.reduce_calls.append(messages)
+        count = messages[1]["content"].count("<source id=")
+        return "Tổng quan " + " ".join(f"[{i}]" for i in range(1, count + 1))
+
+    def _ask(self, question, **kwargs):
+        kwargs.setdefault("owner_id", "alice")
+        kwargs.setdefault("time_video_id", "pub")
+        with mock.patch("vskr.qa.call_ollama", side_effect=self._fake_llm):
+            return self.service.ask(question, mode="hybrid", **kwargs)
+
+    def test_overview_runs_map_per_window_then_reduce_once(self):
+        hits = self.service.retriever.range_chunks("pub", 0.0, float(self.DURATION), allowed_sources={"pub"})
+        windows = time_range.plan_windows([h["chunk"] for h in hits], self.SMALL_CTX)
+        self.assertGreater(len(windows), 3)
+        result = self._ask(OVERVIEW)
+        self.assertEqual(len(self.map_calls), len(windows))
+        self.assertEqual(len(self.reduce_calls), 1)
+        self.assertEqual(result["timing"]["route"], "overview")
+        self.assertEqual(result["timing"]["windows"], len(windows))
+        self.assertEqual([s["start"] for s in result["sources"]], [w.start for w in windows])
+
+    def test_visibility_mask_is_passed_through_on_overview_path(self):
+        retriever = self.service.retriever
+        with mock.patch.object(retriever, "range_chunks", wraps=retriever.range_chunks) as spy:
+            self._ask(OVERVIEW, owner_id="alice")
+        self.assertEqual(spy.call_args.kwargs["allowed_sources"], {"pub"})  # video riêng của bob bị che
+        result = self._ask(OVERVIEW, time_video_id="priv", owner_id="alice")  # alice không được xem video này
+        self.assertEqual(result["sources"], [])
+
+    def test_guest_cap_on_overview_uses_overview_wording(self):
+        self.cfg["limits"]["guest"]["time_max_windows"] = 1
+        result = self._ask(OVERVIEW, guest=True)
+        self.assertTrue(result["notice"])
+        self.assertEqual(self.map_calls, [])
+        self.assertIn("Video này dài", result["answer"])
+        self.assertIn("Tóm tắt từ 0:00 đến", result["answer"])
+        self.assertIn("đăng nhập", result["answer"])
+        self.assertNotIn("Khoảng thời gian bạn hỏi", result["answer"])
+        self.assertEqual(result["timing"]["route"], "overview")
+
+    def test_guest_cap_on_real_range_keeps_range_wording(self):
+        self.cfg["limits"]["guest"]["time_max_windows"] = 1
+        result = self._ask("Tóm tắt nội dung chính từ 0:00 đến 15:00", guest=True)
+        self.assertTrue(result["notice"])
+        self.assertIn("Khoảng thời gian bạn hỏi", result["answer"])
+        self.assertNotIn("route", result["timing"])
 
 
 if __name__ == "__main__":

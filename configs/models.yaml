@@ -217,7 +217,8 @@ retrieval:
   # tóm tắt cả video (như hỏi khoảng 0:00 đến hết video) thay vì tìm top-5 đoạn. Đo 2026-12-14: câu tổng quan trên một video
   # chỉ qua top-5 thì qwen3.5:9b từ chối khoảng một nửa số lần dù qua ngưỡng xếp hạng lại; hỏi kèm khoảng trả lời 2/2.
   # Đã biết từ 2026-12-07 (DECISIONS: bỏ luật prompt cho câu tổng quan; đây là định tuyến, không đổi prompt). Chưa chọn video
-  # thì trả câu nhắc chọn video, không gọi LLM. Tắt = hành vi cũ.
+  # thì trả câu nhắc chọn video, không gọi LLM (chọn đúng một tài liệu thì tìm kiếm thường). Như mọi câu hỏi theo khoảng,
+  # câu tổng quan không được chuyển lên Gemini khi Ollama từ chối. Tắt = hành vi cũ.
   overview_route: false
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)

@@ -84,20 +84,27 @@ const status = () => nodes["#outline-status"].textContent;
   out.chaptersEmpty = { tab: pressed(), items: items(), status: status() };
   api.choose("screen");
   out.screen = { items: items(), label: list().attrs["aria-label"] };
-  // Đã bấm tab thì giữ tab đó khi đổi video.
+  // Mở lại đúng video đang xem thì giữ tab đã bấm; đổi video thì về mặc định (có chương thì "Chương").
+  await api.loadOutline({ video_id: "v-loi" });
+  out.sameVideoTab = pressed();
   await api.loadOutline({ video_id: "v-chuong" });
-  out.keptTab = pressed();
-  api.choose("transcript");
+  out.switchedTab = pressed();
+  // Đã bấm "Chương" rồi mở video chưa có chương: mở "Lời giảng", không phải câu "chưa được chia chương".
+  api.choose("chapters");
+  await api.loadOutline({ video_id: "v-loi" });
+  out.afterChaptersChosen = pressed();
 
   // Bấm một câu thì tua video tới mốc đó.
-  await api.loadOutline({ video_id: "v-loi" });
   list().querySelectorAll(".outline-item")[1].listeners.click();
   out.jumps = jumps.slice();
+  // Danh sách nằm cách đầu khung 200 px, cao 50 px, mỗi dòng 30 px: cuộn theo vị trí của dòng trong danh sách.
+  list().offsetTop = 200; list().clientHeight = 50;
   now = 7; api.highlightOutline();
   out.highlightAt7 = items().map((i) => i.current);
+  out.scrollAt7 = Math.round(list().scrollTop);
   now = 13; api.highlightOutline();
   out.highlightAt13 = items().map((i) => i.current);
-  out.scrollTop = list().scrollTop;
+  out.scrollAt13 = Math.round(list().scrollTop);
 
   // Hai video mở liên tiếp: bản trả về muộn của video đầu không được đè video sau.
   const before = calls.length;
@@ -151,13 +158,19 @@ class TestUserVideoOutline(unittest.TestCase):
         self.assertEqual((slide["tag"], slide["text"], slide["textIsString"]), ("span", "<img src=x onerror=alert(1)>", True))
         self.assertEqual((code["tag"], code["cls"], code["text"]), ("code", "outline-text outline-code", "SELECT *\nFROM t;"))
 
-    def test_chosen_tab_is_kept_when_switching_video(self):
-        self.assertEqual(self.out["keptTab"], ["screen"])
+    def test_chosen_tab_is_kept_for_the_same_video_and_reset_for_another(self):
+        self.assertEqual(self.out["sameVideoTab"], ["screen"])
+        self.assertEqual(self.out["switchedTab"], ["chapters"])
+        self.assertEqual(self.out["afterChaptersChosen"], ["transcript"])
 
     def test_click_seeks_and_current_line_is_highlighted(self):
         self.assertEqual(self.out["jumps"], [6])
         self.assertEqual(self.out["highlightAt7"], [None, "true", None])
         self.assertEqual(self.out["highlightAt13"], [None, None, "true"])
+
+    def test_list_scrolls_to_the_current_line(self):
+        # Dòng 2 (offsetTop 30) và dòng 3 (offsetTop 60) nằm dưới mép khung cao 50 px: cuộn tới cách mép trên 1/3 khung.
+        self.assertEqual((self.out["scrollAt7"], self.out["scrollAt13"]), (13, 43))
 
     def test_late_answer_for_previous_video_does_not_overwrite(self):
         self.assertEqual(self.out["loading"], "Đang tải nội dung video…")

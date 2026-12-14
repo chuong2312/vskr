@@ -168,6 +168,18 @@ class TestVideoOutline(unittest.TestCase):
             self.assertEqual(client.get("/api/videos/rieng/outline").status_code, 200)
         self.assertEqual([(event["kind"], event["target_id"]) for event in self.views()], [("video", "cho")])
 
+    def test_handler_refuses_on_its_own(self):
+        """Lớp kiểm thứ hai: gọi thẳng hàm xử lý (không qua route và chỉ mục) vẫn từ chối người không được xem."""
+        from fastapi import HTTPException
+
+        for item_id, kwargs in (("rieng", {"owner_id": "u-khac"}), ("cho", {"owner_id": None, "shared_only": True}),
+                                ("rieng", {"owner_id": "u-chu", "shared_only": True})):
+            with self.subTest(item=item_id, **kwargs), self.assertRaises(HTTPException) as ctx:
+                handlers.library.video_outline(item_id, **kwargs)
+            self.assertEqual(ctx.exception.status_code, 404)
+        self.assertEqual(handlers.library.video_outline("rieng", owner_id="u-chu")["video_id"], "rieng")
+        self.assertEqual(self.views(), [])
+
     def test_refused_requests_are_not_audited(self):
         with self.client_as(OTHER) as client:
             self.assertEqual(client.get("/api/videos/cho/outline").status_code, 404)

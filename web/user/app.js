@@ -698,12 +698,13 @@ const OUTLINE_TABS = {
   screen: { label: "Chữ trên màn hình", key: "screen_text", empty: "Chưa đọc được chữ trên màn hình của video này." },
 };
 const outlineCache = new Map();
-let outlineTabChosen = null;  // tab người dùng đã bấm; chưa bấm thì mở "Chương" nếu có, không thì "Lời giảng"
+let outlineTabChosen = null;  // tab người dùng đã bấm cho video đang mở; đổi video thì về mặc định: "Chương" nếu có, không thì "Lời giảng"
 let outlineVideoId = null;
 let outlineCurrentIndex = -1;
 
 async function loadOutline(video) {
   const videoId = video?.video_id;
+  if (videoId !== outlineVideoId) outlineTabChosen = null;
   outlineVideoId = videoId || null;
   outlineCurrentIndex = -1;
   if (!videoId) return;
@@ -767,7 +768,7 @@ function highlightOutline() {
   if (!current) return;
   current.setAttribute("aria-current", "true");
   if (list.matches(":hover") || list.contains(document.activeElement)) return;
-  const top = current.offsetTop - list.offsetTop;
+  const top = current.offsetTop;  // .outline-list có position:relative nên offsetTop tính từ đầu danh sách
   if (top < list.scrollTop || top + current.offsetHeight > list.scrollTop + list.clientHeight) {
     list.scrollTop = Math.max(0, top - list.clientHeight / 3);
   }
@@ -1535,6 +1536,8 @@ async function loadLearnerSession() {
 function setAccountView(session, { preserveCurrentThread = false } = {}) {
   const signedIn = Boolean(session?.user_id);
   const lostSession = state.signedIn && !signedIn;
+  // Đổi người xem thì bỏ nội dung video đã tải (quyền xem khác nhau).
+  if (signedIn !== state.signedIn) outlineCache.clear();
   state.signedIn = signedIn;
   state.uploadLimits = session?.limits || null;
   applyQuestionLimit(session?.limits?.max_question_chars);

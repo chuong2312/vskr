@@ -247,7 +247,7 @@ class TestIngestVisualSteps(unittest.TestCase):
 class TestIngestJobOrder(unittest.TestCase):
     """Thứ tự cả job: quét cảnh, frame, OCR, ASR, VLM, slide, chỉ mục."""
 
-    def _run_job(self, temp_dir, ocr=True, vlm=True, has_video=True, fail_step=None, frames_error=None):
+    def _run_job(self, temp_dir, ocr=True, vlm=True, has_video=True, fail_step=None, frames_error=None, lock=None):
         from vskr.access import audit
         from vskr.api import handlers
         from vskr.api.handlers import job_store
@@ -293,6 +293,7 @@ class TestIngestJobOrder(unittest.TestCase):
                 mock.patch.object(handlers.jobs, "_rebuild_index", side_effect=lambda *a, **k: calls.append("index")), \
                 mock.patch.object(handlers.jobs, "_init_service", side_effect=fake_init_service), \
                 mock.patch.object(handlers.jobs, "_update_job", side_effect=fake_update), \
+                mock.patch.object(handlers.jobs, "_gpu_model_lock", lock or handlers.jobs._gpu_model_lock), \
                 mock.patch.object(audit, "write_event"), mock.patch.object(job_store, "save_job"), \
                 mock.patch.dict(handlers.runtime.state, {"service": None, "error": None}), \
                 mock.patch.dict(handlers.runtime._jobs, {"job1": {"job_id": "job1", "status": "queued"}}), \
@@ -306,6 +307,16 @@ class TestIngestJobOrder(unittest.TestCase):
             calls, phases = self._run_job(temp_dir)
         self.assertEqual(calls, ["scenes", "frames", "ocr", "asr", "vlm", "index"])
         self.assertEqual(phases, ["ingest", "scenes", "frames", "ocr", "asr", "vlm", "index", "reload", "done"])
+
+    def test_every_gpu_step_of_a_job_takes_the_batch_class(self):
+        from tests.api.test_gpu_lock import SpyLock
+
+        spy = SpyLock()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            calls, _ = self._run_job(temp_dir, lock=spy)
+        self.assertEqual(calls, ["scenes", "frames", "ocr", "asr", "vlm", "index"])
+        # OCR, ASR (cả video) và VLM: ba lần xin khoá, đều ở lớp nền
+        self.assertEqual(spy.priorities, ["batch"] * 3)
 
     def test_ocr_failure_still_runs_asr(self):
         with tempfile.TemporaryDirectory() as temp_dir:

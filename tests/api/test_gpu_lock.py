@@ -1,6 +1,8 @@
 """Khoá GPU có ưu tiên: thứ tự cấp, hết hạn, chống đói, và việc câu hỏi/job xin đúng lớp."""
+import json
 import tempfile
 import threading
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -10,6 +12,18 @@ from vskr.api.handlers import gpu_lock
 from vskr.api.handlers.gpu_lock import BATCH, INTERACTIVE, PriorityGpuLock
 
 WAIT = 2.0  # giây tối đa chờ một sự kiện; test chỉ dùng Event nên thường xong ngay
+
+
+class SpyLock(PriorityGpuLock):
+    """Khoá thật nhưng ghi lại lớp ưu tiên của mỗi lần xin."""
+
+    def __init__(self, burst=5):
+        super().__init__(burst)
+        self.priorities = []
+
+    def acquire(self, blocking=True, timeout=-1, priority=BATCH):
+        self.priorities.append(priority)
+        return super().acquire(blocking, timeout, priority)
 
 
 class Harness:
@@ -228,28 +242,42 @@ class TestUsersOfTheLock(unittest.TestCase):
             view.acquire(timeout=0)
         self.assertEqual(spy, [INTERACTIVE])
 
-    def test_job_steps_acquire_as_batch(self):
-        priorities = []
+    def _video_cfg(self, temp_dir, **extra):
+        vdir = Path(temp_dir) / "videos" / "vid1"
+        vdir.mkdir(parents=True)
+        (vdir / "meta.json").write_text(json.dumps({"has_video_file": True}), encoding="utf-8")
+        return {"paths": {"data_dir": temp_dir}, "slide_change": {"method": "diff"}, **extra}
 
-        class SpyLock(PriorityGpuLock):
-            def acquire(self, blocking=True, timeout=-1, priority=BATCH):
-                priorities.append(priority)
-                return super().acquire(blocking, timeout, priority)
-
-        spy = SpyLock(5)
+    def test_vlm_step_acquires_as_batch(self):
+        spy = SpyLock()
         with tempfile.TemporaryDirectory() as temp_dir:
-            from pathlib import Path
-            import json
-
-            vdir = Path(temp_dir) / "videos" / "vid1"
-            vdir.mkdir(parents=True)
-            (vdir / "meta.json").write_text(json.dumps({"has_video_file": True}), encoding="utf-8")
-            cfg = {"paths": {"data_dir": temp_dir}, "ocr": {"enabled": False}, "vlm": {"enabled": True},
-                   "slide_change": {"method": "diff"}}
+            cfg = self._video_cfg(temp_dir, ocr={"enabled": False}, vlm={"enabled": True})
             with mock.patch.object(handlers.jobs, "_gpu_model_lock", spy), \
                     mock.patch("vskr.pipeline.steps.run_step"):
                 handlers.jobs._run_vlm_step(cfg, "job1", "vid1", [], True)
-        self.assertEqual(priorities, [BATCH])
+        self.assertEqual(spy.priorities, [BATCH])
+
+    def test_ocr_step_acquires_as_batch(self):
+        spy = SpyLock()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cfg = self._video_cfg(temp_dir, ocr={"enabled": True}, vlm={"enabled": False})
+            with mock.patch.object(handlers.jobs, "_gpu_model_lock", spy), \
+                    mock.patch("vskr.pipeline.frames.run"), mock.patch("vskr.pipeline.steps.run_step"):
+                handlers.jobs._run_frame_ocr_steps(cfg, "job1", "vid1", [])
+        self.assertEqual(spy.priorities, [BATCH])
+
+    def test_slide_steps_acquire_as_batch(self):
+        spy = SpyLock()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cfg = self._video_cfg(temp_dir, code_text={"ingest": True})
+            with mock.patch.object(handlers.jobs, "_gpu_model_lock", spy), \
+                    mock.patch("vskr.pipeline.slide_change.run"), \
+                    mock.patch("vskr.pipeline.slide_ocr.run_methods"):
+                handlers.jobs._run_slide_steps(cfg, "job1", "vid1", [])
+        # slide_ocr, slide_classify, code_text; bước dò slide chỉ dùng CPU nên không xin khoá
+        self.assertEqual(spy.priorities, [BATCH, BATCH, BATCH])
+
+    # Bước ASR (cả video) được kiểm ở tests/pipeline/test_ocr_pipeline.py::TestIngestJobOrder.
 
 
 if __name__ == "__main__":

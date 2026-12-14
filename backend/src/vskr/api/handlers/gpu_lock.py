@@ -10,6 +10,7 @@ lớp người chờ (flow control theo ưu tiên, kiểu hàng đợi tương t
 Khi khoá được nhả, người chờ ``interactive`` được phục vụ trước (FIFO trong lớp); ``batch`` chỉ được khi không còn
 ``interactive`` nào chờ. Chống đói: sau ``burst`` lần cấp liên tiếp cho ``interactive`` trong lúc có ``batch`` đang chờ,
 lần cấp kế tiếp thuộc về ``batch``. Khoá không giữ lại được: ai giữ khoá cũng có thể gọi ``release()`` (giống ``Lock``).
+``acquire(blocking=False)`` trả ``False`` khi còn người đang xếp hàng, kể cả lúc khoá vừa rảnh (người chờ đã có lượt trước).
 """
 import threading
 import time

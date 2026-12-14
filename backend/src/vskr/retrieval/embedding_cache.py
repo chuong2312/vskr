@@ -7,6 +7,9 @@ chỉ mục (``vector_cache.npz``), chỉ giữ khoá của các đoạn hiện 
 """
 import hashlib
 import json
+import os
+import tempfile
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -20,9 +23,18 @@ def text_key(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _library_version():
+    """Bản sentence-transformers đã cài ("" nếu không có): nâng thư viện thì nhúng lại một lần."""
+    try:
+        return metadata.version("sentence-transformers")
+    except metadata.PackageNotFoundError:
+        return ""
+
+
 def namespace(ecfg):
-    """Mọi thứ trong cấu hình nhúng làm đổi vector passage (không gồm ``batch_size``, ``device``)."""
+    """Mọi thứ làm đổi vector passage: cấu hình nhúng (không gồm ``batch_size``, ``device``) và bản thư viện."""
     return {
+        "sentence_transformers": _library_version(),
         "version": CACHE_VERSION,
         "model": ecfg.get("model"),
         "revision": ecfg.get("revision") or "",
@@ -54,7 +66,10 @@ def load(path, ns):
 
 
 def save(path, ns, keys, vectors):
-    """Ghi cache cho đúng các khoá đã cho (bỏ trùng), ghi qua file tạm rồi đổi tên."""
+    """Ghi cache cho đúng các khoá đã cho (bỏ trùng): file tạm tên riêng cùng thư mục, fsync rồi đổi tên.
+
+    Tên riêng vì lệnh ``vskr index`` và job của máy chủ là hai tiến trình, khoá dựng chỉ mục không bắc qua được.
+    """
     path = Path(path)
     seen = {}
     for k, v in zip(keys, vectors):
@@ -62,17 +77,24 @@ def save(path, ns, keys, vectors):
     ordered = list(seen)
     matrix = np.asarray([seen[k] for k in ordered], dtype=np.float32).reshape(len(ordered), -1)
     meta = json.dumps({"namespace": ns, "dim": int(matrix.shape[1])}, ensure_ascii=False)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as f:
-        np.savez(f, keys=np.array(ordered, dtype=np.str_), vectors=matrix, meta=np.array(meta))
-    tmp.replace(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            np.savez(f, keys=np.array(ordered, dtype=np.str_), vectors=matrix, meta=np.array(meta))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def encode_with_cache(embedder, texts, ecfg, cache_path, seed_path=None):
     """Nhúng ``texts`` theo thứ tự, chỉ gọi ``encode_passages`` cho chữ chưa có trong cache.
 
     Đọc cache ở ``cache_path`` và (nếu có) bổ sung từ ``seed_path`` (chỉ mục đang chạy), rồi ghi lại cache chỉ
-    gồm các đoạn hiện tại. Trả ``(vectors, {"hits": n, "computed": m})``; ``hits`` đếm theo đoạn, chữ trùng
+    gồm các đoạn hiện tại, nhưng chỉ khi gọi ``commit()`` (để cache không đi trước chỉ mục nếu dựng giữa chừng
+    lỗi). Trả ``(vectors, {"hits": n, "computed": m}, commit)``; ``hits`` đếm theo đoạn, chữ trùng
     trong cùng lần dựng chỉ nhúng một lần.
     """
     ns = namespace(ecfg)
@@ -90,6 +112,5 @@ def encode_with_cache(embedder, texts, ecfg, cache_path, seed_path=None):
         for k, v in zip(to_compute, new_vectors):
             cache[k] = v
     vectors = np.stack([cache[k] for k in keys]).astype(np.float32, copy=False)
-    save(cache_path, ns, keys, vectors)
     computed = len(to_compute)
-    return vectors, {"hits": len(keys) - computed, "computed": computed}
+    return vectors, {"hits": len(keys) - computed, "computed": computed}, lambda: save(cache_path, ns, keys, vectors)

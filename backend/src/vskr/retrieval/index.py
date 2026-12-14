@@ -368,16 +368,21 @@ def build(cfg, embedder, progress=None, output_dir=None):
     idir = Path(output_dir) if output_dir is not None else index_dir(cfg)
     idir.mkdir(parents=True, exist_ok=True)
     passages = [retrieval_text(c) for c in chunks]
-    cache_stats = None
+    cache_stats = commit_cache = None
     if bool(cfg["embedding"].get("cache", False)):
         # Như cache ngữ cảnh: dựng vào ``output_dir`` thì mồi thêm từ cache của chỉ mục đang chạy.
         live_vectors = index_dir(cfg) / embedding_cache.CACHE_FILE
-        vectors, cache_stats = embedding_cache.encode_with_cache(
+        vectors, cache_stats, commit_cache = embedding_cache.encode_with_cache(
             embedder, passages, cfg["embedding"], idir / embedding_cache.CACHE_FILE,
             seed_path=live_vectors if idir != index_dir(cfg) else None,
         )
     else:
         vectors = embedder.encode_passages(passages)
+        stale = idir / embedding_cache.CACHE_FILE
+        if stale.exists():
+            # Cache tắt thì không ai cắt tỉa nó nữa: xoá để vector của video đã xoá không nằm lại trên đĩa.
+            stale.unlink()
+            print(f"[embed-cache] embedding.cache tắt: đã xoá {stale.name} cũ")
     if progress:
         progress("graph", "Đang dựng đồ thị khái niệm…")
     old_graph_path = idir / "knowledge_graph.json"
@@ -405,6 +410,8 @@ def build(cfg, embedder, progress=None, output_dir=None):
         graph = preserve_verified_relations(graph, old_graph, chunks, clean_concepts=clean_concepts)
     np.save(idir / "vectors.npy", vectors)
     write_json(idir / "chunks.json", chunks)
+    if commit_cache is not None:
+        commit_cache()  # ghi sau vectors.npy và chunks.json: lỗi giữa chừng không để cache đi trước chỉ mục
     write_json(idir / "knowledge_graph.json", graph)
     info = {
         "version": 1,

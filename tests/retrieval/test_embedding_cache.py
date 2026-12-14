@@ -97,6 +97,53 @@ class TestEmbeddingCache(unittest.TestCase):
         self.assertIn("máy chủ", emb.encoded[0])
         self.assertEqual(info["embedding_cache"], {"enabled": True, "hits": 1, "computed": 1})
 
+    def test_context_change_reencodes_chunk_with_same_text(self):
+        self.cfg["chunk"]["contextual"] = True
+        replies = {"a": "ngữ cảnh một"}
+        def build():
+            emb = CountingEmbedder()
+            with mock.patch("vskr.qa.call_ollama", side_effect=lambda *a, **k: replies["a"]), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO):
+                info = index_mod.build(self.cfg, emb)
+            return info, emb
+        build()
+        _, emb = build()
+        self.assertEqual(emb.encoded, [])
+        # xoá cache ngữ cảnh và đổi câu ngữ cảnh: chữ đoạn (text) giữ nguyên, chữ nhúng đổi
+        (index_dir(self.cfg) / "chunk_context.json").unlink()
+        replies["a"] = "ngữ cảnh hai"
+        info, emb = build()
+        self.assertEqual(info["embedding_cache"]["computed"], 2)
+        self.assertTrue(all("ngữ cảnh hai" in t for t in emb.encoded))
+
+    def test_cache_written_after_index_files(self):
+        order = []
+        real_save = ec.save
+        real_save_np = np.save
+        with mock.patch.object(ec, "save", side_effect=lambda *a, **k: (order.append("cache"), real_save(*a, **k))), \
+                mock.patch("numpy.save", side_effect=lambda *a, **k: (order.append("vectors"), real_save_np(*a, **k))):
+            self._build()
+        self.assertEqual(order, ["vectors", "cache"])
+
+    def test_flag_off_removes_stale_cache(self):
+        self._build()
+        shutil.rmtree(video_dir(self.cfg, "v1"))
+        self._video("v3", ["video khác hẳn"])
+        self.cfg["embedding"]["cache"] = False
+        _, _, out = self._build()
+        self.assertFalse((index_dir(self.cfg) / ec.CACHE_FILE).exists())
+        self.assertIn("đã xoá", out)
+
+    def test_library_version_change_reencodes_all(self):
+        self._build()
+        with mock.patch.object(ec, "_library_version", return_value="999.0"):
+            _, emb, _ = self._build()
+        self.assertEqual(len(emb.encoded), 2)
+
+    def test_no_fixed_tmp_file_left(self):
+        self._build()
+        self.assertEqual([p.name for p in index_dir(self.cfg).glob("vector_cache*")], [ec.CACHE_FILE])
+
     def test_batch_size_and_device_do_not_invalidate(self):
         self._build()
         self.cfg["embedding"]["batch_size"] = 99

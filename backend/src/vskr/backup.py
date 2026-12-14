@@ -29,6 +29,7 @@ NAME_RE = re.compile(r"^vskr-backup-\d{8}-\d{6}$")
 SPACE_MARGIN = 64 * 1024 * 1024
 DB_LOCK_TIMEOUT_S = 30.0  # tổng thời gian chờ tối đa khi CSDL nguồn đang bị khoá
 JOBS_BUSY_TIMEOUT_S = 1.0
+RACY_WINDOW_S = 2.0  # file sửa gần lúc sao lưu thì không ghi dấu nhận biết (kiểu "racy git")
 STALE_DAYS = 7
 
 
@@ -95,7 +96,7 @@ def _backup_sqlite(src, dst, timeout=None):
 
     def progress(status, remaining, total):
         if time.monotonic() > deadline:
-            raise BackupError(f"CSDL {Path(src).name} bị khoá quá {timeout:g} giây (đang có tiến trình khác ghi?); đợi rồi sao lưu lại.")
+            raise BackupError(f"CSDL {Path(src).name} bị khoá quá khoảng {timeout:g} giây (đang có tiến trình khác ghi?); đợi rồi sao lưu lại.")
 
     s = sqlite3.connect(_ro_uri(src), uri=True, timeout=min(timeout, 5.0))
     d = sqlite3.connect(str(dst), timeout=min(timeout, 5.0))
@@ -349,7 +350,8 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
                         raise BackupError(f"{rel} liên tục bị đổi trong lúc chép; hãy dừng việc đang ghi rồi sao lưu lại.")
                 os.chmod(dst, 0o600)
                 manifest[rel] = _sha256(dst)
-                sources[rel] = _signature(before)
+                if before.st_mtime < now.timestamp() - RACY_WINDOW_S:
+                    sources[rel] = _signature(before)  # file mới sửa trong ~2 s thì lần sau chép lại, không nối cứng
             except FileNotFoundError:
                 skipped.append(rel)  # file tạm bị máy chủ xoá giữa lúc quét và lúc chép
                 dst.unlink(missing_ok=True)

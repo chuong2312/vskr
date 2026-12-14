@@ -4,6 +4,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -31,6 +32,9 @@ class BackupTest(unittest.TestCase):
         (self.data / "videos" / "v1").mkdir(parents=True)
         (self.data / "videos" / "v1" / "transcript.json").write_text('{"a": 1}', encoding="utf-8")
         (self.data / "notes.txt").write_text("xin chào", encoding="utf-8")
+        cu = time.time() - 3600  # mtime đủ cũ để không bị coi là "vừa sửa" (racy)
+        for f in self.data.rglob("*.*"):
+            os.utime(f, (cu, cu))
         self.dest = self.tmp / "dest"
         self.dest.mkdir()
         self.repo = self.tmp / "repo"
@@ -387,17 +391,40 @@ class BackupTest(unittest.TestCase):
         conn.execute("INSERT INTO t VALUES ('a')")
         conn.commit()
         conn.execute("BEGIN EXCLUSIVE")
+        kq = {}
+
+        def chay():
+            try:
+                self.run_backup()
+            except BaseException as exc:  # noqa: BLE001
+                kq["loi"] = exc
+
         t0 = time.monotonic()
         try:
             with mock.patch.object(backup, "DB_LOCK_TIMEOUT_S", 1.0):
-                with self.assertRaises(backup.BackupError) as cm:
-                    self.run_backup()
+                t = threading.Thread(target=chay, daemon=True)
+                t.start()
+                t.join(10)
+            self.assertFalse(t.is_alive(), "sao lưu không dừng khi CSDL bị khoá (hạn chờ hỏng?)")
         finally:
             conn.rollback()
             conn.close()
         self.assertLess(time.monotonic() - t0, 10)
-        self.assertIn("x.sqlite3", str(cm.exception))
+        self.assertIsInstance(kq.get("loi"), backup.BackupError)
+        self.assertIn("x.sqlite3", str(kq["loi"]))
         self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_file_vua_sua_khong_ghi_dau_nhan_biet_nen_khong_nối_cung(self):
+        moi = self.data / "vua-sua.txt"
+        moi.write_text("a", encoding="utf-8")  # mtime = bây giờ, trong cửa sổ racy
+        lan1 = self.run_backup()
+        info = json.loads((lan1 / backup.INFO).read_text(encoding="utf-8"))
+        self.assertNotIn("data/vua-sua.txt", info["sources"])
+        self.assertIn("data/notes.txt", info["sources"])
+        time.sleep(1.1)
+        lan2 = self.run_backup()
+        self.assertFalse(os.path.samefile(lan1 / "data" / "vua-sua.txt", lan2 / "data" / "vua-sua.txt"))
+        self.assertTrue(os.path.samefile(lan1 / "data" / "notes.txt", lan2 / "data" / "notes.txt"))
 
     def test_file_bien_mat_giua_quet_va_lap_ke_hoach_duoc_ghi_lai(self):
         ma = self.data / "ma.txt"

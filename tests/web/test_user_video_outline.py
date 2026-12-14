@@ -5,6 +5,7 @@ Có cả trường hợp ngược: video chưa có chương thì mở tab "Lời
 HTML vẫn chỉ là chữ; bản trả về muộn của video cũ không đè lên video đang mở; lỗi mạng thì báo, không treo "Đang tải".
 """
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -94,8 +95,8 @@ const status = () => nodes["#outline-status"].textContent;
   await api.loadOutline({ video_id: "v-loi" });
   out.afterChaptersChosen = pressed();
 
-  // Bấm một câu thì tua video tới mốc đó.
-  list().querySelectorAll(".outline-item")[1].listeners.click();
+  // Bấm một câu thì tua video tới mốc đó (không có dòng nào thì để assert báo, không làm hỏng cả bộ test).
+  list().querySelectorAll(".outline-item")[1]?.listeners.click();
   out.jumps = jumps.slice();
   // Danh sách nằm cách đầu khung 200 px, cao 50 px, mỗi dòng 30 px: cuộn theo vị trí của dòng trong danh sách.
   list().offsetTop = 200; list().clientHeight = 50;
@@ -129,6 +130,17 @@ const status = () => nodes["#outline-status"].textContent;
   process.stdout.write(JSON.stringify(out));
 })().catch((error) => { console.error(error); process.exit(1); });
 """
+
+
+class TestOutlineCacheFollowsViewer(unittest.TestCase):
+    def test_cache_is_dropped_when_sign_in_state_changes(self):
+        """Đổi người xem (đăng nhập/đăng xuất) thì bỏ nội dung video đã tải, vì quyền xem khác nhau. Phải so với
+        trạng thái cũ trước khi gán ``state.signedIn`` mới, không thì điều kiện luôn sai."""
+        app = (ROOT / "web" / "user" / "app.js").read_text(encoding="utf-8")
+        body = re.search(r"function setAccountView\(.*?\n}\n", app, re.S).group(0)
+        clear = body.find("if (signedIn !== state.signedIn) outlineCache.clear();")
+        self.assertGreater(clear, -1)
+        self.assertLess(clear, body.find("state.signedIn = signedIn;"))
 
 
 @unittest.skipUnless(shutil.which("node"), "cần Node để chạy app.js")

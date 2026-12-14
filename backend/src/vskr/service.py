@@ -12,6 +12,7 @@ from .retrieval.embedder import Embedder
 from .retrieval.hyde import generate_passage
 from . import time_range
 from .qa import answer_question, build_time_note
+from .retrieval.question_intent import is_overview_question
 from .retrieval.retriever import Retriever
 from .retrieval.time_query import code_screen_ranges, parse_time_query
 from .util import fmt_time, source_link
@@ -111,6 +112,29 @@ class Service:
             if end <= start:
                 end = None
         return start, end, parsed.rest if parsed is not None else question
+
+    def _overview_window(self, question, video_id):
+        """``(0, độ dài video, câu hỏi)`` cho câu tổng quan trên một video, ngược lại ``None``.
+
+        Độ dài lấy như ``_time_window``: mốc kết thúc lớn nhất của các đoạn video đó (video không có đoạn thì ``None``).
+        """
+        if not video_id or video_id not in self.meta:
+            return None
+        video_end = max((c["end"] for c in self.index.chunks if c.get("video_id") == video_id), default=0)
+        if video_end <= 0:
+            return None
+        return 0.0, float(video_end), question
+
+    def _overview_need_video(self, mode, t0):
+        """Kết quả khi câu tổng quan hỏi trên cả thư viện: không gọi LLM, nhắc người học chọn một video."""
+        return {
+            "answer": "Câu hỏi tóm tắt cần một video cụ thể. Hãy chọn một video rồi hỏi lại để tôi tóm tắt đúng nội dung "
+                      "video đó.",
+            "found": False, "cited": False, "no_sources": False, "notice": True, "sources": [],
+            "matched_concepts": [], "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
+            "time_window": None,
+            "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "calls": 0, "route": "overview"},
+        }
 
     def _plan_range(self, video_id, start, end, allowed_sources):
         """Các phần (``time_range.Window``) cần tóm tắt cho khoảng ``[start, end]``, hoặc ``None`` để dùng cách ``sample``.
@@ -280,6 +304,11 @@ class Service:
         không gọi LLM mà trả câu nhắc thu hẹp khoảng (``notice`` là ``True``). ``guest``: người hỏi là khách, số phần
         tối đa lấy thêm ``limits.guest.time_max_windows`` (``_max_windows``).
 
+        ``retrieval.overview_route`` (mặc định tắt): câu tổng quan ("tóm tắt video này", ``question_intent``) không có
+        mốc thời gian được định tuyến sang đường tóm tắt. Có ``time_video_id`` thì coi cả video là khoảng ``[0, độ dài]``
+        và đi đường theo khoảng ở trên (``timing.route`` là ``overview``); không chọn video thì không gọi LLM, trả câu
+        nhắc chọn một video (``notice`` là ``True``).
+
         ``hyde`` bật/tắt HyDE cho riêng lời gọi này (``None`` theo ``retrieval.hyde``). HyDE chỉ chạy với câu hỏi
         thường (không có mốc thời gian) ở chế độ ``hybrid``: lời gọi Ollama sinh đoạn giả định chạy dưới ``llm_lock``
         (lấy rồi nhả trước khi tìm, không giữ lồng với lần lấy khoá trả lời) và đoạn giả định không nằm trong kết quả.
@@ -312,6 +341,14 @@ class Service:
         else:
             allowed_sources = set(allowed_sources) & visible_sources
         window = self._time_window(question, time_video_id, time_from, time_to)
+        overview = False
+        if (window is None and self.cfg["retrieval"].get("overview_route", False)
+                and time_from is None and is_overview_question(question)):
+            # Câu tổng quan không có mốc thời gian: coi cả video là một khoảng, đi đường theo khoảng sẵn có.
+            if not time_video_id:
+                return self._overview_need_video(mode, t0)
+            window = self._overview_window(question, time_video_id)
+            overview = window is not None
         note = None
         answer_lcfg = self.cfg["llm"]
         plan = None
@@ -450,7 +487,8 @@ class Service:
             "matched_concepts": sorted({term for hit in hits for term in hit.get("matched_concepts", [])}),
             "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
-            "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing},
+            "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing,
+                       **({"route": "overview"} if overview else {})},
             "answered_by": answered_by,
         }
         if gemini_info is not None:

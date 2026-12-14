@@ -1142,7 +1142,7 @@ function renderGraph(data) {
     if (!a || !b) continue;
     const line = svgElement("line", {
       x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-      stroke: edge.type === "NEXT_SEGMENT" || edge.type === "CO_OCCURS" ? "#9a6a20" : edge.type === "VIDEO_DOCUMENT_MATCH" ? "#35b7ae" : "#82909c",
+      stroke: edge.type === "NEXT_SEGMENT" || edge.type === "CO_OCCURS" ? "#9a6a20" : edge.type === "VIDEO_DOCUMENT_MATCH" ? "#0284c7" : "#82909c",
       "stroke-width": edge.type === "NEXT_SEGMENT" ? 2.5 : edge.type === "CO_OCCURS" ? 1 : 1.5,
       opacity: edge.type === "CO_OCCURS" ? .2 : edge.type === "MENTIONS" ? .55 : .82,
     });
@@ -1160,7 +1160,7 @@ function renderGraph(data) {
   }
   for (const node of concepts) {
     const { x, y } = positions.get(node.id);
-    svg.appendChild(svgElement("circle", { cx: x, cy: y, r: 24, fill: "#0b6e6e" }));
+    svg.appendChild(svgElement("circle", { cx: x, cy: y, r: 24, fill: "#0284c7" }));
     const label = svgElement("text", { x: x + 36, y: y + 5, fill: "currentColor", "font-size": 15 });
     label.textContent = node.label; svg.appendChild(label);
   }

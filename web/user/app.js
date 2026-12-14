@@ -159,7 +159,9 @@ function renderContentJobs() {
       make("span", `content-job-state ${job.status === "error" ? "is-error" : ""}`, job.status === "done" ? "Đã xong" : job.status === "error" ? "Lỗi" : job.status === "queued" ? "Đang chờ" : "Đang xử lý"),
     );
     const details = job.error_detail || job.message || (job.status === "done" ? "Nội dung đã sẵn sàng để hỏi đáp." : "Vui lòng chờ…");
-    card.append(heading, make("p", `content-job-message ${job.status === "error" ? "is-error" : ""}`, `${job.phase || "Tác vụ"}: ${details}`));
+    // Tác vụ lỗi: chỉ hiện thông báo của máy chủ (ví dụ lời giải thích khi YouTube chặn tải), không kèm mã bước "error:".
+    const text = job.status === "error" ? (job.message || "Tác vụ thất bại.") : `${job.phase || "Tác vụ"}: ${details}`;
+    card.append(heading, make("p", `content-job-message ${job.status === "error" ? "is-error" : ""}`, text));
     if (job.status === "queued" || job.status === "running") {
       const progress = make("progress", "content-job-progress");
       progress.max = 1;

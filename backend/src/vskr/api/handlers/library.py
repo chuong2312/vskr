@@ -23,7 +23,7 @@ from ...util import is_youtube_host, read_json
 from ...access import audit
 from ...access.visibility import is_visible
 from .runtime import _index_build_lock, _init_service, _jobs, _jobs_lock, state
-from .jobs import _forget_jobs, _rebuild_index
+from .jobs import _forget_jobs, _rebuild_index, error_message
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ def _video_status(meta):
         jobs = list(_jobs.values())
     for job in reversed(jobs):
         if job.get("video_id") == vid and job.get("status") in ("queued", "running", "error"):
-            label = "Tác vụ thất bại. Xem nhật ký máy chủ." if job["status"] == "error" else job.get("message") or job["status"]
+            label = error_message(job) if job["status"] == "error" else job.get("message") or job["status"]
             return {"state": job["status"], "label": label, "job_id": job["job_id"]}
     cfg = load_config()
     transcript_exists = (video_dir(cfg, vid) / "transcript.json").is_file()
@@ -100,7 +100,7 @@ def library():
         with _jobs_lock:
             doc_job = next((job for job in reversed(list(_jobs.values())) if job.get("document_id") == item["document_id"] and job.get("status") in ("queued", "running", "error")), None)
         indexed = bool(state["service"] and any(c.get("document_id") == item["document_id"] for c in state["service"].index.chunks))
-        label = "Tác vụ thất bại. Xem nhật ký máy chủ." if doc_job and doc_job["status"] == "error" else (doc_job.get("message") if doc_job else None)
+        label = error_message(doc_job) if doc_job and doc_job["status"] == "error" else (doc_job.get("message") if doc_job else None)
         status_info = ({"state": doc_job["status"], "label": label, "job_id": doc_job["job_id"]}
                        if doc_job else {"state": "ready" if indexed else "processing", "label": "Đã chia mục" if indexed else "Đang lập chỉ mục"})
         doc_items.append({"id": item["document_id"], "kind": "document", "title": item.get("title") or item.get("filename"),

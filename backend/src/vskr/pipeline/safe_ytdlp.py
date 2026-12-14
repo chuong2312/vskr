@@ -137,11 +137,16 @@ def make_safe_youtube_dl(yt_dlp):
             return opener
 
     class SafeYoutubeDL(yt_dlp.YoutubeDL):
-        """``YoutubeDL`` chỉ dùng bộ tải gốc (``external_downloader=native``) và request handler đã ghim IP."""
+        """``YoutubeDL`` chỉ dùng bộ tải gốc (``external_downloader=native``) và request handler đã ghim IP.
+
+        Không bao giờ cho tải mã JavaScript từ GitHub/npm (``remote_components``): bộ giải thử thách YouTube chỉ dùng
+        gói ``yt-dlp-ejs`` đã cài trong venv.
+        """
         def __init__(self, params=None):
             params = dict(params or {})
             params["external_downloader"] = "native"
             params["hls_prefer_native"] = True
+            params["remote_components"] = []
             super().__init__(params)
 
         @staticmethod

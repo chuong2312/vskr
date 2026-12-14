@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/shared/fonts.css">
   <link rel="stylesheet" href="/shared/tokens.css">
-  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r19">
+  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r20">
   <title>VSKR — Hỏi đáp bài giảng</title>
 </head>
 <body>
@@ -265,26 +265,41 @@
     </form>
   </dialog>
 
-  <dialog id="library-dialog" class="library-dialog" aria-labelledby="library-dialog-title">
-    <div class="dialog-heading">
-      <div><h2 id="library-dialog-title">Thư viện</h2><p class="dialog-subtitle">Video và tài liệu bạn dùng để hỏi đáp.</p></div>
-      <button id="close-library-dialog" class="icon-button" type="button" aria-label="Đóng">×</button>
+  <dialog id="library-dialog" class="library-dialog library-page" aria-labelledby="library-dialog-title">
+    <div class="library-page-inner">
+      <div class="library-page-head">
+        <div class="library-page-heading"><h2 id="library-dialog-title">Thư viện</h2><p class="dialog-subtitle">Video và tài liệu bạn dùng để hỏi đáp.</p></div>
+        <button id="library-add-content" class="primary-button library-add" type="button"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"></path></svg>Thêm video hoặc tài liệu</button>
+        <button id="close-library-dialog" class="icon-button library-close" type="button" aria-label="Đóng thư viện">×</button>
+      </div>
+      <div class="library-toolbar">
+        <div class="library-scope" role="group" aria-label="Phạm vi thư viện">
+          <button class="library-tab" type="button" aria-pressed="false" data-library-tab="public">Thư viện chung</button>
+          <button class="library-tab" type="button" aria-pressed="true" data-library-tab="mine">Của tôi<span id="library-mine-count"></span></button>
+        </div>
+        <label class="library-filter">
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"></circle><path d="M13 13l3.5 3.5"></path></svg>
+          <span class="sr-only">Tìm trong thư viện</span>
+          <input id="library-filter" type="search" placeholder="Tìm video hoặc tài liệu…" autocomplete="off">
+        </label>
+        <div class="library-kinds" role="group" aria-label="Loại nội dung">
+          <button class="library-kind" type="button" aria-pressed="true" data-library-kind="all">Tất cả</button>
+          <button class="library-kind" type="button" aria-pressed="false" data-library-kind="video">Video</button>
+          <button class="library-kind" type="button" aria-pressed="false" data-library-kind="document">Tài liệu</button>
+        </div>
+      </div>
+      <p id="library-dialog-status" class="request-status" role="status" aria-live="polite"></p>
+      <div class="library-layout">
+        <div id="library-dialog-list" class="library-grid"></div>
+        <aside class="library-visibility" aria-labelledby="library-visibility-title">
+          <h3 id="library-visibility-title">Ai xem được nội dung của bạn?</h3>
+          <div class="library-visibility-row"><span class="library-visibility-icon private" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="9" width="10" height="7.5" rx="1.5"></rect><path d="M7 9V7a3 3 0 0 1 6 0v2"></path></svg></span><p><strong>Riêng tư</strong><br><span>Chỉ bạn và admin.</span></p></div>
+          <div class="library-visibility-row"><span class="library-visibility-icon pending" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="6.5"></circle><path d="M10 6.5V10l2.5 1.5"></path></svg></span><p><strong>Chờ duyệt</strong><br><span>Bạn và admin. Admin xem để quyết định.</span></p></div>
+          <div class="library-visibility-row"><span class="library-visibility-icon public" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="6.5"></circle><path d="M3.5 10h13M10 3.5c2 2 2 11 0 13M10 3.5c-2 2-2 11 0 13"></path></svg></span><p><strong>Công khai</strong><br><span>Mọi người, kể cả khách, sau khi admin duyệt.</span></p></div>
+          <p class="library-visibility-note">Khi admin mở video hoặc tài liệu chưa công khai của bạn, việc đó được ghi vào nhật ký.</p>
+        </aside>
+      </div>
     </div>
-    <div class="content-tabs" role="tablist">
-      <button class="library-tab content-tab" type="button" aria-selected="false" data-library-tab="public">Thư viện chung</button>
-      <button class="library-tab content-tab" type="button" aria-selected="true" data-library-tab="mine">Của tôi<span id="library-mine-count"></span></button>
-    </div>
-    <p id="library-dialog-status" class="request-status" role="status" aria-live="polite"></p>
-    <div id="library-dialog-list" class="library-dialog-list"></div>
-    <details class="library-visibility-help">
-      <summary>Ai xem được nội dung của bạn?</summary>
-      <dl>
-        <dt>Riêng tư</dt><dd>Chỉ bạn và admin.</dd>
-        <dt>Chờ duyệt</dt><dd>Bạn và admin. Admin xem để quyết định.</dd>
-        <dt>Công khai</dt><dd>Mọi người, kể cả khách, sau khi admin duyệt.</dd>
-      </dl>
-      <p>Khi admin mở video hoặc tài liệu chưa công khai của bạn, việc đó được ghi vào nhật ký.</p>
-    </details>
   </dialog>
 
   <dialog id="conversation-source-dialog" class="library-dialog" aria-labelledby="conversation-source-title">
@@ -323,6 +338,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/user/assets/app.js?v=chat-shell-r19"></script>
+  <script type="module" src="/user/assets/app.js?v=chat-shell-r20"></script>
 </body>
 </html>

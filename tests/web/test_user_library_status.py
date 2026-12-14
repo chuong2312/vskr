@@ -1,4 +1,4 @@
-"""Hộp Thư viện của người học: nội dung của tôi có nhãn trạng thái duyệt, lý do admin trả lại và nút gửi duyệt;
+"""Trang Thư viện của người học: nội dung của tôi có nhãn trạng thái duyệt, lý do admin trả lại và nút gửi duyệt;
 "Thư viện chung" lấy mọi nội dung công khai, không lọc theo dự án. Chạy thật các hàm trong app.js bằng Node với một
 DOM giả tối giản (bỏ qua nếu máy không có Node; CI có).
 
@@ -34,14 +34,14 @@ const calls = [];
 let catalog = { videos: [], documents: [] };
 const publicCatalog = { videos: [{ video_id: "pub1", title: "Bài công khai", duration: 60, visibility: "public" }], documents: [] };
 const tabs = ["public", "mine"].map((scope) => { const tab = new El("button"); tab.dataset.libraryTab = scope; return tab; });
-const selectedTab = () => tabs.filter((tab) => tab.attrs["aria-selected"] === "true").map((tab) => tab.dataset.libraryTab);
+const selectedTab = () => tabs.filter((tab) => tab.attrs["aria-pressed"] === "true").map((tab) => tab.dataset.libraryTab);
 // Khi held là một mảng, request không trả ngay mà chờ được gọi resolve: dùng để giả lập hai lần tải chồng nhau.
 let held = null;
 const answer = (path) => path.startsWith("/api/catalog") ? (path.includes("scope=public") ? publicCatalog : catalog) : {};
-const state = { currentProjectId: "p-1", signedIn: true };
+const state = { currentProjectId: "p-1", signedIn: true, jobs: [], projects: [] };
 const context = {
   document: { createElement: (tag) => new El(tag), querySelectorAll: (selector) => selector === ".library-tab[data-library-tab]" ? tabs : [] },
-  $: (selector) => (nodes[selector] ||= new El("div")),
+  $: (selector) => (nodes[selector] ||= Object.assign(new El("div"), { value: "" })),
   state,
   formatTime: (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`,
   libraryDialog: { close() {} }, beginConversationWithSource() {},
@@ -54,7 +54,7 @@ const context = {
 };
 const code = pick("function make(tag, className, text) {", "\n}\n") + "\n}\n" + "let libraryDialogScope = \"mine\";\n"
   + pick("/** Trạng thái duyệt của nội dung của chính người xem", "\nfunction clearRetry() {")
-  + ";({ libraryRow, renderLibraryDialog, scope: () => libraryDialogScope })";
+  + ";({ libraryCard, renderLibraryDialog, scope: () => libraryDialogScope })";
 const api = vm.runInNewContext(code, context);
 const flat = (el) => typeof el === "string" ? [] : [el, ...el.children.flatMap(flat)];
 const describe = (row) => {
@@ -68,16 +68,16 @@ const describe = (row) => {
 };
 const titles = () => nodes["#library-dialog-list"].children.flatMap(flat).filter((el) => el.className === "library-item-title").map((el) => el.textContent);
 const messages = () => nodes["#library-dialog-list"].children.filter((el) => typeof el !== "string" && el.tag === "p").map((el) => el.textContent);
-const submitButton = (item) => flat(api.libraryRow("document", item, "mine")).find((el) => String(el.className).includes("library-submit"));
+const submitButton = (item) => flat(api.libraryCard("document", item, "mine")).find((el) => String(el.className).includes("library-submit"));
 const evil = '<img src=x onerror="alert(1)">';
 (async () => {
   const out = {};
-  out.returned = describe(api.libraryRow("video", { video_id: "v1", title: "Bài 7", duration: 2345, visibility: "private", review_note: evil }, "mine"));
-  out.private = describe(api.libraryRow("document", { document_id: "d1", title: "Ghi chú", visibility: "private" }, "mine"));
-  out.pending = describe(api.libraryRow("video", { video_id: "v2", title: "Bài 6", duration: 60, visibility: "pending" }, "mine"));
-  out.public = describe(api.libraryRow("video", { video_id: "v3", title: "Bài 5", duration: 60, visibility: "public" }, "mine"));
-  out.missing = describe(api.libraryRow("video", { video_id: "v4", title: "Bài 4", duration: 60 }, "mine"));
-  out.sharedTab = describe(api.libraryRow("video", { video_id: "v5", title: "Bài 1", duration: 60, visibility: "public" }, "public"));
+  out.returned = describe(api.libraryCard("video", { video_id: "v1", title: "Bài 7", duration: 2345, visibility: "private", review_note: evil }, "mine"));
+  out.private = describe(api.libraryCard("document", { document_id: "d1", title: "Ghi chú", visibility: "private" }, "mine"));
+  out.pending = describe(api.libraryCard("video", { video_id: "v2", title: "Bài 6", duration: 60, visibility: "pending" }, "mine"));
+  out.public = describe(api.libraryCard("video", { video_id: "v3", title: "Bài 5", duration: 60, visibility: "public" }, "mine"));
+  out.missing = describe(api.libraryCard("video", { video_id: "v4", title: "Bài 4", duration: 60 }, "mine"));
+  out.sharedTab = describe(api.libraryCard("video", { video_id: "v5", title: "Bài 1", duration: 60, visibility: "public" }, "public"));
 
   catalog = { videos: [{ video_id: "v1", title: "A", duration: 1, visibility: "private" }], documents: [{ document_id: "d1", title: "B", visibility: "pending" }] };
   await api.renderLibraryDialog("mine");

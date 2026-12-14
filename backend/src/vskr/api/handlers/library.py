@@ -6,6 +6,7 @@ quy tắc đó lên metadata của từng học liệu.
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import uuid
 from urllib.parse import urlsplit, urlunsplit
@@ -245,12 +246,30 @@ def _seconds(value):
     return round(float(value), 2)
 
 
+_broken_chapter_files = set()
+
+
+def _file_type(filename):
+    """Nhãn loại file cho thẻ tài liệu: đuôi tên file viết hoa ("PDF", "DOCX"). Đuôi lạ (dài, có dấu cách hay ký tự
+    khác chữ/số) thì trả None, để nhãn ở góc ảnh nhỏ không thành một chuỗi dài; tên file không bao giờ được trả về."""
+    suffix = os.path.splitext(str(filename or ""))[1].lstrip(".")
+    return suffix.upper() if re.fullmatch(r"[A-Za-z0-9]{1,5}", suffix) else None
+
+
 def _outline_chapters(vdir):
-    """Các chương trong ``chapters.json`` (do ``vskr chapters`` ghi); bỏ mục sai định dạng."""
+    """Các chương trong ``chapters.json`` (do ``vskr chapters`` ghi); bỏ mục sai định dạng. File hỏng thì coi như chưa
+    có chương, để thư viện và khung video không lỗi theo."""
     path = chapters_path(vdir)
     if not path.is_file():
         return []
-    data = read_json(path)
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        # Catalog đọc file này mỗi lần mở Thư viện: chỉ ghi cảnh báo một lần cho mỗi file.
+        if str(path) not in _broken_chapter_files:
+            _broken_chapter_files.add(str(path))
+            logging.warning("Không đọc được %s; coi như video chưa có chương", path)
+        return []
     items = data if isinstance(data, list) else data.get("chapters", []) if isinstance(data, dict) else []
     chapters = []
     for item in items:
@@ -433,6 +452,7 @@ def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project
         if video_id:
             video_owners.setdefault(video_id, set()).add(chunk.get("owner_id"))
     result = []
+    cfg = load_config()
     for meta in service.meta.values():
         video_id = meta.get("video_id")
         owners = video_owners.get(video_id, set())
@@ -465,6 +485,8 @@ def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project
             "duration": meta.get("duration"),
             "playback_url": playback_url,
             "project_id": item_project,
+            # Số chương (``chapters.json`` của ``vskr chapters``) cho dòng "Video · N chương" ở trang Thư viện.
+            "chapter_count": len(_outline_chapters(video_dir(cfg, video_id))),
             **_owner_review_fields(meta, item_owner, owner_id),
         })
     return result
@@ -510,6 +532,8 @@ def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, projec
             "document_id": document_id,
             "title": item.get("title") or item.get("filename") or document_id,
             "sections": count,
+            # Loại file (PDF, DOCX, …) cho nhãn ở ảnh nhỏ của thẻ tài liệu; không có tên file thì None.
+            "file_type": _file_type(item.get("filename")),
             "project_id": item_project,
             **_owner_review_fields(visibility_meta, item_owner, owner_id),
         })

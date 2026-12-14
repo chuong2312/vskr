@@ -369,7 +369,7 @@ class TestPublicCatalog(unittest.TestCase):
         self.assertEqual(result, [{
             "video_id": "video-ready", "title": "Bài giảng", "duration": 180,
             "playback_url": "https://lectures.example/watch",
-            "project_id": None,
+            "project_id": None, "chapter_count": 0,
         }])
 
     def test_catalog_only_lists_documents_present_in_ready_index(self):
@@ -393,8 +393,9 @@ class TestPublicCatalog(unittest.TestCase):
         self.assertEqual(result, {
             "videos": [],
             "documents": [{"document_id": "doc-ready", "title": "doc-ready", "sections": 2,
-                           "project_id": None}],
+                           "file_type": "PDF", "project_id": None}],  # chỉ đuôi file, không lộ tên file
         })
+        self.assertNotIn("doc-ready.pdf", json.dumps(result))
 
     def test_public_ask_ignores_client_mode_and_sanitizes_sources(self):
         fake_result = {

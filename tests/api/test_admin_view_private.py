@@ -152,6 +152,16 @@ class TestAdminViewsPrivateContent(unittest.TestCase):
             self.assertEqual({item["document_id"] for item in catalog.json()["documents"]}, documents)
             self.assertEqual({item["video_id"] for item in listed.json()}, videos)
 
+    def test_admin_scoped_catalogs_keep_their_meaning(self):
+        """``scope=public`` vẫn chỉ là phần công khai, ``scope=mine`` của admin (không có tài khoản người học) rỗng."""
+        with self.client_as(ADMIN) as client:
+            public_scope = client.get("/api/catalog?scope=public")
+            mine_scope = client.get("/api/catalog?scope=mine")
+        self.assertEqual(public_scope.status_code, 200, public_scope.text)
+        self.assertEqual({item["video_id"] for item in public_scope.json()["videos"]}, {"chung"})
+        self.assertEqual({item["document_id"] for item in public_scope.json()["documents"]}, {"doc-chung"})
+        self.assertEqual(mine_scope.json(), {"videos": [], "documents": []})
+
 
 if __name__ == "__main__":
     unittest.main()

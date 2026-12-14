@@ -44,8 +44,10 @@ class TestOverviewRoute(unittest.TestCase):
 
     def setUp(self):
         self.cfg["retrieval"]["overview_route"] = True
-        self.service._overview_router = None
-        self.addCleanup(setattr, self.service, "_overview_router", None)
+        self.service._overview_gate = mock.Mock()
+        self.service._overview_gate.similarity.return_value = 0.0  # mặc định: cổng loại hết, không gọi LLM phân loại
+        self.service._overview_cache.clear()
+        self.addCleanup(setattr, self.service, "_overview_gate", None)
         self.addCleanup(self.cfg["retrieval"].pop, "overview_route", None)
 
     def _ask(self, question, **kwargs):
@@ -123,39 +125,194 @@ class TestOverviewRoute(unittest.TestCase):
             plain.assert_not_called()
             self.assertTrue(result["notice"], kwargs)
 
-    def test_semantic_router_catches_question_the_rules_miss(self):
-        question = "Câu hỏi tổng quan kiểu lạ mà luật không nhận ra"
-        self.assertFalse(is_overview_question(question))
-        self.service._overview_router = None
-        with mock.patch("vskr.service.OverviewRouter") as router_cls:
-            router_cls.return_value.is_overview.return_value = True
-            result, llm_called, by_time, plain = self._ask(question, time_video_id="pub")
-        by_time.assert_called_once()
-        plain.assert_not_called()
-        self.assertEqual(result["timing"]["route"], "overview")
-        router_cls.assert_called_once_with(self.service.embedder, self.cfg["retrieval"]["overview_route_threshold"],
-                                           self.cfg["retrieval"]["overview_route_margin"])
-
-    def test_semantic_router_library_scope_gets_notice(self):
-        self.service._overview_router = None
-        with mock.patch("vskr.service.OverviewRouter") as router_cls:
-            router_cls.return_value.is_overview.return_value = True
-            result, llm_called, _, _ = self._ask("Tổng hợp nội dung tất cả các bài giảng đang có")
-        self.assertFalse(llm_called)
-        self.assertTrue(result["notice"])
-
-    def test_router_is_not_built_when_rules_match_or_flag_is_off(self):
-        self.service._overview_router = None
-        with mock.patch("vskr.service.OverviewRouter") as router_cls:
-            self._ask(OVERVIEW, time_video_id="pub")
-            self.cfg["retrieval"]["overview_route"] = False
-            self._ask("Câu hỏi bất kỳ", time_video_id="pub")
-        router_cls.assert_not_called()
-
     def test_specific_topic_summary_is_not_routed(self):
         _, _, by_time, plain = self._ask("Tóm tắt phần nói về B-tree", time_video_id="pub")
         by_time.assert_not_called()
         plain.assert_called_once()
+
+
+class FakeLock:
+    """Khoá giả đếm acquire/release; ``busy_first`` lần acquire đầu trả False (khe GPU bận)."""
+
+    def __init__(self, busy_first=0):
+        self.acquired = self.released = 0
+        self.busy_first = busy_first
+
+    def acquire(self, timeout=None):
+        if self.busy_first > 0:
+            self.busy_first -= 1
+            return False
+        self.acquired += 1
+        return True
+
+    def release(self):
+        self.released += 1
+
+
+class TestOverviewClassifier(unittest.TestCase):
+    """Luật, cổng cosine, LLM phân loại, intent và LRU (không cần Ollama)."""
+
+    SPECIFIC_TYPED = "Phần đầu của clip nói gì thế"
+
+    @classmethod
+    def setUpClass(cls):
+        TestOverviewRoute.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.cfg["retrieval"]["overview_route"] = True
+        self.addCleanup(self.cfg["retrieval"].pop, "overview_route", None)
+        self.gate = mock.Mock()
+        self.gate.similarity.return_value = 0.9
+        self.service._overview_gate = self.gate
+        self.service._overview_cache.clear()
+        self.addCleanup(setattr, self.service, "_overview_gate", None)
+        self.classifier_calls = []
+        self.classifier_answer = "TONGQUAN"
+
+    def _fake_llm(self, lcfg, messages):
+        if messages[0]["content"].startswith("You classify"):
+            self.classifier_calls.append((lcfg, messages))
+            if isinstance(self.classifier_answer, Exception):
+                raise self.classifier_answer
+            return self.classifier_answer
+        return "Trả lời [1]"
+
+    def _ask(self, question, **kwargs):
+        retriever = self.service.retriever
+        kwargs.setdefault("time_video_id", "pub")
+        with mock.patch("vskr.qa.call_ollama", side_effect=self._fake_llm), \
+                mock.patch.object(retriever, "search_time", wraps=retriever.search_time) as by_time, \
+                mock.patch.object(retriever, "search", wraps=retriever.search) as plain:
+            result = self.service.ask(question, mode="hybrid", owner_id="alice", **kwargs)
+        return result, by_time, plain
+
+    def test_rule_match_needs_no_gate_or_llm(self):
+        result, by_time, _ = self._ask(OVERVIEW)
+        self.assertEqual(result["timing"]["route_check"], "rule")
+        self.assertEqual(self.classifier_calls, [])
+        self.gate.similarity.assert_not_called()
+        by_time.assert_called_once()
+
+    def test_below_gate_skips_llm_and_searches_normally(self):
+        self.gate.similarity.return_value = 0.1
+        result, by_time, plain = self._ask(self.SPECIFIC_TYPED)
+        self.assertEqual(result["timing"]["route_check"], "router_gate_skip")
+        self.assertEqual(self.classifier_calls, [])
+        by_time.assert_not_called()
+        plain.assert_called_once()
+
+    def test_llm_yes_routes_to_whole_video(self):
+        result, by_time, plain = self._ask("Cho mình biết video này dạy gì thế")
+        self.assertEqual(result["timing"]["route_check"], "llm_yes")
+        self.assertEqual(result["timing"]["route"], "overview")
+        self.assertIn("route_check_s", result["timing"])
+        plain.assert_not_called()
+        self.assertEqual(by_time.call_args.args[2], 0.0)
+
+    def test_llm_no_keeps_normal_search(self):
+        self.classifier_answer = "CUTHE"
+        result, by_time, plain = self._ask(self.SPECIFIC_TYPED)
+        self.assertEqual(result["timing"]["route_check"], "llm_no")
+        self.assertNotIn("route", result["timing"])
+        by_time.assert_not_called()
+        plain.assert_called_once()
+
+    def test_llm_error_or_unreadable_answer_fails_closed(self):
+        for answer in (RuntimeError("Không kết nối được Ollama"), TimeoutError("hết giờ"), "không rõ", ""):
+            self.service._overview_cache.clear()
+            self.classifier_answer = answer
+            result, by_time, plain = self._ask("Cho mình biết video này dạy gì thế")
+            self.assertEqual(result["timing"]["route_check"], "llm_error", answer)
+            self.assertNotIn("route", result["timing"])
+            by_time.assert_not_called()
+            plain.assert_called_once()
+
+    def test_classifier_call_is_tiny_deterministic_and_uses_answer_model(self):
+        self._ask("Cho mình biết video này dạy gì thế")
+        lcfg, messages = self.classifier_calls[0]
+        self.assertEqual(lcfg["temperature"], 0)
+        self.assertEqual(lcfg["num_predict"], self.cfg["retrieval"]["overview_classifier_num_predict"])
+        self.assertEqual(lcfg["model"], self.cfg["llm"]["model"])
+        self.assertIn("Cho mình biết video này dạy gì thế", messages[1]["content"])
+
+    def test_decision_is_cached_per_normalized_question(self):
+        self._ask("Cho mình biết video này dạy gì thế")
+        result, _, _ = self._ask("cho minh biet video nay day gi the")  # không dấu, khác hoa thường: cùng khoá
+        self.assertEqual(len(self.classifier_calls), 1)
+        self.assertEqual(result["timing"]["route_check"], "llm_yes")
+
+    def test_errors_are_not_cached_and_cache_is_bounded(self):
+        self.classifier_answer = RuntimeError("x")
+        self._ask("Cho mình biết video này dạy gì thế")
+        self.classifier_answer = "TONGQUAN"
+        self._ask("Cho mình biết video này dạy gì thế")
+        self.assertEqual(len(self.classifier_calls), 2)
+        self.cfg["retrieval"]["overview_cache_size"] = 1
+        self.addCleanup(self.cfg["retrieval"].__setitem__, "overview_cache_size", 256)
+        self._ask("Câu một hỏi gì đó")
+        self._ask("Câu hai hỏi gì đó")
+        self.assertEqual(len(self.service._overview_cache), 1)
+
+    def test_gpu_lock_is_taken_and_released_around_the_classifier_only(self):
+        lock = FakeLock()
+        self._ask("Cho mình biết video này dạy gì thế", llm_lock=lock)
+        self.assertEqual((lock.acquired, lock.released), (2, 2))  # một lần phân loại + một lần trả lời, không giữ lồng
+        self.assertEqual(len(self.classifier_calls), 1)
+
+    def test_busy_gpu_slot_fails_closed_without_calling_the_classifier(self):
+        lock = FakeLock(busy_first=1)
+        result, by_time, plain = self._ask("Cho mình biết video này dạy gì thế", llm_lock=lock)
+        self.assertEqual(result["timing"]["route_check"], "llm_error")
+        self.assertEqual(self.classifier_calls, [])
+        plain.assert_called_once()
+        self.assertEqual(lock.acquired, lock.released)
+
+    def test_intent_overview_skips_detection(self):
+        result, by_time, plain = self._ask(self.SPECIFIC_TYPED, intent="overview")
+        self.assertEqual(result["timing"]["route_check"], "intent")
+        self.assertEqual(result["timing"]["route"], "overview")
+        self.assertEqual(self.classifier_calls, [])
+        self.gate.similarity.assert_not_called()
+        plain.assert_not_called()
+
+    def test_intent_overview_without_video_gets_choose_video_notice(self):
+        result, by_time, plain = self._ask(self.SPECIFIC_TYPED, intent="overview", time_video_id=None)
+        self.assertTrue(result["notice"])
+        self.assertEqual(result["timing"]["route_check"], "intent")
+        plain.assert_not_called()
+
+    def test_intent_is_ignored_when_flag_is_off(self):
+        self.cfg["retrieval"]["overview_route"] = False
+        result, by_time, plain = self._ask(self.SPECIFIC_TYPED, intent="overview")
+        self.assertNotIn("route_check", result["timing"])
+        plain.assert_called_once()
+
+    def test_library_question_goes_through_the_classifier_then_gets_notice(self):
+        result, _, plain = self._ask("Tổng hợp mọi thứ đang có", time_video_id=None)
+        self.assertTrue(result["notice"])
+        self.assertEqual(result["timing"]["route_check"], "llm_yes")
+
+    def test_single_document_scope_is_not_classified(self):
+        result, _, plain = self._ask(self.SPECIFIC_TYPED, time_video_id=None, allowed_sources={"doc-1"})
+        self.assertNotIn("route_check", result["timing"])
+        self.assertEqual(self.classifier_calls, [])
+        plain.assert_called_once()
+
+    def test_request_models_accept_only_the_overview_intent(self):
+        from pydantic import ValidationError
+
+        from vskr.api.handlers.ask import AskRequest
+        from vskr.api.public import PublicAskRequest
+
+        for model in (AskRequest, PublicAskRequest):
+            self.assertEqual(model(question="x", intent="overview").intent, "overview")
+            self.assertIsNone(model(question="x").intent)
+            with self.assertRaises(ValidationError):
+                model(question="x", intent="other")
 
 
 class TestOverviewMapReduce(unittest.TestCase):

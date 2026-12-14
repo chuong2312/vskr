@@ -219,16 +219,19 @@ retrieval:
   # Đã biết từ 2026-12-07 (DECISIONS: bỏ luật prompt cho câu tổng quan; đây là định tuyến, không đổi prompt). Chưa chọn video
   # thì trả câu nhắc chọn video, không gọi LLM (chọn đúng một tài liệu thì tìm kiếm thường). Như mọi câu hỏi theo khoảng,
   # câu tổng quan không được chuyển lên Gemini khi Ollama từ chối. Tắt = hành vi cũ.
-  # Nhận diện câu tổng quan = luật không dấu (question_intent.is_overview_question) HOẶC bộ định tuyến ngữ nghĩa (kiểu
-  # aurelio-labs/semantic-router): cosine của câu hỏi (embedder của Service, tiền tố truy vấn) với các câu mẫu tổng quan
-  # phải đạt overview_route_threshold và hơn điểm cao nhất với các câu mẫu cụ thể ít nhất overview_route_margin. Luật
-  # riêng chỉ bắt 16/35 câu tổng quan của bộ đo (tay chỉnh theo từng câu thì quá khớp). Chọn 2026-12-14 trên 35 câu tổng quan
-  # và 258 câu thường (0 báo nhầm, bắt 28/35; ngưỡng 0,75 đến 0,77 cho cùng kết quả, 0,70 bắt thêm 1 nhưng báo nhầm 2): báo
-  # nhầm đắt (câu cụ thể thành tóm tắt cả video, chậm) nên ngưỡng đặt trên câu thường gần nhất (0,73). Câu mẫu viết sau khi
-  # đã đọc bộ đo nên các số đó là số đã chỉnh, chưa phải số độc lập. Đổi embedding thì đo lại hai giá trị này.
+  # Cách nhận diện câu tổng quan, theo thứ tự (Service._check_overview). 1) Nút "Tóm tắt video" gửi intent: "overview" (không cần
+  # nhận diện). 2) Luật không dấu (question_intent.is_overview_question): 0 báo nhầm ở mọi bộ đo nhưng chỉ bắt khoảng nửa số
+  # câu. 3) Cổng cosine: câu hỏi gần các câu mẫu tổng quan dưới overview_route_gate thì loại ngay, không gọi LLM. 4) Câu qua cổng
+  # được LLM (llm.model, think tắt, temperature 0, vài token) phân loại một từ TONGQUAN/CUTHE (kiểu LlamaIndex RouterQueryEngine
+  # với LLMSingleSelector). LLM lỗi hoặc trả lời khó hiểu thì KHÔNG coi là tổng quan (rơi về tìm kiếm thường). Chỉ dùng cosine để
+  # quyết định không được: đo độc lập 2026-12-14, bộ ngưỡng 0,76 đã chọn trên bộ đo chỉ bắt 53% (video) và câu cụ thể về đoạn mở
+  # đầu/kết thúc clip đạt 0,79, cao hơn nhiều câu tổng quan thật (0,56 đến 0,74): không có ngưỡng nào tách được.
+  # Chọn gate 0,52: 19/19 câu tổng quan (không do luật bắt) của bộ chỉnh có cosine từ 0,574; 25/258 câu thường (9,7%) qua cổng và
+  # tốn một lần phân loại (0,55 thì 15/258, sát câu tổng quan thấp nhất đo độc lập 0,56). Đổi embedding thì đo lại gate.
   overview_route: false
-  overview_route_threshold: 0.76
-  overview_route_margin: 0.05
+  overview_route_gate: 0.52
+  overview_classifier_num_predict: 8   # token tối đa của lần phân loại (một từ)
+  overview_cache_size: 256             # LRU quyết định của LLM theo câu hỏi chuẩn hoá (chỉ nhớ câu LLM trả lời được)
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng

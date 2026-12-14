@@ -193,6 +193,7 @@ embedding:
   device: cpu                # cpu để khỏi tranh VRAM với LLM; đo rồi mới đổi
   batch_size: 4              # lô nhỏ: đoạn dài tới ~2200 token, lô lớn trên CPU tốn nhiều RAM (không đổi kết quả vector)
   max_seq_length: 8192
+  cache: false               # true: lưu vector từng đoạn (vector_cache.npz cạnh chỉ mục) để dựng lại chỉ nhúng đoạn mới/đã đổi chữ; không đổi kết quả. Tắt cho tới khi đo xong
 
 retrieval:
   mode: hybrid               # kết hợp vector + BM25 bằng RRF; hybrid_graph (thêm đồ thị) thấp hơn trên bộ 36 câu đã duyệt

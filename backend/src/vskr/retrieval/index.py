@@ -8,6 +8,7 @@ import numpy as np
 
 from .bm25 import BM25, tokenize
 from .chunker import make_chunks, make_scene_chunks, make_slide_chunks
+from . import embedding_cache
 from .contextual import CACHE_FILE as CONTEXT_CACHE_FILE, ContextGenerator, retrieval_text
 from ..config import data_dir, index_dir, video_dir, videos_dir
 from .knowledge_graph import build_graph, preserve_verified_relations
@@ -364,11 +365,21 @@ def build(cfg, embedder, progress=None, output_dir=None):
             print(f"[contextual] CẢNH BÁO: {context_info['without_context']} đoạn video không có câu ngữ cảnh (Ollama tắt "
                   "hoặc lỗi?); tìm kiếm vẫn chạy nhưng kém hơn số đo. Chạy lại `vskr index` khi Ollama chạy để sinh nốt.")
     t0 = time.time()
-    vectors = embedder.encode_passages([retrieval_text(c) for c in chunks])
-    if progress:
-        progress("graph", "Đang dựng đồ thị khái niệm…")
     idir = Path(output_dir) if output_dir is not None else index_dir(cfg)
     idir.mkdir(parents=True, exist_ok=True)
+    passages = [retrieval_text(c) for c in chunks]
+    cache_stats = None
+    if bool(cfg["embedding"].get("cache", False)):
+        # Như cache ngữ cảnh: dựng vào ``output_dir`` thì mồi thêm từ cache của chỉ mục đang chạy.
+        live_vectors = index_dir(cfg) / embedding_cache.CACHE_FILE
+        vectors, cache_stats = embedding_cache.encode_with_cache(
+            embedder, passages, cfg["embedding"], idir / embedding_cache.CACHE_FILE,
+            seed_path=live_vectors if idir != index_dir(cfg) else None,
+        )
+    else:
+        vectors = embedder.encode_passages(passages)
+    if progress:
+        progress("graph", "Đang dựng đồ thị khái niệm…")
     old_graph_path = idir / "knowledge_graph.json"
     old_graph = None
     if old_graph_path.is_file():
@@ -408,8 +419,11 @@ def build(cfg, embedder, progress=None, output_dir=None):
     }
     if context_info is not None:
         info["contextual"] = context_info
+    info["embedding_cache"] = {"enabled": cache_stats is not None, **(cache_stats or {"hits": 0, "computed": len(chunks)})}
     write_json(idir / "index_info.json", info)
-    print(f"[index] {len(chunks)} chunk, nhúng trong {info['embed_seconds']}s")
+    cache_note = (f" (cache: {cache_stats['hits']} đoạn dùng lại, {cache_stats['computed']} đoạn nhúng mới)"
+                  if cache_stats is not None else "")
+    print(f"[index] {len(chunks)} chunk, nhúng trong {info['embed_seconds']}s{cache_note}")
     return info
 
 

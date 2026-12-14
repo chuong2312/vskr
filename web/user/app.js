@@ -194,6 +194,13 @@ async function refreshMyJobs() {
     const previousStatuses = new Map(state.jobs.map((job) => [job.job_id, job.status]));
     state.jobs = jobs;
     state.libraryJobsFresh = true;
+    // Lần hỏi trước lỗi mà lần này được: bỏ dòng lỗi cũ trên trang Thư viện (chỉ khi dòng đó vẫn là lỗi của lần hỏi).
+    const libraryStatus = $("#library-dialog-status");
+    if (state.jobPollError && libraryStatus.textContent === state.jobPollError) {
+      libraryStatus.textContent = "";
+      libraryStatus.classList.toggle("error", false);
+    }
+    state.jobPollError = "";
     renderContentJobs();
     renderLibraryBadge();
     renderLibraryCards();
@@ -213,7 +220,10 @@ async function refreshMyJobs() {
   } catch (error) {
     const message = error.message || "Không tải được trạng thái xử lý.";
     if (contentDialog.open) setContentDialogStatus(message, "error");
-    else if (libraryDialog.open) setStatus(message, "error", $("#library-dialog-status"));
+    else if (libraryDialog.open) {
+      setStatus(message, "error", $("#library-dialog-status"));
+      state.jobPollError = message;
+    }
   } finally {
     state.jobPollInFlight = false;
   }

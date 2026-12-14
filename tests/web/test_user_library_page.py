@@ -235,6 +235,16 @@ const toastIn = () => ({ host: nodes["#app-toast"].parentElement.name, text: nod
   out.documentKind = state.jobs[0].kind;
   // Lỗi hỏi trạng thái khi chỉ còn trang Thư viện mở: báo ngay trên trang.
   out.refreshError = { text: nodes["#library-dialog-status"].textContent, error: nodes["#library-dialog-status"].error };
+  // Lần hỏi sau được: dòng lỗi cũ biến mất. Nhưng một thông báo khác (ví dụ "Đã gửi duyệt") thì giữ nguyên.
+  jobsReply = async () => [];
+  await api.refreshMyJobs();
+  out.errorCleared = { text: nodes["#library-dialog-status"].textContent, error: nodes["#library-dialog-status"].error };
+  jobsReply = async () => { throw new Error("boom"); };
+  await api.refreshMyJobs();
+  nodes["#library-dialog-status"].textContent = "Đã gửi “Ghi chú” cho admin duyệt.";
+  jobsReply = async () => [];
+  await api.refreshMyJobs();
+  out.otherMessageKept = nodes["#library-dialog-status"].textContent;
   // Không còn hộp nào mở: thông báo về lại trang chính.
   libraryDialog.open = false;
   api.showToast("Xong.");
@@ -266,6 +276,7 @@ const make = (jobs) => ({
   renderContentJobs: () => log.push("renderContentJobs"), renderLibraryBadge() {}, renderLibraryCards: () => log.push("renderLibraryCards"),
   showToast: (text) => log.push(`toast ${text}`), loadLibrary: async () => log.push("loadLibrary"),
   renderLibraryDialog: async (scope) => log.push(`renderLibraryDialog ${scope}`),
+  $: () => ({ textContent: "", classList: { toggle() {} } }), setStatus: (text) => log.push(`setStatus ${text}`),
   setContentDialogStatus() {}, setInterval: () => { log.push("setInterval"); return 1; }, clearInterval: () => log.push("clearInterval"),
   Array, Map, Error,
 });
@@ -443,6 +454,8 @@ class TestLibraryPageAddFlow(unittest.TestCase):
 
     def test_errors_show_on_the_library_page(self):
         self.assertEqual(self.out["refreshError"], {"text": "boom", "error": True})
+        self.assertEqual(self.out["errorCleared"], {"text": "", "error": False})
+        self.assertEqual(self.out["otherMessageKept"], "Đã gửi “Ghi chú” cho admin duyệt.")
         self.assertEqual(self.out["noProject"], {"library": "Chưa tải được thư viện. Hãy thử lại sau.", "app": "", "contentOpen": False})
         self.assertEqual(self.out["noProjectMain"], "Chưa tải được thư viện. Hãy thử lại sau.")
 

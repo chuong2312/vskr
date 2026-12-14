@@ -986,7 +986,7 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
 .library-visibility-icon.pending { background:#fff4db; color:#8a4b00; }
 .library-visibility-icon.public { background:#e0f2fe; color:#075985; }
 .library-visibility-note { margin:0; padding:10px 12px; border-radius:10px; background:var(--thumb-doc); color:var(--ink); font-size:.8125rem; line-height:1.5; }
-.library-page .app-toast { left:50%; }  /* thông báo nằm trong trang Thư viện: giữa màn hình, không lệch theo thanh bên */
+.library-page .app-toast, .content-dialog .app-toast { left:50%; }  /* thông báo nằm trong hộp thoại: giữa màn hình, không lệch theo thanh bên */
 @media (max-width:640px) {
   .library-page-inner { padding:16px 16px 28px; gap:16px; }
   .library-page-head { align-items:flex-start; }

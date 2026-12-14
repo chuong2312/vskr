@@ -26,13 +26,13 @@ FRAMES = [float(t) for t in range(0, 400, 10)]  # 40 frame
 class TestFilterScreenText(unittest.TestCase):
     def setUp(self):
         self.rows = [
-            _row("VIDU.EDU.VN GIANGVIENA", 0, 390, 705),            # watermark, mọi frame, mép dưới
+            _row("VIDU.EDU.VN GIANGVIENA", 0, 390, 705),                 # watermark, mọi frame, mép dưới
             _row("Object Explorer Dashboard Properties", 0, 200, 60),    # menu, nửa video, mép trên
             _row("Object Explorer Dashbcard Properties", 210, 300, 62),  # OCR đọc lệch 1 từ: vẫn là menu
             _row("Kiến trúc vật lý của PostgreSQL", 100, 110, 360),      # nội dung slide, giữa màn hình
             _row("hire_date timestamp without time zone", 300, 310, 300),
             _row("Bảng employees", 20, 30, 50),                          # mép trên nhưng từ hiếm → giữ
-            _row("1234567890 Hoc Vien A", 200, 200, 400),             # mã số sinh viên trong khung chat
+            _row("1234567890 Hoc Vien A", 200, 200, 400),                # mã số sinh viên trong khung chat
         ]
 
     def _kept(self, **options):

@@ -258,14 +258,18 @@ Sao lưu `data/` (kể cả khi `vskr serve` đang chạy):
 - Mỗi lần tạo thư mục `vskr-backup-YYYYMMDD-HHMMSS/` (quyền 0700, file 0600 vì có dữ liệu cá nhân): `data/`, `MANIFEST.sha256`, `backup_info.json`, và `env/.env` nếu có `--include-env`. Bản đang chép nằm ở `.partial` và chỉ đổi tên khi xong.
 - Các file `*.sqlite3` chép bằng API sao lưu trực tuyến của SQLite và phải qua `PRAGMA integrity_check`; file không đổi so với bản trước được nối cứng (ổ không hỗ trợ thì chép thường). Đích không được nằm trong `data/` hoặc trong mã nguồn.
 - `vskr doctor` hiện lần sao lưu cuối và cảnh báo khi chưa có hoặc quá 7 ngày.
+- Đừng sao lưu khi đang xử lý video hoặc lập chỉ mục: lệnh từ chối nếu `jobs.sqlite3` còn job đang xếp hàng hoặc đang chạy (thêm `--force` nếu chắc chắn). File thường bị đổi trong lúc chép thì được chép lại một lần, vẫn đổi thì báo lỗi.
+- Công cụ không đi theo symlink (cả thư mục lẫn file): chúng bị bỏ qua, in cảnh báo và ghi vào `skipped_symlinks` trong `backup_info.json`. Thiếu quyền đọc một thư mục hoặc file thì lệnh báo lỗi, không bỏ sót im lặng. Các file phụ `*.sqlite3-wal`, `-shm`, `-journal` không được chép (DB đã được gộp sẵn vào bản sao).
+- Trên ổ Windows (`/mnt/*`) quyền 0700/0600 gần như không có tác dụng và nối cứng thường không dùng được (tự chuyển sang chép thường, tốn chỗ hơn). Bản sao chứa dữ liệu cá nhân (và `.env` nếu dùng `--include-env`), nên giữ USB/ổ đĩa riêng tư.
+- Thư mục `.partial` còn sót từ lần bị ngắt không bị tự xoá; lần sau lệnh chỉ cảnh báo, hãy kiểm tra rồi xoá tay.
 
 Khôi phục:
 
 1. Dừng máy chủ (`vskr serve`) và mọi job.
 2. Chạy `vskr backup --verify <thư mục bản sao lưu>`; chỉ khôi phục khi báo đúng hết.
-3. Xoá các file `*.sqlite3-wal` và `*.sqlite3-shm` còn sót trong `data/` (nếu để lại, SQLite có thể ghép nhầm với bản DB cũ).
-4. Chép nội dung `<bản sao lưu>/data/` về `data/` (ví dụ `cp -a <bản sao lưu>/data/. data/`); chép `env/.env` về thư mục gốc nếu cần.
-5. Chạy lại `vskr serve`.
+3. Dời thư mục dữ liệu hiện tại sang chỗ khác thay vì ghi đè: `mv data data.cu-$(date +%Y%m%d)`. Cách này cũng đưa đi các file `*.sqlite3-wal`/`-shm`/`-journal` còn sót (nếu để lại, SQLite có thể ghép nhầm với DB đã khôi phục). Đừng dùng `cp -a ... data/` đè lên `data/` cũ vì sẽ trộn file cũ với file mới.
+4. Chép bản sao về: `cp -a <bản sao lưu>/data data`; chép `env/.env` về thư mục gốc nếu cần.
+5. Chạy lại `vskr serve`. Khi chắc chắn mọi thứ đúng mới xoá `data.cu-*`.
 
 ## Phạm vi hiện tại
 

@@ -76,6 +76,7 @@ def main():
     p.add_argument("--dest", help="thư mục đích đã tồn tại, ngoài data/ và ngoài mã nguồn (nên là ổ ngoài)")
     p.add_argument("--include-env", action="store_true", help="chép thêm file .env (chứa bí mật) vào env/.env")
     p.add_argument("--keep", type=int, help="giữ N bản mới nhất do công cụ này tạo trong đích, xoá bản cũ hơn (mặc định: không xoá)")
+    p.add_argument("--force", action="store_true", help="vẫn sao lưu khi còn job đang xếp hàng hoặc đang chạy (không nên)")
     p.add_argument("--verify", metavar="DIR", help="kiểm tra hash và integrity_check của một bản sao lưu rồi thoát")
     p = sub.add_parser("admin", help="tiện ích quản trị an toàn")
     admin_sub = p.add_subparsers(dest="admin_cmd", required=True)
@@ -110,7 +111,7 @@ def main():
                 sys.exit(0 if ok else 1)
             if not args.dest:
                 ap.error("cần --dest (hoặc --verify DIR)")
-            backup.create_backup(data_dir(cfg), args.dest, env_path=ROOT / ".env" if args.include_env else None, keep=args.keep)
+            backup.create_backup(data_dir(cfg), args.dest, env_path=ROOT / ".env" if args.include_env else None, keep=args.keep, force=args.force)
         except backup.BackupError as exc:
             print(f"[backup] LỖI: {exc}", file=sys.stderr)
             sys.exit(1)

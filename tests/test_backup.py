@@ -108,7 +108,7 @@ class BackupTest(unittest.TestCase):
         for i in range(3):
             d = self.dest / f"vskr-backup-2020010{i + 1}-000000"
             d.mkdir()
-            (d / backup.INFO).write_text(json.dumps({"tool": backup.TOOL}), encoding="utf-8")
+            (d / backup.INFO).write_text(json.dumps({"tool": backup.TOOL, "created_at": f"2020-01-0{i + 1}T00:00:00+00:00"}), encoding="utf-8")
             cu.append(d)
         la = self.dest / "vskr-backup-20190101-000000"  # giống tên nhưng không có dấu công cụ
         la.mkdir()
@@ -140,7 +140,7 @@ class BackupTest(unittest.TestCase):
             return that(src, dst, *a, **k)
 
         with mock.patch.object(backup.shutil, "copy2", hong):
-            with self.assertRaises(OSError):
+            with self.assertRaises(backup.BackupError):
                 self.run_backup()
         self.assertEqual(list(self.dest.iterdir()), [])
 
@@ -173,6 +173,165 @@ class BackupTest(unittest.TestCase):
         self.assertNotIn("CẢNH BÁO", backup.last_backup_line(self.data))
         sau = datetime.now(timezone.utc) + timedelta(days=8)
         self.assertIn("CẢNH BÁO", backup.last_backup_line(self.data, now=sau))
+
+    def _bak_gia(self, ten, created_at, tool=backup.TOOL):
+        d = self.dest / ten
+        d.mkdir()
+        (d / backup.INFO).write_text(json.dumps({"tool": tool, "created_at": created_at}), encoding="utf-8")
+        return d
+
+    def test_keep_khong_bao_gio_xoa_ban_vua_tao(self):
+        tuong_lai = self._bak_gia("vskr-backup-29990101-000000", "2999-01-01T00:00:00+00:00")
+        moi = self.run_backup(keep=1)
+        self.assertTrue(moi.is_dir())
+        self.assertTrue(tuong_lai.is_dir())  # mới nhất theo created_at nên được giữ; bản vừa tạo vẫn không bị xoá
+
+    def test_keep_khong_dong_vao_symlink_hay_ten_la(self):
+        that = self.tmp / "ngoai"
+        that.mkdir()
+        (that / backup.INFO).write_text(json.dumps({"tool": backup.TOOL, "created_at": "2000-01-01T00:00:00+00:00"}), encoding="utf-8")
+        lien_ket = self.dest / "vskr-backup-20000101-000000"
+        lien_ket.symlink_to(that, target_is_directory=True)
+        la = self._bak_gia("vskr-backup-abc", "2000-01-01T00:00:00+00:00")
+        self.run_backup(keep=1)
+        self.assertTrue(that.is_dir() and (that / backup.INFO).is_file())
+        self.assertTrue(lien_ket.is_symlink())
+        self.assertTrue(la.is_dir())
+
+    @unittest.skipIf(os.geteuid() == 0, "root đọc được mọi thư mục")
+    def test_thu_muc_khong_doc_duoc_lam_that_bai(self):
+        kho = self.data / "kin"
+        kho.mkdir()
+        (kho / "a.txt").write_text("a", encoding="utf-8")
+        os.chmod(kho, 0)
+        self.addCleanup(os.chmod, kho, 0o700)
+        with self.assertRaises(backup.BackupError):
+            self.run_backup()
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root đọc được mọi file")
+    def test_file_khong_doc_duoc_lam_that_bai(self):
+        f = self.data / "kin.txt"
+        f.write_text("x", encoding="utf-8")
+        os.chmod(f, 0)
+        self.addCleanup(os.chmod, f, 0o600)
+        with self.assertRaises(backup.BackupError):
+            self.run_backup()
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_symlink_khong_duoc_theo_va_duoc_ghi_lai(self):
+        ngoai = self.tmp / "ngoai"
+        ngoai.mkdir()
+        (ngoai / "bi-mat.txt").write_text("BÍ MẬT", encoding="utf-8")
+        (self.data / "lk_dir").symlink_to(ngoai, target_is_directory=True)
+        (self.data / "lk_file.txt").symlink_to(ngoai / "bi-mat.txt")
+        out = self.run_backup()
+        self.assertFalse(list(out.rglob("bi-mat.txt")))
+        self.assertFalse((out / "data" / "lk_file.txt").exists() or (out / "data" / "lk_file.txt").is_symlink())
+        self.assertFalse((out / "data" / "lk_dir").exists())
+        info = json.loads((out / backup.INFO).read_text(encoding="utf-8"))
+        self.assertEqual(sorted(info["skipped_symlinks"]), ["lk_dir", "lk_file.txt"])
+
+    def test_ghi_de_cung_kich_thuoc_va_khoi_phuc_mtime_van_chep_lai(self):
+        f = self.data / "notes.txt"
+        lan1 = self.run_backup()
+        st = f.stat()
+        f.write_text("XIN CHÀO", encoding="utf-8")  # cùng số byte với "xin chào"
+        self.assertEqual(f.stat().st_size, st.st_size)
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        time.sleep(1.1)
+        lan2 = self.run_backup()
+        self.assertEqual((lan2 / "data" / "notes.txt").read_text(encoding="utf-8"), "XIN CHÀO")
+        self.assertEqual((lan1 / "data" / "notes.txt").read_text(encoding="utf-8"), "xin chào")
+
+    def test_file_doi_trong_luc_chep_duoc_chep_lai_mot_lan(self):
+        f = self.data / "notes.txt"
+        that = shutil.copy2
+        dem = []
+
+        def doi(src, dst, *a, **k):
+            r = that(src, dst, *a, **k)
+            if Path(src) == f and not dem:
+                dem.append(1)
+                f.write_text("noi dung moi dai hon", encoding="utf-8")
+            return r
+
+        with mock.patch.object(backup.shutil, "copy2", doi):
+            out = self.run_backup()
+        self.assertEqual((out / "data" / "notes.txt").read_text(encoding="utf-8"), "noi dung moi dai hon")
+
+    def test_file_doi_lien_tuc_thi_bao_loi(self):
+        f = self.data / "notes.txt"
+        that = shutil.copy2
+        n = []
+
+        def doi(src, dst, *a, **k):
+            r = that(src, dst, *a, **k)
+            if Path(src) == f:
+                n.append(1)
+                f.write_text("x" * (len(n) + 20), encoding="utf-8")
+            return r
+
+        with mock.patch.object(backup.shutil, "copy2", doi):
+            with self.assertRaises(backup.BackupError):
+                self.run_backup()
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_tu_choi_khi_con_job_dang_chay_tru_khi_force(self):
+        conn = sqlite3.connect(self.data / "jobs.sqlite3")
+        conn.execute("CREATE TABLE jobs (job_id TEXT, status TEXT)")
+        conn.execute("INSERT INTO jobs VALUES ('j1', 'running')")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(backup.BackupError) as cm:
+            self.run_backup()
+        self.assertIn("job", str(cm.exception))
+        self.assertEqual(list(self.dest.iterdir()), [])
+        self.assertTrue(self.run_backup(force=True).is_dir())
+
+    def test_loi_ghi_state_chi_canh_bao(self):
+        logs = []
+        with mock.patch.object(backup.os, "replace", side_effect=OSError("ổ chỉ đọc")):
+            out = self.run_backup(log=logs.append)
+        self.assertTrue(out.is_dir())
+        self.assertTrue(any("CẢNH BÁO" in m for m in logs))
+
+    def test_csdl_nguon_bien_mat_khong_tao_db_rong(self):
+        ma = self.tmp / "khong-co.sqlite3"
+        with self.assertRaises(sqlite3.Error):
+            backup._backup_sqlite(ma, self.tmp / "dich.sqlite3")
+        self.assertFalse(ma.exists())
+
+    def test_verify_tu_choi_duong_dan_xau_va_sai_so_file(self):
+        out = self.run_backup()
+        with open(out / backup.MANIFEST, "a", encoding="utf-8") as f:
+            f.write("0" * 64 + "  ../ngoai.txt\n")
+        ok, lines = backup.verify_backup(out)
+        self.assertFalse(ok)
+        self.assertTrue(any("KHÔNG HỢP LỆ" in line for line in lines))
+        self.assertTrue(any("SỐ FILE" in line for line in lines))
+
+    def test_chi_bo_qua_file_phu_cua_sqlite(self):
+        (self.data / "ghi-chu-wal").write_text("x", encoding="utf-8")
+        (self.data / "a.sqlite3-wal").write_text("x", encoding="utf-8")
+        out = self.run_backup()
+        self.assertTrue((out / "data" / "ghi-chu-wal").is_file())
+        self.assertFalse((out / "data" / "a.sqlite3-wal").exists())
+
+    def test_partial_mo_coi_chi_canh_bao_khong_xoa(self):
+        mo_coi = self.dest / "vskr-backup-20200101-000000.partial"
+        mo_coi.mkdir()
+        logs = []
+        self.run_backup(log=logs.append)
+        self.assertTrue(mo_coi.is_dir())
+        self.assertTrue(any("partial" in m for m in logs))
+
+    def test_khong_du_cho_trong_thi_tu_choi(self):
+        gia = mock.Mock(free=1000)
+        with mock.patch.object(backup.shutil, "disk_usage", return_value=gia):
+            with self.assertRaises(backup.BackupError):
+                self.run_backup()
+        self.assertEqual(list(self.dest.iterdir()), [])
 
 
 if __name__ == "__main__":

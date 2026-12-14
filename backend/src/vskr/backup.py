@@ -8,10 +8,11 @@ File thường giống hệt bản sao lưu trước (cùng kích thước, mtim
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
-import time
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,9 +23,10 @@ PREFIX = "vskr-backup-"
 MANIFEST = "MANIFEST.sha256"
 INFO = "backup_info.json"
 STATE = "backup_state.json"
-SKIP_SUFFIXES = ("-wal", "-shm", "-journal")
+SQLITE_SIDECARS = (".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal")
+NAME_RE = re.compile(r"^vskr-backup-\d{8}-\d{6}$")
+SPACE_MARGIN = 64 * 1024 * 1024
 STALE_DAYS = 7
-_MTIME_TOLERANCE_S = 2.0  # ổ FAT/NTFS làm tròn mtime
 
 
 class BackupError(Exception):
@@ -58,7 +60,7 @@ def _check_dest(dest, data, repo_root):
 def _integrity(db_path):
     """Kết quả ``PRAGMA integrity_check`` của file SQLite (mở chỉ đọc); "ok" là tốt."""
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(_ro_uri(db_path), uri=True)
         try:
             rows = conn.execute("PRAGMA integrity_check").fetchall()
         finally:
@@ -68,9 +70,16 @@ def _integrity(db_path):
         return f"lỗi: {exc}"
 
 
+def _ro_uri(path):
+    return "file:" + urllib.parse.quote(str(path)) + "?mode=ro"
+
+
 def _backup_sqlite(src, dst):
-    """Chép DB bằng API sao lưu trực tuyến rồi đưa về journal_mode=DELETE để không sinh ``-wal`` bên bản sao."""
-    s = sqlite3.connect(str(src))
+    """Chép DB bằng API sao lưu trực tuyến rồi đưa về journal_mode=DELETE để không sinh ``-wal`` bên bản sao.
+
+    Mở nguồn bằng URI chỉ đọc để file nguồn đã biến mất không bị tạo thành DB rỗng.
+    """
+    s = sqlite3.connect(_ro_uri(src), uri=True)
     d = sqlite3.connect(str(dst))
     try:
         s.backup(d)
@@ -91,20 +100,31 @@ def _read_manifest(directory):
     return out
 
 
-def _is_tool_backup(path):
-    """Thư mục do công cụ này tạo: tên ``vskr-backup-*`` (không phải ``.partial``) và có ``backup_info.json`` đúng dấu."""
+def _read_info(path):
+    """``backup_info.json`` của bản sao lưu do công cụ này tạo, không thì None.
+
+    Chỉ nhận thư mục thật (không phải symlink) có tên ``vskr-backup-YYYYMMDD-HHMMSS`` và đúng dấu công cụ.
+    """
     p = Path(path)
-    if not p.is_dir() or not p.name.startswith(PREFIX) or p.name.endswith(".partial"):
-        return False
+    if p.is_symlink() or not p.is_dir() or not NAME_RE.match(p.name):
+        return None
     try:
-        return json.loads((p / INFO).read_text(encoding="utf-8")).get("tool") == TOOL
-    except (OSError, ValueError, AttributeError):
-        return False
+        info = json.loads((p / INFO).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(info, dict) or info.get("tool") != TOOL or not isinstance(info.get("created_at"), str):
+        return None
+    return info
 
 
 def list_backups(dest):
-    """Các bản sao lưu hợp lệ trong ``dest``, cũ nhất trước."""
-    return sorted((p for p in Path(dest).iterdir() if _is_tool_backup(p)), key=lambda p: p.name)
+    """Các bản sao lưu hợp lệ trong ``dest``, cũ nhất trước (xếp theo ``created_at`` trong ``backup_info.json``)."""
+    found = []
+    for p in Path(dest).iterdir():
+        info = _read_info(p)
+        if info is not None:
+            found.append((info["created_at"], p.name, p))
+    return [p for _, _, p in sorted(found)]
 
 
 def _git_commit(repo_root):
@@ -115,18 +135,9 @@ def _git_commit(repo_root):
         return None
 
 
-def _reusable(prev_dir, prev_manifest, rel, st):
-    """Đường dẫn file trong bản trước nếu giống hệt (kích thước, mtime, có hash trong manifest), không thì None."""
-    if prev_dir is None or rel not in prev_manifest:
-        return None
-    p = prev_dir / rel
-    try:
-        ps = p.stat()
-    except OSError:
-        return None
-    if ps.st_size == st.st_size and abs(ps.st_mtime - st.st_mtime) <= _MTIME_TOLERANCE_S:
-        return p
-    return None
+def _signature(st):
+    """Dấu nhận biết file nguồn: kích thước, mtime_ns, ctime_ns, inode. ctime không đặt lại được bằng utime."""
+    return [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
 
 
 def _mkdir_private(path):
@@ -134,7 +145,58 @@ def _mkdir_private(path):
     os.chmod(path, 0o700)
 
 
-def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=print):
+def _check_jobs(data):
+    """Báo lỗi nếu ``jobs.sqlite3`` còn job đang xếp hàng hoặc đang chạy (file đang bị ghi dồn dập, chỉ mục dễ lệch)."""
+    db = Path(data) / "jobs.sqlite3"
+    if not db.is_file():
+        return
+    try:
+        conn = sqlite3.connect(_ro_uri(db), uri=True)
+        try:
+            n = conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return  # không đọc được thì để bước sao lưu DB báo lỗi nếu thật sự hỏng
+    if n:
+        raise BackupError(
+            f"Còn {n} job đang xếp hàng hoặc đang chạy. Đừng sao lưu khi đang xử lý video hoặc lập chỉ mục "
+            "(các file có thể đổi giữa chừng). Đợi job xong, hoặc thêm --force nếu chắc chắn."
+        )
+
+
+def _scan(data):
+    """Duyệt ``data``: trả về (các file thường [(rel_dir, tên, đường dẫn)], các thư mục con, các symlink bị bỏ qua).
+
+    Không đi theo symlink (cả thư mục lẫn file); lỗi duyệt (vd. thiếu quyền) làm sao lưu thất bại thay vì bỏ sót im lặng.
+    """
+    files, dirs_out, links = [], [], []
+
+    def onerror(exc):
+        raise BackupError(f"Không duyệt được thư mục {exc.filename}: {exc.strerror or exc}")
+
+    for cur, dirs, names in os.walk(data, onerror=onerror):
+        dirs.sort()
+        rel_dir = Path(cur).relative_to(data)
+        for d in list(dirs):
+            if os.path.islink(os.path.join(cur, d)):
+                dirs.remove(d)
+                links.append((rel_dir / d).as_posix())
+        dirs_out.append(rel_dir)
+        for fname in sorted(names):
+            src = Path(cur) / fname
+            if src.is_symlink():
+                links.append((rel_dir / fname).as_posix())
+            elif not fname.endswith(SQLITE_SIDECARS):
+                files.append((rel_dir, fname, src))
+    return files, dirs_out, links
+
+
+def _orphans(dest):
+    return sorted(p.name for p in Path(dest).iterdir() if p.name.startswith(PREFIX) and p.name.endswith(".partial"))
+
+
+def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=print, force=False):
     """Sao lưu ``data`` vào ``dest``; trả về thư mục bản sao lưu. ``env_path`` khác None thì chép thêm ``env/.env``."""
     data = Path(data)
     if not data.is_dir():
@@ -142,65 +204,110 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
     if keep is not None and keep < 1:
         raise BackupError("--keep phải >= 1")
     dest = _check_dest(dest, data, repo_root)
+    if not force:
+        _check_jobs(data)
     now = datetime.now(timezone.utc)
     name = PREFIX + now.strftime("%Y%m%d-%H%M%S")
     final, partial = dest / name, dest / (name + ".partial")
     if final.exists() or partial.exists():
         raise BackupError(f"Đã có {name} (hoặc bản .partial) trong đích; đợi một giây rồi chạy lại.")
+    orphans = _orphans(dest)
+    if orphans:
+        log(f"[backup] CẢNH BÁO: có thư mục .partial dở dang từ lần bị ngắt, không tự xoá, hãy kiểm tra và xoá tay: {', '.join(orphans)}")
     previous = list_backups(dest)
-    prev_dir = previous[-1] if previous else None
-    prev_manifest = {}
-    if prev_dir is not None:
+    prev_dir, prev_manifest, prev_sources = None, {}, {}
+    if previous:
         try:
-            prev_manifest = _read_manifest(prev_dir)
+            prev_manifest = _read_manifest(previous[-1])
+            prev_sources = _read_info(previous[-1]).get("sources") or {}
+            prev_dir = previous[-1]
         except OSError:
             prev_dir = None
 
+    files, dirs_out, links = _scan(data)
+    if links:
+        log(f"[backup] CẢNH BÁO: bỏ qua {len(links)} symlink (không đi theo): {', '.join(links[:10])}" + (" ..." if len(links) > 10 else ""))
+
+    # Lập kế hoạch: file nào nối cứng được (nguồn không đổi từng bit theo dấu nhận biết), file nào phải chép.
+    plan, need = [], 0
+    for rel_dir, fname, src in files:
+        rel = "data/" + (rel_dir / fname).as_posix()
+        try:
+            st = src.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise BackupError(f"Không đọc được {src}: {exc.strerror or exc}")
+        is_db = fname.endswith(".sqlite3")
+        old = None
+        if not is_db and prev_dir is not None and rel in prev_manifest and prev_sources.get(rel) == _signature(st):
+            cand = prev_dir / rel
+            if cand.is_file() and not cand.is_symlink() and cand.stat().st_size == st.st_size:
+                old = cand
+        if old is None:
+            need += st.st_size
+            if is_db:
+                wal = Path(str(src) + "-wal")
+                need += wal.stat().st_size if wal.exists() else 0
+        plan.append((rel, src, st, is_db, old))
+    if env_path is not None:
+        env_path = Path(env_path)
+        if not env_path.is_file():
+            raise BackupError(f"Không thấy file .env: {env_path}")
+    free = shutil.disk_usage(dest).free
+    if free < need + SPACE_MARGIN:
+        raise BackupError(f"Ổ đích không đủ chỗ: cần khoảng {(need + SPACE_MARGIN) / 1e6:.0f} MB, còn {free / 1e6:.0f} MB.")
+
     _mkdir_private(partial)
-    manifest, integrity, linked, skipped = {}, {}, 0, []
+    manifest, integrity, sources, linked, skipped = {}, {}, {}, 0, []
     link_ok = True
     try:
         body = partial / "data"
         _mkdir_private(body)
-        for cur, dirs, files in os.walk(data):
-            dirs.sort()
-            rel_dir = Path(cur).relative_to(data)
+        for rel_dir in dirs_out:
             _mkdir_private(body / rel_dir)
-            for fname in sorted(files):
-                if fname.endswith(SKIP_SUFFIXES):
-                    continue
-                src = Path(cur) / fname
-                rel = "data/" + (rel_dir / fname).as_posix()
-                dst = partial / rel
-                try:
-                    if fname.endswith(".sqlite3"):
-                        _backup_sqlite(src, dst)
-                        os.chmod(dst, 0o600)
-                        result = _integrity(dst)
-                        integrity[rel] = result
-                        if result != "ok":
-                            raise BackupError(f"CSDL {rel} không qua integrity_check: {result}")
-                        manifest[rel] = _sha256(dst)
-                        continue
-                    st = src.stat()
-                    old = _reusable(prev_dir, prev_manifest, rel, st) if link_ok else None
-                    if old is not None:
-                        try:
-                            os.link(old, dst)
-                            manifest[rel] = prev_manifest[rel]
-                            linked += 1
-                            continue
-                        except OSError:
-                            link_ok = False  # ổ không hỗ trợ nối cứng (vd. /mnt/*): chuyển sang chép thường
-                    shutil.copy2(src, dst)
+        for rel, src, st, is_db, old in plan:
+            dst = partial / rel
+            try:
+                if is_db:
+                    _backup_sqlite(src, dst)
                     os.chmod(dst, 0o600)
+                    result = _integrity(dst)
+                    integrity[rel] = result
+                    if result != "ok":
+                        raise BackupError(f"CSDL {rel} không qua integrity_check: {result}")
                     manifest[rel] = _sha256(dst)
-                except FileNotFoundError:
-                    skipped.append(rel)  # file tạm bị máy chủ xoá giữa lúc quét và lúc chép
+                    continue
+                if old is not None and link_ok:
+                    try:
+                        os.link(old, dst)
+                        manifest[rel] = prev_manifest[rel]
+                        sources[rel] = prev_sources[rel]
+                        linked += 1
+                        continue
+                    except OSError:
+                        link_ok = False  # ổ không hỗ trợ nối cứng (vd. /mnt/*): chuyển sang chép thường
+                for attempt in (1, 2):
+                    before = src.stat()
+                    shutil.copy2(src, dst)
+                    after = src.stat()
+                    if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
+                        break
+                    if attempt == 2:
+                        raise BackupError(f"{rel} liên tục bị đổi trong lúc chép; hãy dừng việc đang ghi rồi sao lưu lại.")
+                os.chmod(dst, 0o600)
+                manifest[rel] = _sha256(dst)
+                sources[rel] = _signature(before)
+            except FileNotFoundError:
+                skipped.append(rel)  # file tạm bị máy chủ xoá giữa lúc quét và lúc chép
+                dst.unlink(missing_ok=True)
+            except BackupError:
+                raise
+            except sqlite3.Error as exc:
+                raise BackupError(f"Không sao lưu được CSDL {rel}: {exc}")
+            except OSError as exc:
+                raise BackupError(f"Không chép được {rel}: {exc.strerror or exc}")
         if env_path is not None:
-            env_path = Path(env_path)
-            if not env_path.is_file():
-                raise BackupError(f"Không thấy file .env: {env_path}")
             _mkdir_private(partial / "env")
             shutil.copy2(env_path, partial / "env" / ".env")
             os.chmod(partial / "env" / ".env", 0o600)
@@ -217,8 +324,10 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
             "total_bytes": total,
             "linked_files": linked,
             "skipped_vanished": skipped,
+            "skipped_symlinks": links,
             "include_env": env_path is not None,
             "integrity": integrity,
+            "sources": sources,
         }
         (partial / INFO).write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
         os.chmod(partial / INFO, 0o600)
@@ -227,13 +336,18 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
         shutil.rmtree(partial, ignore_errors=True)
         raise
 
-    state = {"time": info["created_at"], "dest": str(dest), "name": name}
-    tmp = data / (STATE + ".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, data / STATE)
+    try:
+        state = {"time": info["created_at"], "dest": str(dest), "name": name}
+        tmp = data / (STATE + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, data / STATE)
+    except OSError as exc:
+        log(f"[backup] CẢNH BÁO: sao lưu xong nhưng không ghi được {STATE}: {exc}; vskr doctor sẽ không thấy lần này.")
     log(f"[backup] {final} | {len(manifest)} file, {total / 1e6:.1f} MB, {linked} file nối cứng")
     if keep is not None:
         for old in list_backups(dest)[:-keep]:
+            if old == final:
+                continue
             shutil.rmtree(old)
             log(f"[backup] đã xoá bản cũ {old.name}")
     return final
@@ -249,7 +363,10 @@ def verify_backup(directory):
         return False, [f"Không đọc được {MANIFEST} trong {d}: {exc}"]
     for rel, expected in sorted(manifest.items()):
         p = d / rel
-        if not p.is_file():
+        if os.path.isabs(rel) or ".." in Path(rel).parts or not _is_inside(p, d):
+            report.append(f"ĐƯỜNG DẪN KHÔNG HỢP LỆ {rel}")
+            problems += 1
+        elif not p.is_file():
             report.append(f"THIẾU   {rel}")
             problems += 1
         elif _sha256(p) != expected:
@@ -266,6 +383,13 @@ def verify_backup(directory):
         if p.is_file() and rel not in known:
             report.append(f"LẠ      {rel} (không có trong manifest)")
             problems += 1
+    try:
+        expected_count = json.loads((d / INFO).read_text(encoding="utf-8")).get("file_count")
+    except (OSError, ValueError, AttributeError):
+        expected_count = None
+    if expected_count != len(manifest):
+        report.append(f"SỐ FILE không khớp: backup_info.json ghi {expected_count}, manifest có {len(manifest)}")
+        problems += 1
     report.append(f"Đã kiểm {len(manifest)} file: " + ("tất cả đều đúng." if not problems else f"{problems} vấn đề."))
     return problems == 0, report
 

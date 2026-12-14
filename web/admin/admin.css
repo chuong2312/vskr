@@ -358,6 +358,7 @@ main .panel { border-radius:14px; box-shadow:0 3px 16px #0b254009; }
   .state.public { background:#14532d; color:#bbf7d0; }
   .state.returned { background:#7f1d1d; color:#fecaca; }
 }
+.review-logged[hidden] { display:none; }
 .review-logged { display:flex; align-items:center; gap:8px; margin:0; padding:9px 12px; border-radius:10px; background:var(--hover); font-size:.85rem; }
 .review-logged svg { flex:none; color:var(--accent); }
 .review-body { display:flex; flex-wrap:wrap; gap:18px; }

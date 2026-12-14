@@ -624,7 +624,7 @@ function timeAgo(value) {
 function itemFacts(item) {
   if (item.kind === "document") return [item.file_type ? `Tài liệu ${item.file_type}` : "Tài liệu"];
   const facts = [item.source_type === "url" ? "Video từ đường dẫn" : "Video tải lên"];
-  if (item.duration) facts.push(fmt(item.duration));
+  if (Number.isFinite(Number(item.duration)) && Number(item.duration) > 0) facts.push(fmt(Number(item.duration)));
   return facts;
 }
 function updatePendingBadge(count) {
@@ -670,19 +670,20 @@ function renderReviewPanel(item) {
   if (!item) { panel.innerHTML = `<p class="review-empty">Chọn một nội dung ở danh sách bên trái để xem và duyệt.</p>`; return; }
   const state = moderationState(item);
   const owned = Boolean(item.owner);
-  const hasFile = item.kind === "video" && item.has_video_file;
+  // Server chỉ phát file của video tải lên (handlers.library.uploaded_video_file); video lấy từ đường dẫn thì mở link gốc.
+  const hasFile = item.kind === "video" && item.source_type === "upload" && Boolean(item.has_video_file);
   const sourceLink = item.kind === "video" ? VskrUrlSafety.safeHttpUrl(item.url || "") : "";
-  // Xem file video/mục tài liệu chưa công khai thì server ghi content.view vào audit (B1).
+  // Server ghi content.view khi admin tải được file video/mục tài liệu chưa công khai (B1); dòng báo chỉ hiện sau khi tải xong.
   const logged = item.visibility !== "public" && (hasFile || item.kind === "document");
   const preview = item.kind === "document"
     ? `<div class="review-doc"><p class="review-doc-title">Mục 1</p><pre id="review-doc-text">Đang tải…</pre></div>`
     : hasFile
       ? `<video class="review-video" controls playsinline preload="metadata" src="${esc(VskrUrlSafety.safeSameOriginPath(`/api/videos/${encodeURIComponent(item.id)}/file`))}"></video>`
-      : `<div class="review-video review-video-msg"><p>Video lấy từ đường dẫn, không có file để xem trong trang.</p>${sourceLink ? `<a href="${esc(sourceLink)}" target="_blank" rel="noopener noreferrer">Mở video gốc</a>` : ""}</div>`;
+      : `<div class="review-video review-video-msg"><p>Video lấy từ đường dẫn, không phát được trong trang.</p>${sourceLink ? `<a href="${esc(sourceLink)}" target="_blank" rel="noopener noreferrer">Mở video gốc</a>` : ""}</div>`;
   const details = [
     ["Người gửi", ownerLabel(item.owner)],
     ["Loại", itemFacts(item).join(" · ")],
-    ...(item.submitted_at ? [["Gửi duyệt", displayTime(item.submitted_at)]] : []),
+    ...(state === "pending" && item.submitted_at ? [["Gửi duyệt", displayTime(item.submitted_at)]] : []),
     ...(item.review_note ? [["Lý do đã báo người gửi", item.review_note]] : []),
   ].map(([term, value]) => `<dt>${esc(term)}</dt><dd>${esc(value)}</dd>`).join("");
   const checks = item.kind === "video"
@@ -697,21 +698,23 @@ function renderReviewPanel(item) {
     actions.push(`<button type="button" class="review-return" data-review="private">Gỡ công khai</button>`);
   }
   panel.innerHTML = `<div class="review-head"><div><h3>${esc(item.title || "Học liệu chưa có tên")}</h3><p>${esc(itemFacts(item).join(" · "))}</p></div><span class="state ${state}">${esc(MODERATION_LABELS[state])}</span></div>`
-    + (logged ? `<p class="review-logged"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2.5 10S5.5 4.5 10 4.5 17.5 10 17.5 10 14.5 15.5 10 15.5 2.5 10 2.5 10z"></path><circle cx="10" cy="10" r="2.3"></circle></svg>Bạn đang xem nội dung chưa công khai. Lần xem này được ghi vào nhật ký.</p>` : "")
+    + (logged ? `<p class="review-logged" hidden><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2.5 10S5.5 4.5 10 4.5 17.5 10 17.5 10 14.5 15.5 10 15.5 2.5 10 2.5 10z"></path><circle cx="10" cy="10" r="2.3"></circle></svg>Bạn đang xem nội dung chưa công khai. Việc xem được ghi vào nhật ký.</p>` : "")
     + `<div class="review-body">${preview}<dl class="review-details">${details}</dl></div>`
     + (state === "pending" ? `<fieldset class="review-checks"><legend>Kiểm tra trước khi duyệt</legend>${checks.map((text) => `<label><input type="checkbox">${esc(text)}</label>`).join("")}</fieldset>` : "")
     + (needsReason ? `<div class="review-reason"><label for="review-reason">Lý do gửi người học <span>(bắt buộc khi ${state === "public" ? "gỡ công khai" : "trả lại"})</span></label><textarea id="review-reason" rows="2" maxlength="500" aria-describedby="review-reason-error" placeholder="Ví dụ: phần cuối mất tiếng, bạn tải bản rõ hơn nhé."></textarea><p class="review-reason-error" id="review-reason-error"></p></div>` : "")
     + `<div class="review-actions">${actions.join("")}${state === "pending" ? `<span class="hint">Chỉ nội dung đã duyệt công khai mới được gửi lên Gemini.</span>` : ""}`
     + `<button type="button" class="small-action danger review-delete" data-review="delete">Xóa</button></div>`;
-  if (item.kind === "document") loadDocumentPreview(item, signature);
+  const showLogged = () => { if (panel.dataset.signature === signature) panel.querySelector(".review-logged")?.removeAttribute("hidden"); };
+  panel.querySelector("video")?.addEventListener("loadedmetadata", showLogged, { once: true });
+  if (item.kind === "document") loadDocumentPreview(item, signature, showLogged);
 }
-async function loadDocumentPreview(item, signature) {
+async function loadDocumentPreview(item, signature, onLoaded) {
   const box = $("#review-doc-text");
   try {
     const r = await adminFetch(`/api/documents/${encodeURIComponent(item.id)}/sections/1`);
     const data = await r.json();
     if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (r.statusText || `HTTP ${r.status}`));
-    if ($("#review-panel").dataset.signature === signature) box.textContent = data.text || "";
+    if ($("#review-panel").dataset.signature === signature) { box.textContent = data.text || ""; onLoaded(); }
   } catch (err) {
     if ($("#review-panel").dataset.signature === signature) box.textContent = `Không tải được nội dung: ${err.message}`;
   }
@@ -736,7 +739,9 @@ $("#library-list").addEventListener("click", (e) => {
   selectedKey = card.dataset.select;
   renderLibraryTable();
   $("#review-panel h3")?.setAttribute("tabindex", "-1");
+  // Hàng chờ vừa được vẽ lại: đưa focus về thẻ đang chọn (màn hẹp thì sang tiêu đề khung xem xét nằm bên dưới).
   if (window.matchMedia("(max-width: 900px)").matches) $("#review-panel h3")?.focus();
+  else $(`#library-list [data-select="${CSS.escape(selectedKey)}"]`)?.focus();
 });
 
 $("#review-panel").addEventListener("click", async (e) => {
@@ -778,12 +783,16 @@ $("#review-panel").addEventListener("click", async (e) => {
     $("#pipeline-status").textContent = kind === "delete" ? `Đã xóa “${title}”.`
       : kind === "public" ? `Đã duyệt công khai “${title}”.`
         : item.visibility === "public" ? `Đã gỡ công khai “${title}”.` : `Đã trả lại “${title}”.`;
-    await loadLibrary(false);
-    await refreshVideos();
   } catch (err) {
     $("#pipeline-status").textContent = `Thao tác thất bại: ${err.message}`;
     buttons.forEach((button) => { if (button.isConnected) button.disabled = false; });
+    return;
   }
+  await loadLibrary(false);
+  // Nội dung vừa đổi trạng thái rời khỏi bộ lọc: focus sang thẻ đầu hàng chờ, hết thẻ thì sang khung xem xét.
+  ($("#library-list [data-select]") || $("#review-panel")).focus();
+  // Danh sách video của mục Thử hỏi; lỗi ở đây không làm thao tác vừa xong thành thất bại.
+  try { await refreshVideos(); } catch { $("#pipeline-status").textContent += " Chưa cập nhật được danh sách video ở mục Thử hỏi."; }
 });
 $("#review-panel").addEventListener("input", (e) => {
   if (e.target.id !== "review-reason") return;

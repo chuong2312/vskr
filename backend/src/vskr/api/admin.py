@@ -5,8 +5,10 @@ chỉ chứa trang ``/admin``, tự chuyển về trang đăng nhập khi chưa 
 liệu đều được ghi audit.
 """
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from ..config import data_dir, load_config
 from ..util import read_json, write_json
 from fastapi.responses import FileResponse, RedirectResponse
@@ -20,8 +22,9 @@ router = APIRouter(dependencies=[Depends(auth.require_admin)])
 
 
 class VisibilityPayload(BaseModel):
-    """Trạng thái quyền xem admin muốn đặt."""
+    """Trạng thái quyền xem admin muốn đặt; ``note`` là lý do khi trả lại (đưa về ``private``) nội dung có chủ."""
     visibility: str
+    note: str | None = Field(default=None, max_length=500)
 
 
 @router.get("/api/admin/content")
@@ -43,6 +46,7 @@ def content():
                            "title": meta.get("title"), "owner": ("guest" if str(owner).startswith("g:") else
                            ("user:" + str(owner).split(":", 1)[-1] if owner else None)),
                            "visibility": meta.get("visibility", "public" if not owner else "private"),
+                           "review_note": meta.get("review_note"),
                            "created_at": meta.get("created_at")})
     return sorted(result, key=lambda item: item["visibility"] != "pending")
 
@@ -58,13 +62,21 @@ def set_content_visibility(kind: str, item_id: str, payload: VisibilityPayload):
     if not meta_path.is_file():
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta = read_json(meta_path)
+    note = (payload.note or "").strip()
+    returned_to_owner = payload.visibility == "private" and bool(meta.get("owner") or meta.get("owner_id"))
+    if returned_to_owner and not note:
+        raise HTTPException(422, "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại.")
     meta["visibility"] = payload.visibility
     meta["visibility_set_by"] = "admin"  # dấu admin đã duyệt: visibility.shareable_outside chỉ tin public có dấu này
+    if returned_to_owner:
+        # Lý do trả lại: chỉ chủ sở hữu (catalog của họ) và admin thấy; duyệt hoặc chủ gửi lại thì xoá.
+        meta["review_note"] = note
+        meta["review_note_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    else:
+        for key in handlers.library.REVIEW_NOTE_KEYS:
+            meta.pop(key, None)
     write_json(meta_path, meta)
-    service = handlers.runtime.state.get("service")
-    if service is not None:
-        target = service.meta if kind == "video" else service.document_meta
-        target[item_id] = {**target.get(item_id, {}), **meta}
+    handlers.library.sync_service_meta(kind, item_id, meta)
     audit.write_event("content.visibility", target_id=item_id, kind=kind, visibility=payload.visibility)
     return {"id": item_id, "visibility": payload.visibility}
 

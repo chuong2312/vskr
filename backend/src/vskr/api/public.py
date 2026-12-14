@@ -560,11 +560,11 @@ def request_visibility(kind: str, item_id: str, payload: VisibilityPayload,
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta["visibility"] = payload.visibility
     meta["visibility_set_by"] = "owner"
+    # Chủ gửi lại hoặc tự rút về riêng tư: lý do trả lại lần trước không còn áp dụng.
+    for key in handlers.library.REVIEW_NOTE_KEYS:
+        meta.pop(key, None)
     write_json(meta_path, meta)
-    service = handlers.runtime.state.get("service")
-    if service is not None:
-        target = service.meta if kind == "video" else service.document_meta
-        target[item_id] = {**target.get(item_id, {}), **meta}
+    handlers.library.sync_service_meta(kind, item_id, meta)
     return {"id": item_id, "visibility": payload.visibility}
 
 

@@ -332,3 +332,5 @@ main .panel { border-radius:14px; box-shadow:0 3px 16px #0b254009; }
  .library-forms { grid-template-columns:1fr; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; } }
+.item-text { display:flex; flex-direction:column; min-width:0; }
+.review-note { display:block; margin-top:4px; color:var(--muted); font-size:.8rem; overflow-wrap:anywhere; }

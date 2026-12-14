@@ -300,6 +300,32 @@ def source_is_visible(source_type: str, source_id: str | None, owner_id=None, *,
                 and indexed_and_visible("document", source_id, owner_id, shared_only=shared_only))
 
 
+REVIEW_NOTE_KEYS = ("review_note", "review_note_at")
+
+
+def sync_service_meta(kind: str, item_id: str, meta: dict) -> None:
+    """Chép metadata vừa ghi file vào bản trong bộ nhớ của service; khoá lý do trả lại đã xoá trên file thì xoá theo."""
+    service = state.get("service")
+    if service is None:
+        return
+    target = service.meta if kind == "video" else service.document_meta
+    updated = {**target.get(item_id, {}), **meta}
+    for key in REVIEW_NOTE_KEYS:
+        if key not in meta:
+            updated.pop(key, None)
+    target[item_id] = updated
+
+
+def _owner_review_fields(meta: dict, item_owner, owner_id) -> dict:
+    """Trạng thái duyệt chỉ trả cho chủ sở hữu: quyền xem hiện tại và lý do admin trả lại (nếu có)."""
+    if not owner_id or item_owner not in {owner_id, f"u:{owner_id}"}:
+        return {}
+    fields = {"visibility": meta.get("visibility", "private")}
+    if meta.get("review_note"):
+        fields["review_note"] = str(meta["review_note"])
+    return fields
+
+
 def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project_id=None, admin=False):
     """Video người xem được thấy (admin thấy hết), kèm link phát (file tải lên, YouTube hoặc URL gốc đã làm sạch); lọc theo chủ sở hữu hoặc project nếu cần."""
     if state["service"] is None:
@@ -345,6 +371,7 @@ def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project
             "duration": meta.get("duration"),
             "playback_url": playback_url,
             "project_id": item_project,
+            **_owner_review_fields(meta, item_owner, owner_id),
         })
     return result
 
@@ -390,5 +417,6 @@ def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, projec
             "title": item.get("title") or item.get("filename") or document_id,
             "sections": count,
             "project_id": item_project,
+            **_owner_review_fields(visibility_meta, item_owner, owner_id),
         })
     return {"videos": videos, "documents": documents}

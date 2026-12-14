@@ -646,10 +646,11 @@ function renderLibraryTable() {
       else actions.push(`<span class="hint">Đang xử lý</span>`);
     } else {
       if (item.visibility === "pending") actions.push(`<button class="small-action" data-visibility="${esc(item.kind)}:${esc(item.id)}:public" type="button">Duyệt công khai</button>`);
-      if (item.visibility !== "private") actions.push(`<button class="small-action" data-visibility="${esc(item.kind)}:${esc(item.id)}:private" type="button">Từ chối</button>`);
+      // Nội dung có chủ: trả lại (hoặc gỡ công khai) phải kèm lý do để người gửi biết vì sao.
+      if (item.visibility !== "private") actions.push(`<button class="small-action" data-visibility="${esc(item.kind)}:${esc(item.id)}:private"${item.owner ? ' data-needs-note="1"' : ""} type="button">${item.visibility === "pending" ? "Trả lại" : "Gỡ công khai"}</button>`);
       actions.push(`<button class="small-action danger" data-delete="${esc(item.kind)}:${esc(item.id)}" type="button">Xóa</button>`);
     }
-    return `<article class="library-item"><div class="library-title-cell"><span class="library-thumb" aria-hidden="true">${item.kind === "document" ? "▤" : "▶"}</span><span class="item-title">${esc(item.title || "Học liệu chưa có tên")}</span></div><span>${item.kind === "document" ? "Tài liệu" : "Video"}</span><span class="state ${stateClass}">${esc(statusText)}</span><span>${esc(extra)}</span><span class="library-actions">${actions.join("")}</span></article>`;
+    return `<article class="library-item"><div class="library-title-cell"><span class="library-thumb" aria-hidden="true">${item.kind === "document" ? "▤" : "▶"}</span><span class="item-text"><span class="item-title">${esc(item.title || "Học liệu chưa có tên")}</span>${item.review_note ? `<small class="review-note">Lý do trả lại: ${esc(item.review_note)}</small>` : ""}</span></div><span>${item.kind === "document" ? "Tài liệu" : "Video"}</span><span class="state ${stateClass}">${esc(statusText)}</span><span>${esc(extra)}</span><span class="library-actions">${actions.join("")}</span></article>`;
   }).join("");
   list.innerHTML = `<div class="library-table-head" aria-hidden="true"><span>Tiêu đề</span><span>Loại</span><span>Trạng thái</span><span>Thời lượng / Số mục</span><span>Thao tác</span></div>${rows}`;
 }
@@ -692,10 +693,21 @@ $("#library-list").addEventListener("click", async (e) => {
     else if (removeJob) r = await adminFetch(`/api/jobs/${encodeURIComponent(removeJob.dataset.deleteJob)}`, { method: "DELETE" });
     else if (visibility) {
       const [kind, id, nextVisibility] = visibility.dataset.visibility.split(":");
+      let note = "";
+      if (visibility.dataset.needsNote) {
+        const answer = window.prompt("Lý do trả lại (bắt buộc, người gửi sẽ thấy):", "");
+        if (answer === null) { action.disabled = false; return; }
+        note = answer.trim().slice(0, 500);
+        if (!note) {
+          $("#pipeline-status").textContent = "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại.";
+          action.disabled = false;
+          return;
+        }
+      }
       r = await adminFetch(`/api/admin/content/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/visibility`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ visibility: nextVisibility }),
+        body: JSON.stringify(note ? { visibility: nextVisibility, note } : { visibility: nextVisibility }),
       });
     } else if (remove) {
       const [kind, id] = remove.dataset.delete.split(":");

@@ -21,6 +21,14 @@ class TestEvalOverviewRoute(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_rows(path)
 
+    def test_label_field_maps_to_category_and_explicit_category_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "q.jsonl"
+            rows = [{"question": "a", "label": "overview"}, {"question": "b", "label": "specific"},
+                    {"question": "c", "label": "overview", "category": "control"}]
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            self.assertEqual([r["category"] for r in load_rows(path)], ["overview", "control", "control"])
+
     def test_summarize_counts_per_category_and_scope(self):
         results = [
             {"category": "overview", "scope": "video", "detected": True},

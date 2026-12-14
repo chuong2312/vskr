@@ -62,8 +62,10 @@ class Service:
             if missing:
                 raise RuntimeError(f"retrieval.hyde: true cần thêm {', '.join(missing)} trong models.yaml")
         self.embedder = Embedder(cfg["embedding"])
-        self._overview_gate = None  # nhúng các câu mẫu tổng quan một lần, lúc câu hỏi đầu tiên cần (``_check_overview``)
-        self._overview_gate_lock = threading.Lock()
+        self._overview_gate = None  # nhúng các câu mẫu tổng quan một lần (``_get_overview_gate``)
+        self._overview_gate_build_lock = threading.Lock()  # chỉ giữ lúc dựng cổng (~5 giây), tách khỏi khoá LRU
+        self._overview_gate_failed_at = 0.0
+        self._overview_gate_lock = threading.Lock()  # chỉ bảo vệ LRU ``_overview_cache``
         self._overview_cache = OrderedDict()  # LRU: câu hỏi đã chuẩn hoá -> LLM phân loại là tổng quan hay không
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
         # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.
@@ -120,6 +122,33 @@ class Service:
                 end = None
         return start, end, parsed.rest if parsed is not None else question
 
+    def _get_overview_gate(self):
+        """Cổng cosine đã dựng, hoặc ``None`` nếu dựng lỗi (lỗi được nhớ ``retrieval.overview_gate_retry_s`` giây rồi mới thử lại).
+
+        Dựng dưới khoá riêng để câu hỏi trúng LRU không phải chờ; lỗi chỉ ghi cảnh báo, người gọi coi như không qua được cổng.
+        """
+        with self._overview_gate_build_lock:
+            if self._overview_gate is not None:
+                return self._overview_gate
+            retry_s = float(self.cfg["retrieval"]["overview_gate_retry_s"])
+            if self._overview_gate_failed_at and time.time() - self._overview_gate_failed_at < retry_s:
+                return None
+            try:
+                self._overview_gate = OverviewGate(self.embedder)
+            except Exception as exc:  # embedder lỗi: không được làm hỏng câu hỏi
+                self._overview_gate_failed_at = time.time()
+                logging.warning("Dựng cổng nhận diện câu tổng quan lỗi, dùng tìm kiếm thường: %s", exc)
+                return None
+            return self._overview_gate
+
+    def start_overview_warmup(self):
+        """Khởi luồng nền dựng sẵn cổng khi ``retrieval.overview_route`` bật, để câu hỏi đầu tiên khỏi chờ. Trả luồng hoặc ``None``."""
+        if not self.cfg["retrieval"].get("overview_route", False):
+            return None
+        thread = threading.Thread(target=self._get_overview_gate, name="overview-gate-warmup", daemon=True)
+        thread.start()
+        return thread
+
     def _check_overview(self, question, llm_lock, lock_timeout):
         """``(là câu tổng quan?, nhãn)``; nhãn ghi vào ``timing.route_check``.
 
@@ -131,18 +160,17 @@ class Service:
         if is_overview_question(question):
             return True, "rule"
         rcfg = self.cfg["retrieval"]
-        with self._overview_gate_lock:
-            if self._overview_gate is None:
-                self._overview_gate = OverviewGate(self.embedder)
-            gate = self._overview_gate
-        if gate.similarity(question) < float(rcfg["overview_route_gate"]):
-            return False, "router_gate_skip"
         key = question_intent.fold(question)
-        with self._overview_gate_lock:
+        with self._overview_gate_lock:  # trúng LRU thì xong, không đụng tới việc dựng cổng
             if key in self._overview_cache:
                 self._overview_cache.move_to_end(key)
                 decision = self._overview_cache[key]
                 return decision, "llm_yes" if decision else "llm_no"
+        gate = self._get_overview_gate()
+        if gate is None:
+            return False, "llm_error"
+        if gate.similarity(question) < float(rcfg["overview_route_gate"]):
+            return False, "router_gate_skip"
         # Lấy khoá GPU như lời gọi trả lời (nhả trước khi tìm, nên không giữ lồng với lần lấy khoá trả lời).
         if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
             logging.warning("Phân loại câu tổng quan bỏ qua vì khe GPU đang bận")

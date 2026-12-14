@@ -102,8 +102,12 @@ CLASSIFIER_SYSTEM = (
 )
 
 
+_DELIMITERS = re.compile(r"<<<\s*QUESTION|QUESTION\s*>>>", re.IGNORECASE)
+
+
 def classifier_messages(question):
     """Tin nhắn gửi LLM phân loại một từ ``TONGQUAN`` hoặc ``CUTHE`` (tiếng Anh vì model 3B đến 9B theo chỉ dẫn tiếng Anh ổn định hơn)."""
+    question = _DELIMITERS.sub(" ", question)  # câu hỏi không được chứa dấu ngoặc của khối dữ liệu để thoát ra ngoài
     return [
         {"role": "system", "content": CLASSIFIER_SYSTEM},
         {"role": "user", "content": f"<<<QUESTION\n{question}\nQUESTION>>>\nAnswer TONGQUAN or CUTHE:"},

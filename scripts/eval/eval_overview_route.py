@@ -1,6 +1,7 @@
 """Đo bộ nhận diện câu tổng quan đầy đủ (luật, cổng cosine, LLM phân loại) trên một file câu hỏi có nhãn.
 
-Mỗi dòng JSONL có ``question``, ``category`` (``overview`` là câu tổng quan thật, nhãn khác như ``control`` là câu cụ thể)
+Mỗi dòng JSONL có ``question``, ``category`` (``overview`` là câu tổng quan thật, nhãn khác như ``control`` là câu cụ thể;
+thiếu thì lấy từ ``label``: ``overview`` giữ nguyên, ``specific`` và mọi nhãn khác là câu cụ thể)
 và tuỳ chọn ``scope`` (``video`` hoặc ``library``; mặc định ``video``) cùng ``id``. Script gọi ``Service._check_overview``
 cho từng câu, đúng đường mà ``Service.ask`` dùng khi ``retrieval.overview_route`` bật (không gọi bước trả lời, không đọc
 video), rồi in recall của câu tổng quan và tỉ lệ báo nhầm của câu còn lại theo nhãn và phạm vi, kèm số câu theo
@@ -31,7 +32,8 @@ def load_rows(path):
         if not row.get("question"):
             raise ValueError(f"{path}:{number}: thiếu question")
         row.setdefault("scope", "video")
-        row.setdefault("category", "control")
+        if "category" not in row:  # file dùng trường label (overview/specific): overview giữ nguyên, nhãn khác là câu cụ thể
+            row["category"] = "overview" if row.get("label") == "overview" else "control"
         rows.append(row)
     return rows
 

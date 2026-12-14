@@ -1,5 +1,6 @@
 """Định tuyến câu hỏi tổng quan trong Service.ask (cờ retrieval.overview_route)."""
 import shutil
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,7 +8,7 @@ from unittest import mock
 
 from tests.test_integration import FakeEmbedder
 from vskr import time_range
-from vskr.retrieval.question_intent import is_overview_question
+from vskr.retrieval.question_intent import OverviewGate, is_overview_question
 from vskr.config import load_config, video_dir
 from vskr.retrieval import index as index_mod
 from vskr.service import Service
@@ -270,6 +271,51 @@ class TestOverviewClassifier(unittest.TestCase):
         self.assertEqual(self.classifier_calls, [])
         plain.assert_called_once()
         self.assertEqual(lock.acquired, lock.released)
+
+    def test_gate_build_failure_fails_closed_and_backs_off(self):
+        self.service._overview_gate = None
+        self.service._overview_gate_failed_at = 0.0
+        self.addCleanup(setattr, self.service, "_overview_gate_failed_at", 0.0)
+        with mock.patch("vskr.service.OverviewGate", side_effect=RuntimeError("embedder lỗi")) as build:
+            for _ in range(3):
+                result, by_time, plain = self._ask("Cho mình biết video này dạy gì thế")
+                self.assertEqual(result["timing"]["route_check"], "llm_error")
+                plain.assert_called_once()
+            self.assertEqual(build.call_count, 1)  # lỗi được nhớ, không dựng lại mỗi câu hỏi
+            self.assertEqual(self.classifier_calls, [])
+            self.service._overview_gate_failed_at = 0.0  # hết thời gian chờ thì thử lại
+            self._ask("Cho mình biết video này dạy gì thế")
+            self.assertEqual(build.call_count, 2)
+
+    def test_cache_hit_does_not_wait_for_the_gate_build_lock(self):
+        self._ask("Cho mình biết video này dạy gì thế")  # LLM trả TONGQUAN, vào LRU
+        outcome = []
+        with self.service._overview_gate_build_lock:  # giả lập một lần dựng cổng đang chạy
+            thread = threading.Thread(target=lambda: outcome.append(
+                self.service._check_overview("Cho mình biết video này dạy gì thế", None, 10)))
+            thread.start()
+            thread.join(timeout=3)
+            self.assertFalse(thread.is_alive(), "câu trúng LRU bị chặn bởi khoá dựng cổng")
+        self.assertEqual(outcome, [(True, "llm_yes")])
+
+    def test_lazy_gate_build_through_service_without_mocking_the_gate(self):
+        self.service._overview_gate = None
+        self.cfg["retrieval"]["overview_route_gate"] = 2.0  # cosine không vượt 1: cổng loại mọi câu
+        self.addCleanup(self.cfg["retrieval"].__setitem__, "overview_route_gate", 0.52)
+        result, _, plain = self._ask("Cho mình biết video này dạy gì thế")
+        self.assertIsInstance(self.service._overview_gate, OverviewGate)
+        self.assertEqual(result["timing"]["route_check"], "router_gate_skip")
+        plain.assert_called_once()
+
+    def test_warmup_builds_the_gate_in_background_only_when_flag_is_on(self):
+        self.service._overview_gate = None
+        thread = self.service.start_overview_warmup()
+        thread.join(timeout=10)
+        self.assertIsInstance(self.service._overview_gate, OverviewGate)
+        self.service._overview_gate = None
+        self.cfg["retrieval"]["overview_route"] = False
+        self.assertIsNone(self.service.start_overview_warmup())
+        self.assertIsNone(self.service._overview_gate)
 
     def test_intent_overview_skips_detection(self):
         result, by_time, plain = self._ask(self.SPECIFIC_TYPED, intent="overview")

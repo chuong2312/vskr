@@ -121,13 +121,17 @@ def restore_jobs():
     """
     try:
         keep_days = load_config()["jobs"]["keep_done_days"]
-        if keep_days is not None:
+    except KeyError:
+        logging.error("configs/models.yaml thiếu jobs.keep_done_days; không dọn job cũ")
+        keep_days = None
+    if keep_days is not None:
+        try:
             cutoff = (datetime.now(timezone.utc) - timedelta(days=float(keep_days))).isoformat()
             purged = job_store.purge_done_jobs(cutoff)
             if purged:
                 logging.info("Đã xoá %d job đã xong cũ hơn %s ngày", purged, keep_days)
-    except Exception:  # dọn lỗi thì vẫn nạp job như cũ
-        logging.exception("Không dọn được job cũ; bỏ qua")
+        except Exception:  # dọn lỗi (DB hỏng, giá trị sai) thì vẫn nạp job như cũ
+            logging.exception("Không dọn được job cũ; bỏ qua")
     try:
         restored = job_store.load_jobs()
     except Exception:  # DB hỏng không được làm server không khởi động được

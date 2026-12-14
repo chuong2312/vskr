@@ -445,6 +445,18 @@ def public_video_file(video_id: str, user=Depends(accounts.optional_learner_or_a
     return handlers.library.uploaded_video_file(video_id, owner_id=owner_id, shared_only=shared_only, admin=admin)
 
 
+@router.get("/api/videos/{video_id}/outline")
+def public_video_outline(video_id: str, user=Depends(accounts.optional_learner_or_admin)):
+    """Chương, lời giảng và chữ trên màn hình của một video (tab ở khung video), nếu người gọi được phép xem."""
+    owner_id = user.get("user_id")
+    shared_only = user.get("guest", False)
+    admin = bool(user.get("admin"))
+    if not handlers.library.indexed_and_visible("video", video_id, owner_id=owner_id, shared_only=shared_only,
+                                                admin=admin):
+        raise HTTPException(404, "Không tìm thấy video.")
+    return handlers.library.video_outline(video_id, owner_id=owner_id, shared_only=shared_only, admin=admin)
+
+
 @router.get("/api/status")
 def public_status(user=Depends(accounts.optional_learner_or_admin)):
     """Chỉ mục đã sẵn sàng để hỏi đáp chưa."""

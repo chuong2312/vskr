@@ -612,6 +612,7 @@ function selectVideo(video, { open = true } = {}) {
   renderVideos();
   setupPlayer(video);
   renderTimeline();
+  loadOutline(video);
 }
 
 function updateVideoStageButtons() {
@@ -686,6 +687,90 @@ function jumpCurrentVideo(start) {
     state.player.playVideo();
   } else {
     state.pendingJump = { videoId: state.currentVideo.video_id, start };
+  }
+}
+
+/** Tab nội dung video (Chương / Lời giảng / Chữ trên màn hình), lấy từ GET /api/videos/{id}/outline.
+ * Bấm một mục thì tua video tới mốc đó; mục đang phát được tô sáng. */
+const OUTLINE_TABS = {
+  chapters: { label: "Chương", key: "chapters", empty: "Video này chưa được chia chương." },
+  transcript: { label: "Lời giảng", key: "transcript", empty: "Chưa có lời giảng cho video này." },
+  screen: { label: "Chữ trên màn hình", key: "screen_text", empty: "Chưa đọc được chữ trên màn hình của video này." },
+};
+const outlineCache = new Map();
+let outlineTabChosen = null;  // tab người dùng đã bấm cho video đang mở; đổi video thì về mặc định: "Chương" nếu có, không thì "Lời giảng"
+let outlineVideoId = null;
+let outlineCurrentIndex = -1;
+
+async function loadOutline(video) {
+  const videoId = video?.video_id;
+  if (videoId !== outlineVideoId) outlineTabChosen = null;
+  outlineVideoId = videoId || null;
+  outlineCurrentIndex = -1;
+  if (!videoId) return;
+  if (!outlineCache.has(videoId)) {
+    renderOutline(null, "Đang tải nội dung video…");
+    try {
+      outlineCache.set(videoId, await request(`/api/videos/${encodeURIComponent(videoId)}/outline`));
+    } catch (error) {
+      if (outlineVideoId === videoId) renderOutline(null, "Không tải được nội dung video.");
+      return;
+    }
+  }
+  if (outlineVideoId === videoId) renderOutline(outlineCache.get(videoId));  // người dùng chưa chuyển sang video khác
+}
+
+function outlineTab(outline) {
+  if (outlineTabChosen) return outlineTabChosen;
+  return outline?.chapters?.length ? "chapters" : "transcript";
+}
+
+function renderOutline(outline = outlineCache.get(outlineVideoId), message = "") {
+  const tab = outlineTab(outline);
+  document.querySelectorAll(".outline-tab[data-outline-tab]").forEach((button) =>
+    button.setAttribute("aria-pressed", String(button.dataset.outlineTab === tab)));
+  const list = $("#outline-list");
+  const status = $("#outline-status");
+  list.setAttribute("aria-label", OUTLINE_TABS[tab].label);
+  outlineCurrentIndex = -1;
+  const items = outline ? outline[OUTLINE_TABS[tab].key] || [] : [];
+  status.textContent = message || (outline && !items.length ? OUTLINE_TABS[tab].empty : "");
+  list.replaceChildren(...items.map((item) => {
+    const row = make("li");
+    const button = make("button", "outline-item");
+    button.type = "button";
+    button.dataset.start = String(item.start);
+    const text = tab === "chapters" ? item.title : item.text;
+    const body = make(item.kind === "code" ? "code" : "span", item.kind === "code" ? "outline-text outline-code" : "outline-text", text);
+    button.append(make("span", "outline-time", formatTime(item.start)), body);
+    button.setAttribute("aria-label", `${formatTime(item.start)}, ${tab === "chapters" ? text : "tua tới đây"}`);
+    button.addEventListener("click", () => jumpCurrentVideo(Number(item.start)));
+    row.append(button);
+    return row;
+  }));
+  list.scrollTop = 0;
+  highlightOutline();
+}
+
+/** Tô sáng mục đang phát (mốc bắt đầu gần nhất không vượt thời điểm hiện tại) và cuộn danh sách tới nó, trừ khi
+ * người dùng đang rê chuột hoặc dùng bàn phím trong danh sách. */
+function highlightOutline() {
+  const list = $("#outline-list");
+  const buttons = [...list.querySelectorAll(".outline-item")];
+  if (!buttons.length) return;
+  const time = currentPlaybackTime();
+  let index = -1;
+  for (let i = 0; i < buttons.length && Number(buttons[i].dataset.start) <= time + 0.25; i += 1) index = i;
+  if (index === outlineCurrentIndex) return;
+  buttons[outlineCurrentIndex]?.removeAttribute("aria-current");
+  outlineCurrentIndex = index;
+  const current = buttons[index];
+  if (!current) return;
+  current.setAttribute("aria-current", "true");
+  if (list.matches(":hover") || list.contains(document.activeElement)) return;
+  const top = current.offsetTop;  // .outline-list có position:relative nên offsetTop tính từ đầu danh sách
+  if (top < list.scrollTop || top + current.offsetHeight > list.scrollTop + list.clientHeight) {
+    list.scrollTop = Math.max(0, top - list.clientHeight / 3);
   }
 }
 
@@ -1451,6 +1536,8 @@ async function loadLearnerSession() {
 function setAccountView(session, { preserveCurrentThread = false } = {}) {
   const signedIn = Boolean(session?.user_id);
   const lostSession = state.signedIn && !signedIn;
+  // Đổi người xem thì bỏ nội dung video đã tải (quyền xem khác nhau).
+  if (signedIn !== state.signedIn) outlineCache.clear();
   state.signedIn = signedIn;
   state.uploadLimits = session?.limits || null;
   applyQuestionLimit(session?.limits?.max_question_chars);
@@ -1469,8 +1556,9 @@ function setAccountView(session, { preserveCurrentThread = false } = {}) {
   $("#history-section").hidden = !signedIn;
   $("#guest-history-cta").hidden = signedIn;
   $("#guest-add-notice").hidden = signedIn;
+  // Ô chọn dự án như bản demo: chỉ người đã đăng nhập (khách không thêm nội dung riêng nên không cần dự án).
   const projectSection = $("#project-section");
-  if (projectSection) projectSection.hidden = true;
+  if (projectSection) projectSection.hidden = !signedIn;
   $("#user-video-form").hidden = !signedIn;
   $("#user-document-form").hidden = !signedIn;
   $("#signed-in-account").hidden = !signedIn;
@@ -1629,6 +1717,9 @@ async function loadProjects() {
       option.selected = project.project_id === state.currentProjectId;
       select.append(option);
     }
+    // Tài khoản mới chưa có dự án (server tạo dự án "Mặc định" ở cuộc trò chuyện đầu tiên): ô chọn báo vậy và khoá lại.
+    if (!state.projects.length) select.append(new Option("Chưa có dự án", ""));
+    select.disabled = !state.projects.length;
     updateProjectLabel();
     if (state.signedIn) await loadConversations();
   } catch (error) {
@@ -2164,6 +2255,11 @@ window.addEventListener("resize", () => {
     resizeVideoPanel(state.videoPanelWidth);
   }
 });
+document.querySelectorAll(".outline-tab[data-outline-tab]").forEach((button) => button.addEventListener("click", () => {
+  outlineTabChosen = button.dataset.outlineTab;
+  renderOutline();
+}));
+setInterval(() => { if (!$("#lecture-card").hidden) highlightOutline(); }, 1000);
 $("#ask-current-segment").addEventListener("click", () => {
   const time = currentPlaybackTime();
   state.segmentContext = time;

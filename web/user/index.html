@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/shared/fonts.css">
   <link rel="stylesheet" href="/shared/tokens.css">
-  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r18">
+  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r19">
   <title>VSKR — Hỏi đáp bài giảng</title>
 </head>
 <body>
@@ -50,8 +50,11 @@
         <button id="sidebar-library" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h3v12H4zm5 0h3v12H9zm5 0h2v12h-2z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Thư viện</span><span id="sidebar-library-badge" class="count-badge" hidden>0</span></button>
       </nav>
       <section id="project-section" class="project-section" aria-label="Dự án" hidden>
-        <div class="section-heading"><div><p class="eyebrow">WORKSPACE</p><h2>Dự án</h2></div><button id="new-project" class="icon-button" type="button" aria-label="Tạo dự án mới">＋</button></div>
-        <select id="project-select" class="project-select" aria-label="Chọn dự án"></select>
+        <label class="project-label" for="project-select">Dự án</label>
+        <div class="project-row">
+          <select id="project-select" class="project-select"></select>
+          <button id="new-project" class="icon-button" type="button" aria-label="Tạo dự án mới">＋</button>
+        </div>
       </section>
       <section class="chat-history" id="history-section" hidden>
         <div class="section-heading"><div><p class="eyebrow">CÁ NHÂN</p><h2>Lịch sử trò chuyện</h2></div></div>
@@ -142,6 +145,15 @@
             <div class="timeline-heading"><h3>Vị trí nguồn trong video</h3><span id="timeline-range" class="muted"></span></div>
             <div id="timeline" class="timeline" aria-label="Mốc thời gian của nguồn trả lời"></div>
             <p id="timeline-empty" class="timeline-empty">Mốc nguồn sẽ hiện ở đây sau khi bạn đặt câu hỏi.</p>
+            <section id="video-outline" class="video-outline" aria-label="Nội dung video">
+              <div class="outline-tabs" role="group" aria-label="Xem nội dung video theo">
+                <button class="outline-tab" type="button" data-outline-tab="chapters" aria-pressed="true">Chương</button>
+                <button class="outline-tab" type="button" data-outline-tab="transcript" aria-pressed="false">Lời giảng</button>
+                <button class="outline-tab" type="button" data-outline-tab="screen" aria-pressed="false">Chữ trên màn hình</button>
+              </div>
+              <p id="outline-status" class="outline-status" role="status" aria-live="polite"></p>
+              <ol id="outline-list" class="outline-list" aria-label="Chương"></ol>
+            </section>
             <button id="ask-current-segment" class="small-button ask-segment-button" type="button">Hỏi về đoạn đang xem</button>
           </div>
         </section>
@@ -311,6 +323,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/user/assets/app.js?v=chat-shell-r18"></script>
+  <script type="module" src="/user/assets/app.js?v=chat-shell-r19"></script>
 </body>
 </html>

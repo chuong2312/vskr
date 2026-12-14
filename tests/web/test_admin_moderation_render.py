@@ -37,6 +37,8 @@ const node = (id) => (nodes[id] ||= makeNode(id));
 const fetchLog = [];
 let contentItems = [];
 let reply = null;
+// Nội dung video (B5): mặc định chưa có chương; từng ca tự đặt lại.
+let outlineReply = () => ({ ok: true, status: 200, json: async () => ({ chapters: [], transcript: [], screen_text: [] }) });
 const context = {
   $: (selector) => node(selector), document: { querySelectorAll: () => [] },
   window: { matchMedia: () => ({ matches: false }), confirm: () => true }, CSS: { escape: (value) => value },
@@ -46,6 +48,7 @@ const context = {
     fetchLog.push({ url, method: init.method || "GET", body: init.body || null });
     if (url === "/api/admin/content") return { ok: true, status: 200, json: async () => contentItems };
     if (url.startsWith("/api/documents/")) return { ok: true, status: 200, json: async () => ({ text: "mục 1" }) };
+    if (url.endsWith("/outline")) return outlineReply(url);
     return reply();
   },
 };
@@ -74,6 +77,32 @@ const click = (review) => node("#review-panel").listeners.click({ target: { clos
   await tick();
   out.docText = node("#review-doc-text").textContent;
   out.docLogged = node("#review-panel").parts[".review-logged"].removed.slice();
+  // Nội dung của các video đã đóng về muộn (khung đang là tài liệu) thì không được ghi vào khung.
+  out.staleOutline = node("#review-outline").innerHTML;
+  out.outlineUrls = fetchLog.filter((c) => c.url.endsWith("/outline")).map((c) => c.url);
+
+  // Video từ đường dẫn, chưa công khai: tải xong nội dung thì hiện chương, lượng chữ đọc được và dòng báo ghi nhật ký.
+  outlineReply = () => ({ ok: true, status: 200, json: async () => ({
+    chapters: [{ start: 0, title: "Mở đầu" }, { start: 75, title: evil }],
+    transcript: [{ start: 0, end: 60 }, { start: 60, end: 150 }],
+    screen_text: [{ start: 5, kind: "slide", text: "A" }, { start: 9, kind: "code", text: "B" }, { start: 20, kind: "code", text: "C" }] }) });
+  out.urlPending = renderPanel({ kind: "video", id: "u/1", title: "Bài", visibility: "pending", owner: "user:abcd", source_type: "url", url: "https://video.example/c" });
+  out.urlLoggedBefore = node("#review-panel").querySelector(".review-logged").removed.slice();
+  await tick(); await tick();
+  out.urlOutline = node("#review-outline").innerHTML;
+  out.urlLoggedAfter = node("#review-panel").querySelector(".review-logged").removed.slice();
+  out.urlOutlinePath = fetchLog.at(-1).url;
+  // Chưa có gì: báo chưa chia chương và chưa đọc được gì.
+  outlineReply = () => ({ ok: true, status: 200, json: async () => ({ chapters: [], transcript: [], screen_text: [] }) });
+  renderPanel({ kind: "video", id: "u2", title: "Bài", visibility: "public", owner: null, source_type: "url" });
+  await tick(); await tick();
+  out.emptyOutline = node("#review-outline").innerHTML;
+  // Lỗi: báo lý do, không hiện dòng ghi nhật ký vì server chưa trả nội dung.
+  outlineReply = () => ({ ok: false, status: 404, statusText: "Not Found", json: async () => ({ detail: "Không tìm thấy <video>." }) });
+  renderPanel({ kind: "video", id: "u3", title: "Bài", visibility: "private", owner: "user:abcd", source_type: "url" });
+  await tick(); await tick();
+  out.errorOutline = node("#review-outline").innerHTML;
+  out.errorLogged = node("#review-panel").querySelector(".review-logged").removed.slice();
 
   const items = [
     { kind: "video", id: "a", title: "A", visibility: "pending", owner: "user:1" },
@@ -149,12 +178,14 @@ class TestAdminModerationRender(unittest.TestCase):
         self.assertIn('src="/api/videos/v4/file"', self.out["privateFile"])
         self.assertEqual((self.out["docText"], self.out["docLogged"]), ("mục 1", ["hidden"]))
         self.assertNotIn(notice, self.out["publicFile"])
-        self.assertNotIn(notice, self.out["panelOk"])  # video từ đường dẫn, không tải file nào từ server
+        # Video từ đường dẫn: không có file, nhưng vẫn tải chương/lời giảng/chữ màn hình từ server (B5), nên vẫn báo,
+        # và cũng chỉ sau khi tải xong.
+        self.assertIn('class="review-logged" hidden', self.out["panelOk"])
 
     def test_url_video_with_downloaded_file_is_not_played_in_page(self):
         html = self.out["urlWithFile"]
         self.assertNotIn("<video", html)
-        self.assertNotIn("review-logged", html)
+        self.assertIn('class="review-logged" hidden', html)  # nội dung video (B5) được tải nên vẫn báo sau khi tải xong
         self.assertIn('href="https://video.example/b"', html)
         self.assertNotIn("NaN", html)  # thời lượng hỏng thì bỏ qua
 
@@ -196,6 +227,27 @@ class TestAdminModerationRender(unittest.TestCase):
         })
         self.assertEqual(self.out["pendingCount"], "2")
         self.assertIn("2 nội dung chờ duyệt", self.out["badge"])
+
+    def test_video_outline_shows_chapters_and_what_was_read(self):
+        html = self.out["urlOutline"]
+        self.assertIn("Chương tự động", html)
+        self.assertIn("<li><span>00:00</span>Mở đầu</li>", html)
+        self.assertIn("<li><span>01:15</span>&lt;img src=x onerror=&quot;alert(1)&quot;&gt;</li>", html)
+        self.assertNotIn("<img", html)
+        self.assertIn("Đọc được 2 màn hình code, 1 khối chữ trên màn hình, 3 phút lời giảng.", html)
+        self.assertEqual(self.out["urlOutlinePath"], "/api/videos/u%2F1/outline")
+        self.assertEqual((self.out["urlLoggedBefore"], self.out["urlLoggedAfter"]), ([], ["hidden"]))
+
+    def test_video_outline_empty_and_error_states(self):
+        self.assertIn("Video chưa được chia chương.", self.out["emptyOutline"])
+        self.assertIn("Chưa đọc được lời giảng hay chữ trên màn hình.", self.out["emptyOutline"])
+        self.assertIn("Không tải được nội dung video: Không tìm thấy &lt;video&gt;.", self.out["errorOutline"])
+        self.assertEqual(self.out["errorLogged"], [])
+
+    def test_late_outline_of_a_closed_video_is_dropped(self):
+        self.assertEqual(self.out["staleOutline"], "")
+        self.assertEqual(self.out["outlineUrls"], ["/api/videos/v2/outline", "/api/videos/v3/outline", "/api/videos/v6/outline",
+                                                   "/api/videos/v4/outline", "/api/videos/v5/outline"])
 
 
 if __name__ == "__main__":

@@ -187,14 +187,43 @@ def slide_units(vdir, method, unit):
     return units if any(not item["blank"] for item in units) else None
 
 
-def _screen_text(video_id, vdir, filter_options):
+def _screen_text(video_id, vdir, filter_options, log=True):
     """screen_text.json đã lọc chữ rác (menu, watermark, mã số sinh viên); file gốc không bị sửa."""
     kept, stats = load_screen_text(vdir, filter_options)
-    if stats and stats["kept"] != stats["rows"]:
+    if log and stats and stats["kept"] != stats["rows"]:
         print(f"[index] {video_id}: OCR giữ {stats['kept']}/{stats['rows']} dòng "
               f"(bỏ {stats['boilerplate']} dòng lặp ở mép màn hình, {stats['persistent']} dòng lặp ở giữa màn hình, "
               f"{stats['long_number']} dòng có dãy số dài)")
     return kept
+
+
+def screen_sources(ch, vdir, video_id="", log=False):
+    """Chữ trên màn hình mà chỉ mục dùng cho một video, theo mục ``chunk`` của models.yaml.
+
+    Trả về dict: ``ocr`` (dòng EasyOCR đã lọc rác), ``captions`` (mô tả hình của VLM), ``code`` (chữ Qwen chép màn
+    hình code khi ``use_code_text``) và ``code_file`` (file code_text có tồn tại không; ``None`` khi không dùng).
+    Khi ``code_text_replaces_ocr`` thì bỏ dòng OCR nằm trong khoảng thời gian của nhóm code. Dựng chỉ mục và API xem
+    nội dung video (``/api/videos/{id}/outline``) cùng gọi hàm này, nên tab "Chữ trên màn hình" khớp với chữ được tìm.
+    """
+    ocr, captions, code, code_file = [], [], [], None
+    if ch.get("use_screen_text", True):
+        ocr = _screen_text(video_id, vdir, ch.get("screen_text_filter") or {}, log=log)
+        if (vdir / "captions.json").is_file():
+            captions = read_json(vdir / "captions.json")
+    if ch.get("use_code_text", False):
+        from ..pipeline.code_text import code_text_path
+
+        cfile = code_text_path(vdir, ch["code_text_method"])
+        code_file = cfile.is_file()
+        rows = [row for row in read_json(cfile).get("rows", []) if row.get("text")] if code_file else []
+        code = [{"start": row["start"], "end": row["end"], "text": row["text"], "type": "code"} for row in rows]
+        if log and not code_file:
+            print(f"[index] {video_id}: chưa có {cfile.name}; không có chữ code từ Qwen")
+        if ch.get("code_text_replaces_ocr"):
+            # Màn hình code: bỏ dòng EasyOCR trong khoảng thời gian của nhóm code, dùng chữ Qwen chép thay. Qwen chỉ
+            # chép ảnh đại diện (bước cuối, đầy đủ nhất) nên chữ chỉ có ở bước giữa rồi mất (ví dụ cuộn trang) sẽ mất.
+            ocr = [r for r in ocr if not any(r["end"] > c["start"] and r["start"] < c["end"] for c in code)]
+    return {"ocr": ocr, "captions": captions, "code": code, "code_file": code_file}
 
 
 def list_video_ids(cfg):
@@ -261,26 +290,10 @@ def build(cfg, embedder, progress=None, output_dir=None):
             print(f"[index] bỏ qua {vid}: chưa có transcript.json")
             continue
         segs = read_json(tp)["segments"]
-        screen_rows, captions = [], []
-        if ch.get("use_screen_text", True):
-            screen_rows = _screen_text(vid, vdir, ch.get("screen_text_filter") or {})
-            if (vdir / "captions.json").is_file():
-                captions = read_json(vdir / "captions.json")
-        code_extras = []
+        screen = screen_sources(ch, vdir, vid, log=True)
+        screen_rows, captions, code_extras = screen["ocr"], screen["captions"], screen["code"]
         if use_code_text:
-            from ..pipeline.code_text import code_text_path
-
-            cfile = code_text_path(vdir, ch["code_text_method"])
-            rows = [row for row in read_json(cfile).get("rows", []) if row.get("text")] if cfile.is_file() else []
-            code_extras = [{"start": row["start"], "end": row["end"], "text": row["text"], "type": "code"} for row in rows]
-            code_rows[vid] = len(rows)
-            if not cfile.is_file():
-                print(f"[index] {vid}: chưa có {cfile.name}; không có chữ code từ Qwen")
-            if ch.get("code_text_replaces_ocr"):
-                # Màn hình code: bỏ dòng EasyOCR trong khoảng thời gian của nhóm code, dùng chữ Qwen chép thay. Qwen chỉ
-                # chép ảnh đại diện (bước cuối, đầy đủ nhất) nên chữ chỉ có ở bước giữa rồi mất (ví dụ cuộn trang) sẽ mất.
-                screen_rows = [r for r in screen_rows
-                               if not any(r["end"] > c["start"] and r["start"] < c["end"] for c in code_extras)]
+            code_rows[vid] = len(code_extras)
         extras = screen_rows + captions + code_extras
         if not extras:
             extras = None

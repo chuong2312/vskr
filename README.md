@@ -201,7 +201,7 @@ Chỉ điền `VSKR_TRUSTED_PROXIES` bằng địa chỉ/CIDR thực của proxy
 
 Sao lưu thư mục `data/` định kỳ để giữ video, audio, transcript, chỉ mục, tài liệu, kết quả đánh giá và `audit.jsonl` (cùng các bản xoay vòng `audit.jsonl.1`...). Tạo bản sao nhất quán bằng cách dừng VSKR trước khi sao chép, hoặc dùng snapshot filesystem. Sao lưu `.env` và `configs/models.yaml` riêng ở kho mã hóa có quyền truy cập hạn chế; `.env` chứa hash xác thực. `cache/` chỉ chứa model/download cache và có thể tải lại, nhưng giữ nó giúp tránh tải model lớn lần nữa.
 
-Admin session được lưu trong `data/admin_sessions.sqlite3` (chỉ lưu băm token), hết sau 8 giờ tuyệt đối hoặc 60 phút không hoạt động, và còn dùng được sau khi restart server. Trạng thái job nằm trong `data/jobs.sqlite3`; job đang chờ/chạy lúc restart được đánh dấu lỗi để bấm Thử lại. URL ingest có kiểm tra/pin địa chỉ và từ chối downloader giao thức không an toàn; guest URL ingest mặc định tắt cho đến khi operator bật cấu hình và xác nhận egress firewall.
+Admin session được lưu trong `data/admin_sessions.sqlite3` (chỉ lưu băm token), hết sau 8 giờ tuyệt đối hoặc 60 phút không hoạt động, và còn dùng được sau khi restart server. Trạng thái job nằm trong `data/jobs.sqlite3`; job đang chờ/chạy lúc restart được đánh dấu lỗi để bấm Thử lại. Lúc khởi động, server xoá bản ghi job đã xong cũ hơn `jobs.keep_done_days` ngày (mặc định 30); job lỗi được giữ. URL ingest có kiểm tra/pin địa chỉ và từ chối downloader giao thức không an toàn; guest URL ingest mặc định tắt cho đến khi operator bật cấu hình và xác nhận egress firewall.
 
 ### Tường lửa egress (lớp phòng thủ thứ hai chống SSRF khi nạp video bằng URL)
 

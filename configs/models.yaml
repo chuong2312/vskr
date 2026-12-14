@@ -311,6 +311,9 @@ chapters:
     min_gap_s: 120           # hai mốc gần hơn chừng này thì giữ mốc sâu hơn
     title_terms: 3           # số từ khoá ghép vào tiêu đề tự đặt
 
+jobs:
+  keep_done_days: 30         # lúc khởi động server, xoá bản ghi job đã xong cũ hơn số ngày này (null: giữ hết); job lỗi luôn giữ để thử lại hoặc xoá kèm file
+
 audit:
   max_bytes: 5000000         # file audit.jsonl chạm ngưỡng này (byte) thì xoay vòng sang audit.jsonl.1
   keep: 3                    # số bản cũ giữ lại (audit.jsonl.1 ... .3); bản cũ hơn bị xoá

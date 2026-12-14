@@ -219,5 +219,65 @@ class TestJobPersistence(PersistStateBase):
         self.assertEqual((self.tmp / "jobs.sqlite3").stat().st_mode & 0o777, 0o600)
 
 
+
+class TestJobRetentionAndOwnerList(PersistStateBase):
+    """Job đã xong quá ``jobs.keep_done_days`` ngày bị dọn lúc khởi động; danh sách của một người lọc trước khi cắt."""
+
+    @staticmethod
+    def _save(job_id, status, days_ago, owner_id="u:1"):
+        from datetime import datetime, timedelta, timezone
+        job = {"job_id": job_id, "status": status, "owner_id": owner_id, "_source": {"kind": "url"},
+               "created_at": (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()}
+        handlers.runtime._jobs[job_id] = job
+        handlers.jobs.job_store.save_job(job)
+
+    def test_old_finished_jobs_are_purged_at_startup_but_errors_are_kept(self):
+        self._save("cu-xong", "done", 45)
+        self._save("cu-loi", "error", 45)
+        self._save("moi-xong", "done", 2)
+        self.reset_ram()
+        with mock.patch.dict(os.environ, {"VSKR__JOBS__KEEP_DONE_DAYS": "30"}):
+            self.assertEqual(handlers.jobs.restore_jobs(), 2)
+        self.assertEqual(set(handlers.runtime._jobs), {"cu-loi", "moi-xong"})
+        with sqlite3.connect(self.tmp / "jobs.sqlite3") as db:
+            rows = {row[0] for row in db.execute("SELECT job_id FROM jobs")}
+        self.assertEqual(rows, {"cu-loi", "moi-xong"})
+
+    def test_null_keep_days_keeps_every_job(self):
+        self._save("cu-xong", "done", 400)
+        self.reset_ram()
+        with mock.patch.dict(os.environ, {"VSKR__JOBS__KEEP_DONE_DAYS": "null"}):
+            self.assertEqual(handlers.jobs.restore_jobs(), 1)
+
+    def test_my_jobs_survive_many_newer_jobs_of_other_people(self):
+        from vskr.api import public
+        self._save("cua-toi", "done", 1, owner_id="u-toi")
+        for index in range(120):
+            self._save(f"khac-{index}", "done", 0, owner_id="u-khac")
+        mine = public.my_jobs({"user_id": "u-toi"})
+        self.assertEqual([job["job_id"] for job in mine], ["cua-toi"])
+        self.assertEqual(len(handlers.jobs.list_jobs(100)), 100)  # trang admin vẫn giới hạn 100 như cũ
+
+    def test_my_jobs_without_an_owner_returns_nothing(self):
+        from vskr.api import public
+        self._save("cua-admin", "done", 0, owner_id=None)
+        self.assertEqual(public.my_jobs({}), [])
+
+    def test_jobs_without_created_at_are_kept(self):
+        job = {"job_id": "khong-ngay", "status": "done", "_source": {"kind": "url"}}
+        handlers.runtime._jobs["khong-ngay"] = job
+        handlers.jobs.job_store.save_job(job)
+        self.reset_ram()
+        with mock.patch.dict(os.environ, {"VSKR__JOBS__KEEP_DONE_DAYS": "0"}):
+            self.assertEqual(handlers.jobs.restore_jobs(), 1)
+
+    def test_guest_sees_own_jobs_through_owner_key(self):
+        from vskr.api import public
+        self._save("cua-khach", "done", 0, owner_id="g:abc")
+        self._save("cua-nguoi-hoc", "done", 0, owner_id="u-toi")
+        mine = public.my_jobs({"guest": True, "owner": "g:abc"})
+        self.assertEqual([job["job_id"] for job in mine], ["cua-khach"])
+
+
 if __name__ == "__main__":
     unittest.main()

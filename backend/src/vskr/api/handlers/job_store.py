@@ -71,6 +71,24 @@ def delete_job_record(job_id: str) -> None:
         logging.exception("Could not delete persisted job %s", job_id)
 
 
+def purge_done_jobs(created_before: str) -> int:
+    """Xoá bản ghi job đã xong (``status`` done) tạo trước mốc ``created_before`` (ISO 8601 UTC, cùng dạng ``created_at``).
+
+    Job lỗi được giữ lại để admin còn thử lại hoặc xoá kèm file nguồn. Chỉ xoá bản ghi, không đụng file nào.
+    Trả về số bản ghi đã xoá.
+    """
+    conn = _connect()
+    try:
+        with conn:
+            cur = conn.execute(
+                "DELETE FROM jobs WHERE status = 'done' AND created_at IS NOT NULL AND created_at < ?",
+                (created_before,),
+            )
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
 def load_jobs() -> list[dict]:
     """Đọc mọi job theo thứ tự tạo (cũ trước). Job đang chờ/chạy/xoá dở bị đổi sang lỗi và ghi lại."""
     conn = _connect()

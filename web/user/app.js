@@ -569,11 +569,11 @@ function resizeVideoPanel(width) {
 function setActiveSource(turnId, source) {
   state.activeTurnId = turnId == null ? null : String(turnId);
   state.activeSourceKey = source ? sourceKey(source) : null;
-  for (const item of document.querySelectorAll(".source-card, .timeline-mark")) {
+  for (const item of document.querySelectorAll(".source-card, .source-tile, .timeline-mark")) {
     const active = item.dataset.turnId === state.activeTurnId
       && item.dataset.sourceKey === state.activeSourceKey;
     item.classList.toggle("is-active", active);
-    if (active) {
+    if (active && item.classList.contains("part-timeline-card")) {
       const details = item.closest("details");
       if (details) details.open = true;
     }
@@ -596,8 +596,7 @@ function renderTimeline() {
     mark.dataset.sourceNumber = String(source.n);
     mark.dataset.sourceKey = sourceKey(source);
     mark.style.left = `${Math.max(0, Math.min(100, Number(source.start) / duration * 100))}%`;
-    const width = Number(source.end) > Number(source.start) ? Number(source.end) - Number(source.start) : 1;
-    mark.style.width = `${Math.max(.8, Math.min(30, width / duration * 100))}%`;
+    mark.textContent = String(source.n);
     mark.title = `Nguồn ${source.n} · ${source.label || formatTime(source.start)}`;
     mark.setAttribute("aria-label", `Tua đến nguồn ${source.n}, ${source.label || formatTime(source.start)}`);
     if (sourceKey(source) === state.activeSourceKey && String(state.activeTurnId) === String(mark.dataset.turnId)) {
@@ -740,7 +739,7 @@ function appendInlineMarkdown(parent, text, sources, turnId) {
         renderedCitations += valid.length;
         valid.forEach((item, index) => {
           if (index) parent.append(document.createTextNode(", "));
-          const label = circledNumbers[item.number - 1] || `[${item.number}]`;
+          const label = String(item.number);
           parent.append(createCitation(item.source, item.number, turnId, label));
         });
       } else {
@@ -950,6 +949,41 @@ function coverageNoteText(sources, scope) {
  * Hiển thị kết quả hỏi đáp của một lượt: câu trả lời, danh sách nguồn và mốc thời gian trên video. ``scope`` là
  * nguồn của cuộc trò chuyện lúc hỏi (mặc định nguồn đang chọn), dùng cho ghi chú dưới câu trả lời.
  */
+/** Dòng mở đầu câu trả lời: số đoạn nguồn và loại nguồn (bài giảng, tài liệu). */
+function answerMetaText(sources) {
+  const hasDocument = sources.some((source) => source.source_type === "document");
+  const hasVideo = sources.some((source) => source.source_type !== "document");
+  const where = hasDocument && hasVideo ? "bài giảng và tài liệu" : hasDocument ? "tài liệu" : "bài giảng";
+  return `Trả lời từ ${sources.length} đoạn trong ${where}`;
+}
+
+/** Các ô nguồn gọn phía trên câu trả lời: số, mốc thời gian (hoặc mục), trích đoạn, tên bài; bấm để mở nguồn. */
+function sourceTiles(sources, turnId) {
+  const list = make("div", "source-tiles");
+  for (const source of sources) {
+    const isDocument = source.source_type === "document";
+    const where = isDocument ? `Mục ${source.section ?? ""}`.trim() : formatTime(source.start);
+    const title = source.title || (isDocument ? "Tài liệu" : "Bài giảng");
+    const tile = make("button", "source-tile");
+    tile.type = "button";
+    tile.dataset.turnId = String(turnId);
+    tile.dataset.sourceNumber = String(source.n);
+    tile.dataset.sourceKey = sourceKey(source);
+    tile.setAttribute("aria-label", `Mở nguồn ${source.n}: ${title}, ${where}`);
+    const head = make("span", "source-tile-head");
+    head.append(
+      make("span", "source-tile-number", String(source.n)),
+      make("span", "source-tile-time", where),
+      make("span", "source-tile-kind", isDocument ? "Tài liệu" : "Video"),
+    );
+    const text = String(source.text || "");
+    tile.append(head, make("span", "source-tile-text", text.length > 240 ? `${text.slice(0, 240)}…` : text), make("span", "source-tile-title", title));
+    tile.addEventListener("click", () => openSource(source, turnId));
+    list.append(tile);
+  }
+  return list;
+}
+
 function renderResult(result, root, turnId, { scroll = true, scope = state.conversationSource } = {}) {
   const followThread = isThreadNearEnd();
   state.sources = Array.isArray(result.sources) ? result.sources : [];
@@ -960,7 +994,12 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
   root.replaceChildren();
   const answer = make("div", `answer${result.found ? "" : " not-found"}`);
   const citationCount = appendMarkdownAnswer(answer, state.answersByTurn.get(String(turnId)), state.sources, turnId);
-  root.append(answer);
+  const answerCard = make("div", "answer-card");
+  answerCard.append(answer);
+  if (result.found && result.notice !== true && result.no_sources !== true && citationCount > 0 && state.sources.length) {
+    root.append(make("p", "answer-meta", answerMetaText(state.sources)), sourceTiles(state.sources, turnId));
+  }
+  root.append(answerCard);
   if (result.notice === true) {
     // Lời nhắc của hệ thống (vd. khoảng thời gian quá dài), không phải kết quả tìm không thấy.
   } else if (result.no_sources === true || citationCount === 0) {
@@ -986,7 +1025,7 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
   });
   actions.append(copy, regenerate);
   if (state.signedIn && result.turn_id) actions.append(...feedbackButtons(result.turn_id, result.rating || 0));
-  root.append(actions);
+  answerCard.append(actions);
   if (state.signedIn && result.turn_id) {
     root.append(make("p", "feedback-note", "Đánh giá kèm câu hỏi có thể được quản trị viên xem (không kèm tên) để cải thiện hệ thống."));
   }

@@ -7,6 +7,7 @@ from unittest import mock
 
 from tests.test_integration import FakeEmbedder
 from vskr import time_range
+from vskr.retrieval.question_intent import is_overview_question
 from vskr.config import load_config, video_dir
 from vskr.retrieval import index as index_mod
 from vskr.service import Service
@@ -43,6 +44,8 @@ class TestOverviewRoute(unittest.TestCase):
 
     def setUp(self):
         self.cfg["retrieval"]["overview_route"] = True
+        self.service._overview_router = None
+        self.addCleanup(setattr, self.service, "_overview_router", None)
         self.addCleanup(self.cfg["retrieval"].pop, "overview_route", None)
 
     def _ask(self, question, **kwargs):
@@ -119,6 +122,35 @@ class TestOverviewRoute(unittest.TestCase):
             self.assertFalse(llm_called, kwargs)
             plain.assert_not_called()
             self.assertTrue(result["notice"], kwargs)
+
+    def test_semantic_router_catches_question_the_rules_miss(self):
+        question = "Câu hỏi tổng quan kiểu lạ mà luật không nhận ra"
+        self.assertFalse(is_overview_question(question))
+        self.service._overview_router = None
+        with mock.patch("vskr.service.OverviewRouter") as router_cls:
+            router_cls.return_value.is_overview.return_value = True
+            result, llm_called, by_time, plain = self._ask(question, time_video_id="pub")
+        by_time.assert_called_once()
+        plain.assert_not_called()
+        self.assertEqual(result["timing"]["route"], "overview")
+        router_cls.assert_called_once_with(self.service.embedder, self.cfg["retrieval"]["overview_route_threshold"],
+                                           self.cfg["retrieval"]["overview_route_margin"])
+
+    def test_semantic_router_library_scope_gets_notice(self):
+        self.service._overview_router = None
+        with mock.patch("vskr.service.OverviewRouter") as router_cls:
+            router_cls.return_value.is_overview.return_value = True
+            result, llm_called, _, _ = self._ask("Tổng hợp nội dung tất cả các bài giảng đang có")
+        self.assertFalse(llm_called)
+        self.assertTrue(result["notice"])
+
+    def test_router_is_not_built_when_rules_match_or_flag_is_off(self):
+        self.service._overview_router = None
+        with mock.patch("vskr.service.OverviewRouter") as router_cls:
+            self._ask(OVERVIEW, time_video_id="pub")
+            self.cfg["retrieval"]["overview_route"] = False
+            self._ask("Câu hỏi bất kỳ", time_video_id="pub")
+        router_cls.assert_not_called()
 
     def test_specific_topic_summary_is_not_routed(self):
         _, _, by_time, plain = self._ask("Tóm tắt phần nói về B-tree", time_video_id="pub")

@@ -219,7 +219,16 @@ retrieval:
   # Đã biết từ 2026-12-07 (DECISIONS: bỏ luật prompt cho câu tổng quan; đây là định tuyến, không đổi prompt). Chưa chọn video
   # thì trả câu nhắc chọn video, không gọi LLM (chọn đúng một tài liệu thì tìm kiếm thường). Như mọi câu hỏi theo khoảng,
   # câu tổng quan không được chuyển lên Gemini khi Ollama từ chối. Tắt = hành vi cũ.
+  # Nhận diện câu tổng quan = luật không dấu (question_intent.is_overview_question) HOẶC bộ định tuyến ngữ nghĩa (kiểu
+  # aurelio-labs/semantic-router): cosine của câu hỏi (embedder của Service, tiền tố truy vấn) với các câu mẫu tổng quan
+  # phải đạt overview_route_threshold và hơn điểm cao nhất với các câu mẫu cụ thể ít nhất overview_route_margin. Luật
+  # riêng chỉ bắt 16/35 câu tổng quan của bộ đo (tay chỉnh theo từng câu thì quá khớp). Chọn 2026-12-14 trên 35 câu tổng quan
+  # và 258 câu thường (0 báo nhầm, bắt 28/35; ngưỡng 0,75 đến 0,77 cho cùng kết quả, 0,70 bắt thêm 1 nhưng báo nhầm 2): báo
+  # nhầm đắt (câu cụ thể thành tóm tắt cả video, chậm) nên ngưỡng đặt trên câu thường gần nhất (0,73). Câu mẫu viết sau khi
+  # đã đọc bộ đo nên các số đó là số đã chỉnh, chưa phải số độc lập. Đổi embedding thì đo lại hai giá trị này.
   overview_route: false
+  overview_route_threshold: 0.76
+  overview_route_margin: 0.05
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng

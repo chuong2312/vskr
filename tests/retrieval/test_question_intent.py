@@ -1,9 +1,13 @@
 """Nhận diện câu hỏi tổng quan: bảng câu dương/âm, bỏ dấu, loại câu có chủ đề cụ thể, và bộ câu hỏi đo."""
 import json
 import unittest
+import unittest.mock
 from pathlib import Path
 
-from vskr.retrieval.question_intent import fold, is_overview_question
+import numpy as np
+
+from vskr.retrieval import question_intent
+from vskr.retrieval.question_intent import OverviewRouter, fold, is_overview_question
 
 ROOT = Path(__file__).parents[2]
 
@@ -86,6 +90,65 @@ class TestIsOverviewQuestion(unittest.TestCase):
         questions = [json.loads(line)["question"] for line in lines if line.strip()]
         self.assertGreater(len(questions), 20)
         self.assertEqual([q for q in questions if is_overview_question(q)], [])
+
+
+class FakeEmbedder:
+    """Nhúng giả cố định: câu mẫu tổng quan (hoặc câu chứa 'giong tong quan') về trục 0, câu mẫu cụ thể về trục 1,
+    câu chứa 'gan tong quan' nghiêng 0,8 về trục 0, còn lại trục 2."""
+
+    def __init__(self):
+        self.overview = {fold(t) for t in question_intent.OVERVIEW_EXAMPLES}
+        self.specific = {fold(t) for t in question_intent.SPECIFIC_EXAMPLES}
+
+    def encode_query(self, text):
+        folded = fold(text)
+        if folded in self.overview or "giong tong quan" in folded:
+            return np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        if folded in self.specific:
+            return np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        if "gan tong quan" in folded:
+            return np.array([0.8, 0.0, 0.6], dtype=np.float32)
+        return np.array([0.0, 0.0, 1.0], dtype=np.float32)
+
+
+class TestOverviewRouter(unittest.TestCase):
+    def _router(self, threshold=0.9, margin=0.05):
+        return OverviewRouter(FakeEmbedder(), threshold, margin)
+
+    def test_question_close_to_overview_examples_is_detected(self):
+        self.assertTrue(self._router().is_overview("câu giống tổng quan"))
+
+    def test_question_far_from_examples_is_not_detected(self):
+        self.assertFalse(self._router().is_overview("câu hỏi lạ hoàn toàn"))
+
+    def test_threshold_comparison_decides(self):
+        router = self._router(threshold=0.9)
+        # "gan tong quan": cosine 0.8 với câu mẫu tổng quan; dưới ngưỡng 0,9 thì không phải, ngưỡng 0,7 thì phải.
+        self.assertFalse(router.is_overview("gan tong quan"))
+        router.threshold = 0.7
+        self.assertTrue(router.is_overview("gan tong quan"))
+
+    def test_margin_over_specific_examples_decides(self):
+        router = self._router(threshold=0.5, margin=0.05)
+        with unittest.mock.patch.object(router, "scores", return_value=(0.9, 0.88)):
+            self.assertFalse(router.is_overview("x"))
+        with unittest.mock.patch.object(router, "scores", return_value=(0.9, 0.5)):
+            self.assertTrue(router.is_overview("x"))
+
+    def test_examples_are_encoded_once_with_folded_variants(self):
+        calls = []
+
+        class Counting(FakeEmbedder):
+            def encode_query(self, text):
+                calls.append(text)
+                return super().encode_query(text)
+
+        router = OverviewRouter(Counting(), 0.9, 0.05)
+        encoded = len(calls)
+        self.assertGreaterEqual(encoded, len(question_intent.OVERVIEW_EXAMPLES) + len(question_intent.SPECIFIC_EXAMPLES))
+        router.is_overview("một câu hỏi")
+        router.is_overview("một câu hỏi khác")
+        self.assertEqual(len(calls), encoded + 2)  # mỗi câu hỏi chỉ nhúng một lần, câu mẫu không nhúng lại
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ Server dùng chung một ``Service`` đã nạp sẵn trong RAM (xem ``api.handl
 ``vskr ask`` tạo một bản riêng và không áp phân quyền.
 """
 import logging
+import threading
 import time
 
 from .config import data_dir
@@ -12,7 +13,7 @@ from .retrieval.embedder import Embedder
 from .retrieval.hyde import generate_passage
 from . import time_range
 from .qa import answer_question, build_time_note
-from .retrieval.question_intent import is_overview_question
+from .retrieval.question_intent import OverviewRouter, is_overview_question
 from .retrieval.retriever import Retriever
 from .retrieval.time_query import code_screen_ranges, parse_time_query
 from .util import fmt_time, source_link
@@ -58,6 +59,8 @@ class Service:
             if missing:
                 raise RuntimeError(f"retrieval.hyde: true cần thêm {', '.join(missing)} trong models.yaml")
         self.embedder = Embedder(cfg["embedding"])
+        self._overview_router = None  # nhúng các câu mẫu tổng quan một lần, lúc câu tổng quan đầu tiên cần (``_is_overview``)
+        self._overview_router_lock = threading.Lock()
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
         # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.
         cache_size = cfg["retrieval"]["time_summary_cache_size"]
@@ -112,6 +115,21 @@ class Service:
             if end <= start:
                 end = None
         return start, end, parsed.rest if parsed is not None else question
+
+    def _is_overview(self, question):
+        """Câu tổng quan? Luật nhanh (``is_overview_question``) trước, rồi bộ định tuyến ngữ nghĩa (``OverviewRouter``).
+
+        Bộ định tuyến nhúng câu hỏi một lần (CPU, khoảng vài chục ms) và chỉ chạy khi luật không nhận ra.
+        """
+        if is_overview_question(question):
+            return True
+        with self._overview_router_lock:
+            if self._overview_router is None:
+                rcfg = self.cfg["retrieval"]
+                self._overview_router = OverviewRouter(
+                    self.embedder, rcfg["overview_route_threshold"], rcfg["overview_route_margin"])
+            router = self._overview_router
+        return router.is_overview(question)
 
     def _overview_window(self, question, video_id):
         """``(0, độ dài video, câu hỏi)`` cho câu tổng quan trên một video, ngược lại ``None``.
@@ -349,7 +367,7 @@ class Service:
         window = self._time_window(question, time_video_id, time_from, time_to)
         overview = False
         if (window is None and self.cfg["retrieval"].get("overview_route", False)
-                and time_from is None and is_overview_question(question)):
+                and time_from is None and self._is_overview(question)):
             # Câu tổng quan không có mốc thời gian: coi cả video là một khoảng, đi đường theo khoảng sẵn có.
             if time_video_id:
                 window = self._overview_window(question, time_video_id)

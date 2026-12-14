@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 
+from . import backup
 from .config import data_dir
 from .qa import ollama_models, ollama_url
 
@@ -197,6 +198,7 @@ def main(cfg, gpu_test=False, egress=False):
     d.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(d).free / 1e9
     print(f"Ổ đĩa trống : {free:.0f} GB tại {d}" + ("  (nên >= 30 GB)" if free < 30 else ""))
+    print(backup.last_backup_line(d))
     print(f"ffmpeg      : {'OK' if shutil.which('ffmpeg') else 'THIẾU (cần cài và thêm vào PATH)'}")
     js = [r for r in ("deno", "node", "bun") if shutil.which(r)]
     print(f"JS runtime  : {', '.join(js) if js else 'THIẾU'}  (một số nền tảng yt-dlp cần deno hoặc node; kiểm tra tài liệu yt-dlp)")

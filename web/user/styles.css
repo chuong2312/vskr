@@ -885,10 +885,15 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
   #new-thread { background:var(--soft); color:var(--brand-hover); font-size:1.15rem; }
   #show-video-stage { margin-left:0; }
 
-  .thread { padding:16px 16px 18px; }
-  /* Thanh video nhỏ: dính sát mép trên vùng cuộn (top/margin âm bằng padding 16px của .thread). */
-  .lecture-card:not(.video-expanded) { position:sticky; top:-16px; z-index:4; display:grid; grid-template-columns:96px minmax(0,1fr); align-items:center; gap:10px; width:auto; max-height:none; margin:-16px -16px 12px; padding:8px 8px 8px 12px; overflow:visible; border-bottom:1px solid var(--line); background:var(--surface); }
-  .lecture-card:not(.video-expanded) .player { grid-column:1; grid-row:1; width:96px; height:54px; margin:0; border-radius:8px; aspect-ratio:auto; pointer-events:none; }
+  :root { --thread-pad:16px; }
+  .thread { padding:var(--thread-pad) var(--thread-pad) 18px; }
+  /* Thanh video nhỏ dính sát mép trên: khi nó hiện thì bỏ padding trên của .thread, để sticky top:0 không phụ
+     thuộc cách từng trình duyệt tính padding của vùng cuộn; hai bên dùng margin âm bằng padding. */
+  .thread:has(> #lecture-card:not([hidden]):not(.video-expanded)) { padding-top:0; }
+  .lecture-card:not(.video-expanded) { position:sticky; top:0; z-index:4; display:grid; grid-template-columns:96px minmax(0,1fr); align-items:center; gap:10px; width:auto; max-height:none; margin:0 calc(-1 * var(--thread-pad)) 12px; padding:8px 8px 8px 12px; overflow:visible; border-bottom:1px solid var(--line); background:var(--surface); }
+  /* Ảnh nhỏ: video/iframe bên trong không nhận chạm; chạm vào khung thì JS mở rộng (#player click). */
+  .lecture-card:not(.video-expanded) .player { grid-column:1; grid-row:1; width:96px; height:54px; margin:0; border-radius:8px; aspect-ratio:auto; cursor:pointer; }
+  .lecture-card:not(.video-expanded) .player > * { pointer-events:none; }
   .lecture-card:not(.video-expanded) .player video::-webkit-media-controls { display:none !important; }
   .lecture-card:not(.video-expanded) .lecture-title-row { grid-column:2; grid-row:1; display:flex; align-items:center; gap:4px; min-width:0; padding:0; }
   .lecture-card:not(.video-expanded) .stage-heading { flex:1; min-width:0; }
@@ -897,6 +902,7 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
   .lecture-card .stage-actions { display:flex; align-items:center; gap:2px; }
   .lecture-card:not(.video-expanded) .duration-label { display:none; }
   .lecture-card:not(.video-expanded) .timeline-wrap { display:none; }
+  /* #collapse-lecture vẫn ẩn ở màn hẹp nhờ quy tắc theo id phía trên (độ ưu tiên cao hơn lớp này). */
   .stage-actions .icon-button { display:grid; place-items:center; width:44px; height:44px; border:0; border-radius:10px; background:transparent; color:var(--brand-hover); font-size:1.05rem; }
   .lecture-card.video-expanded { inset:56px 0 0; height:calc(100dvh - 56px); padding:0 14px 16px; }
   .lecture-card.video-expanded .lecture-title-row { padding:12px 0; display:flex; align-items:center; gap:8px; }
@@ -904,7 +910,7 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
   .lecture-card.video-expanded .player { border-radius:12px; }
 
   /* Ô nguồn cuộn ngang, thẻ trả lời gọn hơn. */
-  .source-tiles { display:flex; gap:8px; margin:0 -16px 12px; padding:0 16px 2px; overflow-x:auto; scroll-snap-type:x proximity; }
+  .source-tiles { display:flex; gap:8px; margin:0 calc(-1 * var(--thread-pad)) 12px; padding:0 var(--thread-pad) 2px; overflow-x:auto; scroll-snap-type:x proximity; }
   .source-tile { flex:0 0 150px; padding:10px; scroll-snap-align:start; }
   .source-tile-text { font-size:.78rem; }
   .answer-card { padding:14px 16px 6px; }
@@ -912,8 +918,10 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
 
   /* Ô nhập: thanh trắng dưới cùng, chip nguồn ở trên, khung nhập viền xanh. */
   .question-composer { width:100%; margin:0; padding:10px 12px calc(12px + env(safe-area-inset-bottom)); border:0; border-top:1px solid var(--line); border-radius:0; background:var(--surface); box-shadow:none; }
-  .question-composer .composer-input { padding:6px 6px 6px 44px; border:1.5px solid var(--composer-line); border-radius:16px; }
-  .question-composer .composer-tools { left:8px; bottom:13px; }
+  .question-composer .composer-input { padding:6px 6px 6px 54px; border:1.5px solid var(--composer-line); border-radius:16px; }
+  .question-composer .composer-tools { left:5px; bottom:6px; }
+  .question-composer .suggest-button { width:44px; height:44px; }
+  #new-thread:disabled { opacity:.5; cursor:not-allowed; }
   .privacy-note { display:none; }
   .study-panel { padding-bottom:0; }
 }

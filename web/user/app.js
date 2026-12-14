@@ -2067,6 +2067,11 @@ $("#expand-video").addEventListener("click", () => {
   $("#expand-video").setAttribute("aria-label", expanded ? "Thu nhỏ video" : "Phóng to video");
   $("#expand-video").textContent = expanded ? "⤡" : "⤢";
 });
+// Điện thoại: video thu thành ảnh nhỏ không bấm trực tiếp được; chạm vào ảnh thì mở rộng để xem, phát/dừng.
+const compactPlayerQuery = window.matchMedia("(max-width: 899px)");
+$("#player").addEventListener("click", () => {
+  if (compactPlayerQuery.matches && !$("#lecture-card").classList.contains("video-expanded")) $("#expand-video").click();
+});
 const videoResizer = $("#video-resizer");
 let resizePointerStart = 0;
 let resizeWidthStart = 0;

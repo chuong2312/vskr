@@ -35,7 +35,7 @@ def main():
     started = time.monotonic()
     timed_out = False
     try:
-        service.ask(args.question, llm_lock=_gpu_model_lock, lock_timeout=args.ask_timeout)
+        service.ask(args.question, llm_lock=_gpu_model_lock.interactive, lock_timeout=args.ask_timeout)
     except ModelBusyError:
         timed_out = True
     finally:

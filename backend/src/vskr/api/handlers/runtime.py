@@ -14,6 +14,7 @@ from ...config import load_config
 from ...qa import ollama_url
 from ...retrieval.index import load_meta
 from ...access import accounts
+from .gpu_lock import PriorityGpuLock
 
 
 state = {"service": None, "error": None, "failed_at": 0.0}
@@ -22,7 +23,15 @@ state = {"service": None, "error": None, "failed_at": 0.0}
 _lock = threading.Lock()
 _service_use_lock = threading.RLock()
 _active_service_users = {}
-_gpu_model_lock = threading.Lock()
+
+
+def _gpu_interactive_burst():
+    """Số lần cấp liên tiếp tối đa cho câu hỏi khi có bước job đang chờ (``limits.gpu_interactive_burst``)."""
+    return load_config()["limits"]["gpu_interactive_burst"]
+
+
+# Bước job xin khoá ở lớp nền (``with _gpu_model_lock``); câu hỏi xin qua ``_gpu_model_lock.interactive``.
+_gpu_model_lock = PriorityGpuLock(_gpu_interactive_burst)
 _jobs_lock = threading.Lock()
 _index_build_lock = threading.RLock()
 _ollama_status_lock = threading.Lock()
@@ -109,11 +118,11 @@ def _init_service(*, force=False):
 
 
 def status():
-    """Trạng thái gọn: chỉ mục sẵn sàng chưa, lỗi gần nhất, GPU có bận không, tác vụ đang chạy ở bước nào."""
+    """Trạng thái gọn: chỉ mục sẵn sàng chưa, lỗi gần nhất, GPU có bận không và bao nhiêu câu hỏi/bước job đang xếp hàng chờ, tác vụ đang chạy ở bước nào."""
     with _jobs_lock:
         running = next((job for job in _jobs.values() if job.get("status") == "running"), None)
     return {"ready": state["service"] is not None, "error": state["error"],
-            "gpu_busy": _gpu_model_lock.locked(), "phase": running.get("phase") if running else None}
+            "gpu_busy": _gpu_model_lock.locked(), "gpu_waiting": _gpu_model_lock.waiting(), "phase": running.get("phase") if running else None}
 
 
 def _safe_diagnostic(value):

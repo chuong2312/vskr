@@ -57,9 +57,6 @@ def _is_contextless_followup(question: str) -> bool:
     return len(words) <= 3
 
 
-GPU_LOCK_TIMEOUT_S = 10
-
-
 def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=False, owner_id=None,
         shared_only=False, allowed_sources=None, project_id=None, time_video_id=None, time_from=None, time_to=None,
         guest=False):
@@ -69,8 +66,8 @@ def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=Fal
     (``use_request_mode=False``). Khi ``use_request_mode=True`` (luồng quản trị), hàm kiểm tra thêm
     ``req.video_id``, ``req.time_from`` và ``req.time_to`` để khoanh vùng đúng một video và khoảng thời gian.
     ``time_video_id``, ``time_from``, ``time_to`` chuyển thẳng cho ``Service.ask`` để hỏi theo mốc thời gian của một
-    video; ``guest`` báo người hỏi là khách (giới hạn khoảng thời gian thấp hơn). GPU bận quá ``GPU_LOCK_TIMEOUT_S``
-    giây thì trả 503 kèm Retry-After.
+    video; ``guest`` báo người hỏi là khách (giới hạn khoảng thời gian thấp hơn). Câu hỏi xin khoá GPU ở lớp ưu tiên
+    (xếp trước các bước job đang chờ); chờ quá ``limits.ask_gpu_wait_s`` giây thì trả 503 kèm Retry-After.
     """
     q = req.question.strip()
     if not q:
@@ -124,7 +121,8 @@ def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=Fal
                 call_time_video_id = time_video_id
                 call_time_from = time_from
                 call_time_to = time_to
-            return service.ask(q, mode=mode, llm_lock=_gpu_model_lock, lock_timeout=GPU_LOCK_TIMEOUT_S,
+            return service.ask(q, mode=mode, llm_lock=_gpu_model_lock.interactive,
+                               lock_timeout=load_config()["limits"]["ask_gpu_wait_s"],
                                owner_id=owner_id, shared_only=shared_only, allowed_sources=call_allowed_sources,
                                project_id=project_id, admin=admin,
                                time_video_id=call_time_video_id, time_from=call_time_from, time_to=call_time_to,

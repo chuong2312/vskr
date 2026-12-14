@@ -211,7 +211,6 @@ class TestAskLimits(unittest.TestCase):
         data_dir = tempfile.TemporaryDirectory()
         old_service = handlers.runtime.state["service"]
         old_error = handlers.runtime.state["error"]
-        old_timeout = handlers.ask.GPU_LOCK_TIMEOUT_S
         service = object.__new__(Service)
         service.retriever = SimpleNamespace(search=lambda *_args, **_kwargs: [])
         service.index = SimpleNamespace(chunks=[])
@@ -220,11 +219,11 @@ class TestAskLimits(unittest.TestCase):
         service.document_meta = {}
         handlers.runtime.state["service"] = service
         handlers.runtime.state["error"] = None
-        handlers.ask.GPU_LOCK_TIMEOUT_S = 0.02
         handlers.runtime._gpu_model_lock.acquire()
         try:
             ip = "198.51.100.32"
-            with mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": data_dir.name}), \
+            with mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": data_dir.name,
+                                                 "VSKR__LIMITS__ASK_GPU_WAIT_S": "0.02"}), \
                     mock.patch("vskr.api.public.auth.client_ip", return_value=ip):
                 with ASGITestClient(app) as client:
                     started = time.monotonic()
@@ -238,7 +237,6 @@ class TestAskLimits(unittest.TestCase):
                 self.assertFalse(_ask_attempts.get(ip))
         finally:
             handlers.runtime._gpu_model_lock.release()
-            handlers.ask.GPU_LOCK_TIMEOUT_S = old_timeout
             handlers.runtime.state["service"] = old_service
             handlers.runtime.state["error"] = old_error
             data_dir.cleanup()

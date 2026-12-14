@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/shared/fonts.css">
   <link rel="stylesheet" href="/shared/tokens.css">
-  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r16">
+  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r17">
   <title>VSKR — Hỏi đáp bài giảng</title>
 </head>
 <body>
@@ -255,14 +255,24 @@
 
   <dialog id="library-dialog" class="library-dialog" aria-labelledby="library-dialog-title">
     <div class="dialog-heading">
-      <h2 id="library-dialog-title">Thư viện</h2>
+      <div><h2 id="library-dialog-title">Thư viện</h2><p class="dialog-subtitle">Video và tài liệu bạn dùng để hỏi đáp.</p></div>
       <button id="close-library-dialog" class="icon-button" type="button" aria-label="Đóng">×</button>
     </div>
     <div class="content-tabs" role="tablist">
-      <button class="library-tab content-tab" type="button" aria-selected="true" data-library-tab="mine">Của tôi</button>
-      <button class="library-tab content-tab" type="button" aria-selected="false" data-library-tab="public">Công khai</button>
+      <button class="library-tab content-tab" type="button" aria-selected="false" data-library-tab="public">Thư viện chung</button>
+      <button class="library-tab content-tab" type="button" aria-selected="true" data-library-tab="mine">Của tôi<span id="library-mine-count"></span></button>
     </div>
+    <p id="library-dialog-status" class="request-status" role="status" aria-live="polite"></p>
     <div id="library-dialog-list" class="library-dialog-list"></div>
+    <details class="library-visibility-help">
+      <summary>Ai xem được nội dung của bạn?</summary>
+      <dl>
+        <dt>Riêng tư</dt><dd>Chỉ bạn và admin.</dd>
+        <dt>Chờ duyệt</dt><dd>Bạn và admin. Admin xem để quyết định.</dd>
+        <dt>Công khai</dt><dd>Mọi người, kể cả khách, sau khi admin duyệt.</dd>
+      </dl>
+      <p>Khi admin mở video hoặc tài liệu chưa công khai của bạn, việc đó được ghi vào nhật ký.</p>
+    </details>
   </dialog>
 
   <dialog id="conversation-source-dialog" class="library-dialog" aria-labelledby="conversation-source-title">
@@ -301,6 +311,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/user/assets/app.js?v=chat-shell-r16"></script>
+  <script type="module" src="/user/assets/app.js?v=chat-shell-r17"></script>
 </body>
 </html>

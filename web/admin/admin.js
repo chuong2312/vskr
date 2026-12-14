@@ -673,8 +673,10 @@ function renderReviewPanel(item) {
   // Server chỉ phát file của video tải lên (handlers.library.uploaded_video_file); video lấy từ đường dẫn thì mở link gốc.
   const hasFile = item.kind === "video" && item.source_type === "upload" && Boolean(item.has_video_file);
   const sourceLink = item.kind === "video" ? VskrUrlSafety.safeHttpUrl(item.url || "") : "";
-  // Server ghi content.view khi admin tải được file video/mục tài liệu chưa công khai (B1); dòng báo chỉ hiện sau khi tải xong.
-  const logged = item.visibility !== "public" && (hasFile || item.kind === "document");
+  // Server ghi content.view khi admin tải được file video, nội dung video (chương, lời giảng, chữ màn hình) hoặc mục
+  // tài liệu chưa công khai (B1, B5); mọi video đều tải nội dung, nên dòng báo có cho mọi mục chưa công khai và chỉ hiện
+  // sau khi tải xong.
+  const logged = item.visibility !== "public";
   const preview = item.kind === "document"
     ? `<div class="review-doc"><p class="review-doc-title">Mục 1</p><pre id="review-doc-text">Đang tải…</pre></div>`
     : hasFile
@@ -699,7 +701,9 @@ function renderReviewPanel(item) {
   }
   panel.innerHTML = `<div class="review-head"><div><h3>${esc(item.title || "Học liệu chưa có tên")}</h3><p>${esc(itemFacts(item).join(" · "))}</p></div><span class="state ${state}">${esc(MODERATION_LABELS[state])}</span></div>`
     + (logged ? `<p class="review-logged" hidden><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2.5 10S5.5 4.5 10 4.5 17.5 10 17.5 10 14.5 15.5 10 15.5 2.5 10 2.5 10z"></path><circle cx="10" cy="10" r="2.3"></circle></svg>Bạn đang xem nội dung chưa công khai. Việc xem được ghi vào nhật ký.</p>` : "")
-    + `<div class="review-body">${preview}<dl class="review-details">${details}</dl></div>`
+    + `<div class="review-body">${preview}<div class="review-side"><dl class="review-details">${details}</dl>`
+    + (item.kind === "video" ? `<div class="review-outline" id="review-outline"><p class="review-outline-title">Chương tự động</p><p class="review-outline-note">Đang tải…</p></div>` : "")
+    + `</div></div>`
     + (state === "pending" ? `<fieldset class="review-checks"><legend>Kiểm tra trước khi duyệt</legend>${checks.map((text) => `<label><input type="checkbox">${esc(text)}</label>`).join("")}</fieldset>` : "")
     + (needsReason ? `<div class="review-reason"><label for="review-reason">Lý do gửi người học <span>(bắt buộc khi ${state === "public" ? "gỡ công khai" : "trả lại"})</span></label><textarea id="review-reason" rows="2" maxlength="500" aria-describedby="review-reason-error" placeholder="Ví dụ: phần cuối mất tiếng, bạn tải bản rõ hơn nhé."></textarea><p class="review-reason-error" id="review-reason-error"></p></div>` : "")
     + `<div class="review-actions">${actions.join("")}${state === "pending" ? `<span class="hint">Chỉ nội dung đã duyệt công khai mới được gửi lên Gemini.</span>` : ""}`
@@ -707,6 +711,36 @@ function renderReviewPanel(item) {
   const showLogged = () => { if (panel.dataset.signature === signature) panel.querySelector(".review-logged")?.removeAttribute("hidden"); };
   panel.querySelector("video")?.addEventListener("loadedmetadata", showLogged, { once: true });
   if (item.kind === "document") loadDocumentPreview(item, signature, showLogged);
+  if (item.kind === "video") loadVideoOutline(item, signature, showLogged);
+}
+/** Chương tự động và lượng chữ đọc được của video (GET /api/videos/{id}/outline, như tab ở trang người học). */
+async function loadVideoOutline(item, signature, onLoaded) {
+  const current = () => $("#review-panel").dataset.signature === signature;
+  try {
+    const r = await adminFetch(`/api/videos/${encodeURIComponent(item.id)}/outline`);
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (r.statusText || `HTTP ${r.status}`));
+    if (!current()) return;
+    $("#review-outline").innerHTML = outlineSummaryHtml(data);
+    onLoaded();
+  } catch (err) {
+    if (current()) $("#review-outline").innerHTML = `<p class="review-outline-title">Chương tự động</p><p class="review-outline-note err">Không tải được nội dung video: ${esc(err.message)}</p>`;
+  }
+}
+function outlineSummaryHtml(data) {
+  const chapters = Array.isArray(data.chapters) ? data.chapters : [];
+  const screen = Array.isArray(data.screen_text) ? data.screen_text : [];
+  const transcript = Array.isArray(data.transcript) ? data.transcript : [];
+  const code = screen.filter((block) => block.kind === "code").length;
+  const slides = screen.length - code;
+  const spoken = transcript.reduce((sum, line) => sum + Math.max(0, (Number(line.end) || 0) - (Number(line.start) || 0)), 0);
+  const minutes = Math.round(spoken / 60);
+  const read = [code ? `${code} màn hình code` : "", slides ? `${slides} khối chữ trên màn hình` : "", minutes ? `${minutes} phút lời giảng` : ""].filter(Boolean);
+  const list = chapters.length
+    ? `<ol class="review-chapters">${chapters.map((c) => `<li><span>${esc(fmt(Number(c.start) || 0))}</span>${esc(c.title)}</li>`).join("")}</ol>`
+    : `<p class="review-outline-note">Video chưa được chia chương.</p>`;
+  return `<p class="review-outline-title">Chương tự động</p>${list}`
+    + `<p class="review-outline-note">${read.length ? `Đọc được ${esc(read.join(", "))}.` : "Chưa đọc được lời giảng hay chữ trên màn hình."}</p>`;
 }
 async function loadDocumentPreview(item, signature, onLoaded) {
   const box = $("#review-doc-text");

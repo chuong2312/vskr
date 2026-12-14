@@ -372,6 +372,16 @@ main .panel { border-radius:14px; box-shadow:0 3px 16px #0b254009; }
 .review-details { flex:1 1 240px; display:grid; grid-template-columns:max-content minmax(0,1fr); align-content:start; gap:6px 14px; margin:0; font-size:.88rem; }
 .review-details dt { color:var(--muted); }
 .review-details dd { margin:0; overflow-wrap:anywhere; }
+/* B5: cột bên phải video gồm thông tin và "Chương tự động" như bản demo. */
+.review-side { flex:1 1 240px; display:flex; flex-direction:column; gap:14px; min-width:0; }
+.review-side .review-details { flex:none; }
+.review-outline { display:flex; flex-direction:column; gap:6px; font-size:.86rem; }
+.review-outline-title { margin:0; font-weight:600; }
+.review-outline-note { margin:0; color:var(--muted); }
+.review-outline-note.err { color:var(--danger); }
+.review-chapters { display:flex; flex-direction:column; gap:2px; max-height:220px; margin:0; padding:0; overflow:auto; list-style:none; }
+.review-chapters li { display:flex; gap:10px; }
+.review-chapters span { flex:none; width:44px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .review-checks { display:flex; flex-wrap:wrap; gap:8px 20px; margin:0; padding:0; border:0; }
 .review-checks legend { margin-bottom:8px; padding:0; font-size:.85rem; font-weight:600; }
 .review-checks label { display:flex; align-items:center; gap:8px; min-height:32px; font-size:.9rem; }

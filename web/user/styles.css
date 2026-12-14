@@ -814,3 +814,60 @@ body.sidebar-collapsed .signed-in-account .icon-button { margin:0; }
   transform:translateX(-50%);
 }
 @media (max-width:899px) { .app-toast { left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); } }
+
+/* ===== A2 (2026-12-14): giao diện máy tính theo bản demo xanh trời =====
+   Đặt cuối file để thắng các lớp cũ phía trên; không đổi id/lớp mà JS và test dùng. */
+:root { --composer-line:#7dd3fc; --chip-line:#bae6fd; }
+@media (prefers-color-scheme: dark) { :root { --composer-line:#2b6a99; --chip-line:#24496b; } }
+
+/* Thanh bên: nút "Cuộc trò chuyện mới" tô màu chính. */
+#new-conversation-sidebar { justify-content:center; min-height:44px; margin-bottom:6px; border:0; border-radius:12px; background:var(--brand); color:var(--on-brand); font-weight:650; }
+#new-conversation-sidebar:hover { background:var(--brand-hover); color:var(--on-brand); }
+
+/* Đầu khung chat: nền trắng, kẻ dưới. */
+.chat-toolbar, .study-panel:has(#lecture-card:not([hidden])) .chat-toolbar { background:var(--surface); border-bottom:1px solid var(--line); }
+.chat-heading strong { font-size:1.02rem; font-weight:650; }
+
+/* Câu trả lời: dòng mở đầu, các ô nguồn gọn, rồi thẻ trả lời có hàng nút ở cuối. */
+.answer-meta { display:flex; align-items:center; gap:8px; margin:0 0 12px; color:var(--muted); font-size:.82rem; }
+.answer-meta::before { content:"V" / ""; display:grid; place-items:center; width:24px; height:24px; flex:none; border-radius:7px; background:var(--brand); color:var(--on-brand); font-size:.75rem; font-weight:700; }
+.source-tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; margin:0 0 14px; }
+.source-tile { display:flex; flex-direction:column; gap:6px; min-width:0; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--surface); color:var(--ink); font:inherit; text-align:left; cursor:pointer; }
+.source-tile:hover { border-color:var(--brand); }
+.source-tile.is-active { border-color:var(--brand); box-shadow:inset 0 0 0 1px var(--brand); }
+.source-tile:focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
+.source-tile-head { display:flex; align-items:center; gap:6px; font-size:.75rem; }
+.source-tile-number { padding:0 6px; border-radius:6px; background:var(--brand); color:var(--on-brand); font-weight:650; }
+.source-tile-time { color:var(--brand-hover); font-weight:650; font-variant-numeric:tabular-nums; }
+.source-tile-kind { color:var(--muted); }
+.source-tile-text { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:3; font-size:.82rem; line-height:1.4; overflow-wrap:anywhere; }
+.source-tile-title { overflow:hidden; color:var(--muted); font-size:.75rem; text-overflow:ellipsis; white-space:nowrap; }
+.answer-card { padding:18px 20px 8px; border:1px solid var(--line); border-radius:16px; background:var(--surface); }
+.answer-card .answer-actions { margin-top:6px; padding-top:6px; border-top:1px solid var(--line); }
+.citation { min-width:22px; height:20px; padding:0 6px; border:0; border-radius:6px; background:var(--soft); color:var(--brand-hover); font-family:inherit; font-size:.75rem; font-weight:650; }
+
+/* Ô nhập câu hỏi và các nút gợi ý. */
+.question-composer { border:1.5px solid var(--composer-line); border-radius:18px; box-shadow:0 6px 24px #0369a114; }
+.send-button { width:44px; height:44px; border-radius:12px; }
+.composer-scope .source-chip { border-color:var(--chip-line); background:var(--canvas); color:var(--brand-hover); font-weight:600; }
+.welcome-suggestions button { border-color:var(--chip-line); color:var(--brand-hover); }
+
+/* Mốc nguồn trên thanh thời gian: ô số như bản demo. */
+.timeline { height:26px; min-height:26px; border:1px solid var(--line); border-radius:8px; background:var(--canvas); }
+.timeline-mark { top:3px; width:auto; min-width:18px; height:18px; padding:0 4px; border-radius:5px; background:var(--brand); color:var(--on-brand); font-size:.68rem; font-weight:650; line-height:18px; text-align:center; transform:none; }
+.timeline-mark:hover, .timeline-mark:focus-visible, .timeline-mark.is-active { background:var(--brand-hover); transform:none; box-shadow:0 0 0 2px var(--surface), 0 0 0 4px var(--brand); }
+
+/* Bảng video bên phải. */
+.lecture-card .player { border-radius:14px; background:#0b2540; }
+.ask-segment-button { width:100%; min-height:44px; margin-top:16px; border:1.5px solid var(--brand); border-radius:12px; background:var(--surface); color:var(--brand); font-weight:650; }
+.ask-segment-button:hover { background:var(--soft); }
+@media (min-width:900px) {
+  .lecture-card { top:0; padding:0 20px 20px; border-left:1px solid var(--line); }
+  .lecture-title-row { padding:18px 0 14px; }
+  .lecture-card .player { margin-top:0; }
+  .lecture-card .timeline-wrap { padding:16px 0 0; }
+  .stage-actions .icon-button { display:grid; place-items:center; width:40px; height:40px; border-radius:10px; background:var(--soft); color:var(--brand-hover); font-size:1.1rem; }
+}
+/* Thanh bên thu gọn: nút "+" vuông giữa cột, ẩn phím tắt chữ. */
+body.sidebar-collapsed #new-conversation-sidebar { width:44px; margin-inline:auto; padding:0; }
+body.sidebar-collapsed .sidebar-nav kbd { display:none; }

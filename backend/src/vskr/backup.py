@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +27,8 @@ STATE = "backup_state.json"
 SQLITE_SIDECARS = (".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal")
 NAME_RE = re.compile(r"^vskr-backup-\d{8}-\d{6}$")
 SPACE_MARGIN = 64 * 1024 * 1024
+DB_LOCK_TIMEOUT_S = 30.0  # tổng thời gian chờ tối đa khi CSDL nguồn đang bị khoá
+JOBS_BUSY_TIMEOUT_S = 1.0
 STALE_DAYS = 7
 
 
@@ -47,6 +50,13 @@ def _is_inside(path, parent):
 
 
 def _check_dest(dest, data, repo_root):
+    try:
+        return _check_dest_unsafe(dest, data, repo_root)
+    except OSError as exc:
+        raise BackupError(f"Không truy cập được thư mục đích {dest}: {exc.strerror or exc}")
+
+
+def _check_dest_unsafe(dest, data, repo_root):
     dest = Path(dest)
     if not dest.is_dir():
         raise BackupError(f"Thư mục đích không tồn tại: {dest}. Hãy cắm ổ ngoài hoặc tạo thư mục trước.")
@@ -74,15 +84,23 @@ def _ro_uri(path):
     return "file:" + urllib.parse.quote(str(path)) + "?mode=ro"
 
 
-def _backup_sqlite(src, dst):
+def _backup_sqlite(src, dst, timeout=None):
     """Chép DB bằng API sao lưu trực tuyến rồi đưa về journal_mode=DELETE để không sinh ``-wal`` bên bản sao.
 
-    Mở nguồn bằng URI chỉ đọc để file nguồn đã biến mất không bị tạo thành DB rỗng.
+    Mở nguồn bằng URI chỉ đọc để file nguồn đã biến mất không bị tạo thành DB rỗng. Nguồn bị khoá quá
+    ``timeout`` giây (mặc định ``DB_LOCK_TIMEOUT_S``) thì báo ``BackupError`` thay vì chờ mãi.
     """
-    s = sqlite3.connect(_ro_uri(src), uri=True)
-    d = sqlite3.connect(str(dst))
+    timeout = DB_LOCK_TIMEOUT_S if timeout is None else timeout
+    deadline = time.monotonic() + timeout
+
+    def progress(status, remaining, total):
+        if time.monotonic() > deadline:
+            raise BackupError(f"CSDL {Path(src).name} bị khoá quá {timeout:g} giây (đang có tiến trình khác ghi?); đợi rồi sao lưu lại.")
+
+    s = sqlite3.connect(_ro_uri(src), uri=True, timeout=min(timeout, 5.0))
+    d = sqlite3.connect(str(dst), timeout=min(timeout, 5.0))
     try:
-        s.backup(d)
+        s.backup(d, pages=256, sleep=0.05, progress=progress)
         d.execute("PRAGMA journal_mode=DELETE")
         d.commit()
     finally:
@@ -120,10 +138,13 @@ def _read_info(path):
 def list_backups(dest):
     """Các bản sao lưu hợp lệ trong ``dest``, cũ nhất trước (xếp theo ``created_at`` trong ``backup_info.json``)."""
     found = []
-    for p in Path(dest).iterdir():
-        info = _read_info(p)
-        if info is not None:
-            found.append((info["created_at"], p.name, p))
+    try:
+        for p in Path(dest).iterdir():
+            info = _read_info(p)
+            if info is not None:
+                found.append((info["created_at"], p.name, p))
+    except OSError as exc:
+        raise BackupError(f"Không liệt kê được thư mục đích {dest}: {exc.strerror or exc}")
     return [p for _, _, p in sorted(found)]
 
 
@@ -145,22 +166,32 @@ def _mkdir_private(path):
     os.chmod(path, 0o700)
 
 
-def _check_jobs(data):
-    """Báo lỗi nếu ``jobs.sqlite3`` còn job đang xếp hàng hoặc đang chạy (file đang bị ghi dồn dập, chỉ mục dễ lệch)."""
+def _check_jobs(data, log=print):
+    """Từ chối nếu ``jobs.sqlite3`` còn job đang xếp hàng, đang chạy hoặc đang xoá, hoặc đang bị khoá (có tiến trình ghi).
+
+    Chưa có bảng ``jobs`` (cài mới) thì chỉ cảnh báo.
+    """
     db = Path(data) / "jobs.sqlite3"
     if not db.is_file():
         return
     try:
-        conn = sqlite3.connect(_ro_uri(db), uri=True)
+        conn = sqlite3.connect(_ro_uri(db), uri=True, timeout=JOBS_BUSY_TIMEOUT_S)
         try:
-            n = conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued', 'running')").fetchone()[0]
+            n = conn.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued', 'running', 'deleting')").fetchone()[0]
         finally:
             conn.close()
-    except sqlite3.Error:
-        return  # không đọc được thì để bước sao lưu DB báo lỗi nếu thật sự hỏng
+    except sqlite3.Error as exc:
+        text = str(exc).lower()
+        if "locked" in text or "busy" in text:
+            raise BackupError(
+                "jobs.sqlite3 đang bị khoá, nghĩa là có tiến trình đang ghi (job đang chạy?). "
+                "Đợi xong rồi sao lưu lại, hoặc thêm --force nếu chắc chắn."
+            )
+        log(f"[backup] CẢNH BÁO: không đọc được danh sách job ({exc}); bỏ qua bước kiểm job.")
+        return
     if n:
         raise BackupError(
-            f"Còn {n} job đang xếp hàng hoặc đang chạy. Đừng sao lưu khi đang xử lý video hoặc lập chỉ mục "
+            f"Còn {n} job đang xếp hàng, đang chạy hoặc đang xoá. Đừng sao lưu khi đang xử lý video hoặc lập chỉ mục "
             "(các file có thể đổi giữa chừng). Đợi job xong, hoặc thêm --force nếu chắc chắn."
         )
 
@@ -192,8 +223,18 @@ def _scan(data):
     return files, dirs_out, links
 
 
+def _free_bytes(dest):
+    try:
+        return shutil.disk_usage(dest).free
+    except OSError as exc:
+        raise BackupError(f"Không đọc được dung lượng trống của {dest}: {exc.strerror or exc}")
+
+
 def _orphans(dest):
-    return sorted(p.name for p in Path(dest).iterdir() if p.name.startswith(PREFIX) and p.name.endswith(".partial"))
+    try:
+        return sorted(p.name for p in Path(dest).iterdir() if p.name.startswith(PREFIX) and p.name.endswith(".partial"))
+    except OSError as exc:
+        raise BackupError(f"Không liệt kê được thư mục đích {dest}: {exc.strerror or exc}")
 
 
 def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=print, force=False):
@@ -205,7 +246,7 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
         raise BackupError("--keep phải >= 1")
     dest = _check_dest(dest, data, repo_root)
     if not force:
-        _check_jobs(data)
+        _check_jobs(data, log)
     now = datetime.now(timezone.utc)
     name = PREFIX + now.strftime("%Y%m%d-%H%M%S")
     final, partial = dest / name, dest / (name + ".partial")
@@ -229,12 +270,13 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
         log(f"[backup] CẢNH BÁO: bỏ qua {len(links)} symlink (không đi theo): {', '.join(links[:10])}" + (" ..." if len(links) > 10 else ""))
 
     # Lập kế hoạch: file nào nối cứng được (nguồn không đổi từng bit theo dấu nhận biết), file nào phải chép.
-    plan, need = [], 0
+    plan, need, skipped = [], 0, []
     for rel_dir, fname, src in files:
         rel = "data/" + (rel_dir / fname).as_posix()
         try:
             st = src.stat()
         except FileNotFoundError:
+            skipped.append(rel)
             continue
         except OSError as exc:
             raise BackupError(f"Không đọc được {src}: {exc.strerror or exc}")
@@ -242,8 +284,11 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
         old = None
         if not is_db and prev_dir is not None and rel in prev_manifest and prev_sources.get(rel) == _signature(st):
             cand = prev_dir / rel
-            if cand.is_file() and not cand.is_symlink() and cand.stat().st_size == st.st_size:
-                old = cand
+            try:
+                if cand.is_file() and not cand.is_symlink() and cand.stat().st_size == st.st_size:
+                    old = cand
+            except OSError:
+                old = None  # không đọc được bản cũ thì chép mới
         if old is None:
             need += st.st_size
             if is_db:
@@ -254,19 +299,19 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
         env_path = Path(env_path)
         if not env_path.is_file():
             raise BackupError(f"Không thấy file .env: {env_path}")
-    free = shutil.disk_usage(dest).free
+    free = _free_bytes(dest)
     if free < need + SPACE_MARGIN:
         raise BackupError(f"Ổ đích không đủ chỗ: cần khoảng {(need + SPACE_MARGIN) / 1e6:.0f} MB, còn {free / 1e6:.0f} MB.")
 
     _mkdir_private(partial)
-    manifest, integrity, sources, linked, skipped = {}, {}, {}, 0, []
+    manifest, integrity, sources, linked = {}, {}, {}, 0
     link_ok = True
     try:
         body = partial / "data"
         _mkdir_private(body)
         for rel_dir in dirs_out:
             _mkdir_private(body / rel_dir)
-        for rel, src, st, is_db, old in plan:
+        for idx, (rel, src, st, is_db, old) in enumerate(plan):
             dst = partial / rel
             try:
                 if is_db:
@@ -287,6 +332,13 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
                         continue
                     except OSError:
                         link_ok = False  # ổ không hỗ trợ nối cứng (vd. /mnt/*): chuyển sang chép thường
+                        remaining = sum(item[2].st_size for item in plan[idx:])
+                        free_now = _free_bytes(dest)
+                        if free_now < remaining + SPACE_MARGIN:
+                            raise BackupError(
+                                f"Ổ đích không hỗ trợ nối cứng nên phải chép đầy đủ, nhưng không đủ chỗ: cần khoảng "
+                                f"{(remaining + SPACE_MARGIN) / 1e6:.0f} MB, còn {free_now / 1e6:.0f} MB."
+                            )
                 for attempt in (1, 2):
                     before = src.stat()
                     shutil.copy2(src, dst)

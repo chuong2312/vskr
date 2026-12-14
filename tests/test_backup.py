@@ -235,6 +235,7 @@ class BackupTest(unittest.TestCase):
     def test_ghi_de_cung_kich_thuoc_va_khoi_phuc_mtime_van_chep_lai(self):
         f = self.data / "notes.txt"
         lan1 = self.run_backup()
+        time.sleep(0.05)  # ctime của kernel làm tròn theo nhịp ~vài ms
         st = f.stat()
         f.write_text("XIN CHÀO", encoding="utf-8")  # cùng số byte với "xin chào"
         self.assertEqual(f.stat().st_size, st.st_size)
@@ -332,6 +333,91 @@ class BackupTest(unittest.TestCase):
             with self.assertRaises(backup.BackupError):
                 self.run_backup()
         self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_link_loi_thi_kiem_lai_cho_trong_va_that_bai_som(self):
+        self.run_backup()
+        time.sleep(1.1)
+        goi = []
+
+        def dung_luong(_):
+            goi.append(1)
+            return mock.Mock(free=10**12 if len(goi) == 1 else 1000)
+
+        with mock.patch.object(backup.os, "link", side_effect=OSError("không hỗ trợ")), \
+                mock.patch.object(backup.shutil, "disk_usage", side_effect=dung_luong):
+            with self.assertRaises(backup.BackupError) as cm:
+                self.run_backup()
+        self.assertIn("nối cứng", str(cm.exception))
+        self.assertEqual(len(list(self.dest.iterdir())), 1)  # chỉ còn bản đầu, bản dở bị dọn
+
+    def _jobs_db(self, status="done"):
+        conn = sqlite3.connect(self.data / "jobs.sqlite3")
+        conn.execute("CREATE TABLE jobs (job_id TEXT, status TEXT)")
+        conn.execute("INSERT INTO jobs VALUES ('j1', ?)", (status,))
+        conn.commit()
+        return conn
+
+    def test_jobs_db_bi_khoa_thi_tu_choi_tru_khi_force(self):
+        conn = self._jobs_db()
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            with mock.patch.object(backup, "JOBS_BUSY_TIMEOUT_S", 0.2), mock.patch.object(backup, "DB_LOCK_TIMEOUT_S", 0.5):
+                with self.assertRaises(backup.BackupError) as cm:
+                    self.run_backup()
+            self.assertIn("jobs.sqlite3 đang bị khoá", str(cm.exception))
+        finally:
+            conn.rollback()
+            conn.close()
+
+    def test_jobs_db_thieu_bang_chi_canh_bao(self):
+        sqlite3.connect(self.data / "jobs.sqlite3").close()
+        logs = []
+        out = self.run_backup(log=logs.append)
+        self.assertTrue(out.is_dir())
+        self.assertTrue(any("CẢNH BÁO" in m and "job" in m for m in logs))
+
+    def test_job_dang_xoa_cung_chan_sao_luu(self):
+        self._jobs_db("deleting").close()
+        with self.assertRaises(backup.BackupError):
+            self.run_backup()
+
+    def test_csdl_nguon_bi_khoa_het_han_cho(self):
+        db = self.data / "x.sqlite3"
+        conn = _tao_db(db, wal=False)
+        conn.execute("INSERT INTO t VALUES ('a')")
+        conn.commit()
+        conn.execute("BEGIN EXCLUSIVE")
+        t0 = time.monotonic()
+        try:
+            with mock.patch.object(backup, "DB_LOCK_TIMEOUT_S", 1.0):
+                with self.assertRaises(backup.BackupError) as cm:
+                    self.run_backup()
+        finally:
+            conn.rollback()
+            conn.close()
+        self.assertLess(time.monotonic() - t0, 10)
+        self.assertIn("x.sqlite3", str(cm.exception))
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_file_bien_mat_giua_quet_va_lap_ke_hoach_duoc_ghi_lai(self):
+        ma = self.data / "ma.txt"
+        ma.write_text("x", encoding="utf-8")
+        that = backup._scan
+
+        def quet(d):
+            r = that(d)
+            ma.unlink()
+            return r
+
+        with mock.patch.object(backup, "_scan", quet):
+            out = self.run_backup()
+        info = json.loads((out / backup.INFO).read_text(encoding="utf-8"))
+        self.assertIn("data/ma.txt", info["skipped_vanished"])
+
+    def test_loi_os_khi_liet_ke_dich_thanh_backup_error(self):
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaises(backup.BackupError):
+                self.run_backup()
 
 
 if __name__ == "__main__":

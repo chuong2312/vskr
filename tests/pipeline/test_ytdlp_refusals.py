@@ -69,8 +69,9 @@ class TestDownloadRefusals(unittest.TestCase):
         cases = {
             BOT: "YouTube đang chặn tải tự động",
             "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.": "giới hạn độ tuổi",
-            "ERROR: [youtube] x: Video unavailable. This content isn't available, try again later.": "quá nhiều lượt tải",
-            "ERROR: unable to download video data: HTTP Error 429: Too Many Requests": "quá nhiều lượt tải",
+            "ERROR: [youtube] x: Video unavailable. This content isn't available, try again later.": "giới hạn lượt tải",
+            "ERROR: [youtube] x: Video unavailable. This content isn’t available, try again later.": "giới hạn lượt tải",
+            "ERROR: unable to download video data: HTTP Error 429: Too Many Requests": "giới hạn lượt tải",
             "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video": "riêng tư",
             "ERROR: unable to download video data: HTTP Error 403: Forbidden": "lỗi 403",
             "ERROR: [youtube] x: Video unavailable": "không xem được",
@@ -84,6 +85,8 @@ class TestDownloadRefusals(unittest.TestCase):
         self.assertIsNone(explain_download_error(RuntimeError(BOT)))  # không phải lỗi của yt-dlp
         self.assertIsNone(explain_download_error(ValueError("Không hỗ trợ livestream")))
         self.assertIsNone(explain_download_error(DownloadError("ERROR: [generic] Unsupported URL: https://example.com")))
+        # "try again later" ở lỗi khác (không phải câu giới hạn lượt tải của YouTube) không bị hiểu nhầm
+        self.assertIsNone(explain_download_error(DownloadError("ERROR: Unable to obtain version info; Please try again later")))
 
 
 if __name__ == "__main__":

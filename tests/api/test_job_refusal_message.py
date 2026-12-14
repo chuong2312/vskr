@@ -3,6 +3,7 @@ cho "Tác vụ thất bại. Xem nhật ký máy chủ.", admin vẫn có loại
 
 Có cả trường hợp ngược: lỗi khác vẫn hiện câu chung, không lộ chi tiết lỗi trong ``message``.
 """
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -57,6 +58,20 @@ class TestJobRefusalMessage(unittest.TestCase):
         with mock.patch.dict(handlers.runtime._jobs, {"job1": job}, clear=True):
             status = handlers.library._video_status({"video_id": "vid1"})
         self.assertEqual(status["label"], "Tác vụ thất bại. Xem nhật ký máy chủ.")
+
+    def test_explanation_survives_a_server_restart(self):
+        job = {"job_id": "job1", "status": "error", "phase": "error", "owner_id": "learner-a",
+               "message": "YouTube đang chặn tải tự động.", "_error": job_store.SOURCE_REFUSED_ERROR,
+               "_error_detail": BOT, "created_at": "2026-12-14T00:00:00+00:00"}
+        with tempfile.TemporaryDirectory() as temp_dir, \
+                mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": temp_dir, "VSKR__JOBS__KEEP_DONE_DAYS": "null"}), \
+                mock.patch.dict(handlers.runtime._jobs, {}, clear=True):
+            job_store.save_job(job)
+            handlers.runtime._jobs.clear()  # giả lập khởi động lại: RAM trống, chỉ còn bản ghi trong SQLite
+            self.assertEqual(handlers.jobs.restore_jobs(), 1)
+            listed = handlers.jobs.list_jobs(100, owner_id="learner-a")[0]
+        self.assertEqual(listed["message"], "YouTube đang chặn tải tự động.")
+        self.assertEqual(listed["error_type"], job_store.SOURCE_REFUSED_ERROR)
 
 
 if __name__ == "__main__":

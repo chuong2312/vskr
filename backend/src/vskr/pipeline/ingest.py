@@ -96,16 +96,17 @@ def ytdlp_js_runtimes(cfg):
     return {str(name).lower(): {} for name in cfg["ingest"]["js_runtimes"]}
 
 
-# Lỗi tải hay gặp ở YouTube (chữ trong thông báo của yt-dlp) và lời giải thích cho người dùng. Xét theo thứ tự:
-# "This content isn't available, try again later" là giới hạn số lượt tải (wiki "Extractors" của yt-dlp), phải xét
-# trước "Video unavailable". Lỗi khác trả None để giữ thông báo chung.
+# Lỗi tải hay gặp ở YouTube (chữ trong thông báo của yt-dlp, đã viết thường) và lời giải thích cho người dùng. Xét
+# theo thứ tự: "This content isn't available, try again later" là YouTube giới hạn lượt tải tới khoảng một giờ (yt-dlp
+# ``extractor/youtube/_video.py``), phải xét trước "Video unavailable". Chỉ khớp nguyên câu đó, vì "try again later"
+# còn có ở lỗi khác. Lỗi khác trả None để giữ thông báo chung.
 _UPLOAD_HINT = "tải video về máy rồi dùng “Tải tệp lên”."
 _DOWNLOAD_REFUSALS = (
-    (("not a bot",), "YouTube đang chặn tải tự động (đòi đăng nhập để xác nhận không phải máy). "
-                     f"Hãy thử lại sau, hoặc {_UPLOAD_HINT}"),
+    (("not a bot",), "YouTube đang chặn tải tự động (đòi đăng nhập để xác nhận không phải máy), việc chặn có thể "
+                     "kéo dài. Hãy tải video về máy rồi dùng “Tải tệp lên”, hoặc thử lại sau."),
     (("confirm your age",), f"Video bị giới hạn độ tuổi nên YouTube đòi đăng nhập. Hãy {_UPLOAD_HINT}"),
-    (("try again later", "http error 429"), "YouTube đang tạm giới hạn vì có quá nhiều lượt tải. "
-                                            f"Hãy thử lại sau, hoặc {_UPLOAD_HINT}"),
+    (("content isn't available, try again later", "http error 429"),
+     f"YouTube đang tạm giới hạn lượt tải (thường tới khoảng một giờ). Hãy thử lại sau, hoặc {_UPLOAD_HINT}"),
     (("private video",), "Video đang để riêng tư trên YouTube nên không tải được."),
     (("http error 403",), f"YouTube từ chối cho tải video này (lỗi 403). Hãy thử lại sau, hoặc {_UPLOAD_HINT}"),
     (("video unavailable",), "Video không xem được trên YouTube (đã bị gỡ, bị chặn theo khu vực hoặc sai đường dẫn)."),
@@ -117,7 +118,7 @@ def explain_download_error(exc):
     hoặc lỗi không nhận ra thì trả None."""
     if not type(exc).__module__.startswith("yt_dlp"):
         return None
-    text = str(exc).lower()
+    text = str(exc).lower().replace("’", "'")  # YouTube có lúc dùng dấu nháy cong
     for needles, message in _DOWNLOAD_REFUSALS:
         if any(needle in text for needle in needles):
             return message

@@ -130,7 +130,7 @@ class TestRiskProbes(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             source_path = Path(temp_dir) / "source.mp4"
-            cfg = {"paths": {"data_dir": temp_dir}, "ingest": {"max_duration_s": 900, "max_upload_bytes": 1024}}
+            cfg = {"paths": {"data_dir": temp_dir}, "ingest": {"max_duration_s": 900, "max_upload_bytes": 1024, "js_runtimes": []}}
             FakeYDL.calls.clear()
             with mock.patch.object(yt_dlp, "YoutubeDL", FakeYDL), \
                     mock.patch("vskr.pipeline.ingest._extract_audio"), \
@@ -165,7 +165,7 @@ class TestRiskProbes(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             source_path = Path(temp_dir) / "source.mp4"
-            cfg = {"paths": {"data_dir": temp_dir}, "ingest": {"max_duration_s": 900, "max_upload_bytes": 1024}}
+            cfg = {"paths": {"data_dir": temp_dir}, "ingest": {"max_duration_s": 900, "max_upload_bytes": 1024, "js_runtimes": []}}
             with mock.patch.object(yt_dlp, "YoutubeDL", FakeYDL), \
                     mock.patch("vskr.pipeline.ingest._extract_audio"), \
                     mock.patch("vskr.pipeline.ingest.probe_duration", return_value=60):

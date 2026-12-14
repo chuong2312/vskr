@@ -15,7 +15,7 @@ from typing import Optional
 from fastapi import File, Form, HTTPException, UploadFile
 
 from ...config import data_dir, index_dir, load_config, role_limit, video_dir, videos_dir
-from ...pipeline.ingest import check_duration, ingest, ingest_file, probe_duration
+from ...pipeline.ingest import check_duration, explain_download_error, ingest, ingest_file, probe_duration
 from ...util import fmt_time, read_json, write_json
 from ...access import audit, accounts
 from ...pipeline.url_safety import UnsafeUrlError, validate_ingest_url
@@ -24,6 +24,8 @@ from .runtime import (
     _gpu_model_lock, _index_build_lock, _init_service, _job_executor, _job_reservations, _jobs, _jobs_lock,
     _safe_diagnostic, state,
 )
+
+GENERIC_ERROR_MESSAGE = "Tác vụ thất bại. Xem nhật ký máy chủ."
 
 
 def _forget_jobs(kind, item_id):
@@ -228,12 +230,13 @@ def _process_ingest_job(job_id, source):
             Path(source["path"]).unlink(missing_ok=True)
     except Exception as exc:
         logging.exception("Ingest pipeline job %s failed", job_id)
+        refused = explain_download_error(exc)  # YouTube chặn/không cho tải: người dùng tự xử lý được, nên nói rõ
         _update_job(
             job_id,
             status="error",
             phase="error",
-            message="Tác vụ thất bại. Xem nhật ký máy chủ.",
-            _error=type(exc).__name__,
+            message=refused or GENERIC_ERROR_MESSAGE,
+            _error=job_store.SOURCE_REFUSED_ERROR if refused else type(exc).__name__,
             _error_detail=_safe_diagnostic(exc),
         )
         audit.write_event("ingest.complete", target_id=job_id, kind=source.get("kind"), result="error")
@@ -602,6 +605,14 @@ async def upload_document(file: UploadFile = File(...), owner_id=None, project_i
         await file.close()
 
 
+def error_message(job):
+    """Thông báo cho job lỗi: lời giải thích khi nguồn từ chối cho tải, còn lại là câu chung (chi tiết lỗi chỉ ở
+    nhật ký máy chủ và trong ``error_detail`` đã làm sạch)."""
+    if job.get("_error") == job_store.SOURCE_REFUSED_ERROR and job.get("message"):
+        return job["message"]
+    return GENERIC_ERROR_MESSAGE
+
+
 def get_job(job_id: str):
     """Trạng thái một tác vụ (bỏ các trường nội bộ); tác vụ lỗi chỉ kèm loại lỗi và chi tiết đã làm sạch."""
     with _jobs_lock:
@@ -611,7 +622,7 @@ def get_job(job_id: str):
         result = {key: value for key, value in job.items() if not key.startswith("_")}
         if result.get("status") == "error" and job.get("_error") not in (job_store.RESTART_ERROR,
                                                                          job_store.DELETE_INTERRUPTED_ERROR):
-            result["message"] = "Tác vụ thất bại. Xem nhật ký máy chủ."
+            result["message"] = error_message(job)
             result["error_type"] = job.get("_error", "pipeline")
             result["error_detail"] = job.get("_error_detail", "")
         return result
@@ -631,7 +642,7 @@ def list_jobs(limit: int = 100, *, owner_id=None):
         item = {key: value for key, value in job.items() if not key.startswith("_")}
         if item.get("status") == "error" and job.get("_error") not in (job_store.RESTART_ERROR,
                                                                        job_store.DELETE_INTERRUPTED_ERROR):
-            item["message"] = "Tác vụ thất bại. Xem nhật ký máy chủ."
+            item["message"] = error_message(job)
             item["error_type"] = str(job.get("_error", "pipeline"))[:80]
             item["error_detail"] = _safe_diagnostic(job.get("_error_detail", ""))
         result.append(item)

@@ -17,6 +17,9 @@ RESTART_ERROR = "ServerRestarted"
 RESTART_MESSAGE = "Server đã khởi động lại khi job đang chạy; bấm Thử lại."
 DELETE_INTERRUPTED_ERROR = "DeleteInterrupted"
 DELETE_INTERRUPTED_MESSAGE = "Server đã khởi động lại khi đang xoá tác vụ này; bấm Xoá để xoá nốt."
+# Nguồn (YouTube) từ chối cho tải: ``message`` của job đã là lời giải thích tiếng Việt cho người dùng
+# (``pipeline.ingest.explain_download_error``), nên không bị thay bằng thông báo chung.
+SOURCE_REFUSED_ERROR = "SourceRefused"
 
 
 def _connect() -> sqlite3.Connection:

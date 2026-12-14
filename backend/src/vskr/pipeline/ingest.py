@@ -90,6 +90,41 @@ def resolve_source(vdir, meta):
     return q if q.exists() else None
 
 
+def ytdlp_js_runtimes(cfg):
+    """Các chương trình chạy JavaScript yt-dlp được dùng (``ingest.js_runtimes``), theo dạng tuỳ chọn ``js_runtimes``
+    của yt-dlp: ``{"deno": {}, "node": {}}``. yt-dlp tự tìm chương trình trên PATH và bỏ qua cái không có."""
+    return {str(name).lower(): {} for name in cfg["ingest"]["js_runtimes"]}
+
+
+# Lỗi tải hay gặp ở YouTube (chữ trong thông báo của yt-dlp, đã viết thường) và lời giải thích cho người dùng. Xét
+# theo thứ tự: "This content isn't available, try again later" là YouTube giới hạn lượt tải tới khoảng một giờ (yt-dlp
+# ``extractor/youtube/_video.py``), phải xét trước "Video unavailable". Chỉ khớp nguyên câu đó, vì "try again later"
+# còn có ở lỗi khác. Lỗi khác trả None để giữ thông báo chung.
+_UPLOAD_HINT = "tải video về máy rồi dùng “Tải tệp lên”."
+_DOWNLOAD_REFUSALS = (
+    (("not a bot",), "YouTube đang chặn tải tự động (đòi đăng nhập để xác nhận không phải máy), việc chặn có thể "
+                     "kéo dài. Hãy tải video về máy rồi dùng “Tải tệp lên”, hoặc thử lại sau."),
+    (("confirm your age",), f"Video bị giới hạn độ tuổi nên YouTube đòi đăng nhập. Hãy {_UPLOAD_HINT}"),
+    (("content isn't available, try again later", "http error 429"),
+     f"YouTube đang tạm giới hạn lượt tải (thường tới khoảng một giờ). Hãy thử lại sau, hoặc {_UPLOAD_HINT}"),
+    (("private video",), "Video đang để riêng tư trên YouTube nên không tải được."),
+    (("http error 403",), f"YouTube từ chối cho tải video này (lỗi 403). Hãy thử lại sau, hoặc {_UPLOAD_HINT}"),
+    (("video unavailable",), "Video không xem được trên YouTube (đã bị gỡ, bị chặn theo khu vực hoặc sai đường dẫn)."),
+)
+
+
+def explain_download_error(exc):
+    """Lời giải thích tiếng Việt cho lỗi tải từ YouTube mà người dùng tự xử lý được; không phải lỗi của yt-dlp
+    hoặc lỗi không nhận ra thì trả None."""
+    if not type(exc).__module__.startswith("yt_dlp"):
+        return None
+    text = str(exc).lower().replace("’", "'")  # YouTube có lúc dùng dấu nháy cong
+    for needles, message in _DOWNLOAD_REFUSALS:
+        if any(needle in text for needle in needles):
+            return message
+    return None
+
+
 def ingest(url, cfg, with_video=False, video_id=None):
     """Tải audio (thêm video nếu ``with_video``) từ URL qua bộ tải yt-dlp an toàn, rồi tách audio 16 kHz mono.
 
@@ -101,7 +136,8 @@ def ingest(url, cfg, with_video=False, video_id=None):
 
     youtube_dl = make_safe_youtube_dl(yt_dlp)
 
-    with youtube_dl({"quiet": True, "noplaylist": True}) as ydl:
+    js_runtimes = ytdlp_js_runtimes(cfg)
+    with youtube_dl({"quiet": True, "noplaylist": True, "js_runtimes": js_runtimes}) as ydl:
         info = ydl.extract_info(url, download=False)
     if info.get("is_live") or info.get("duration") is None:
         raise ValueError("Không hỗ trợ livestream hoặc video không xác định được thời lượng.")
@@ -118,6 +154,7 @@ def ingest(url, cfg, with_video=False, video_id=None):
         "outtmpl": str(vdir / "source.%(ext)s"),
         "format": "bestaudio/best",
         "max_filesize": int(cfg["ingest"]["max_upload_bytes"]),
+        "js_runtimes": js_runtimes,
     }
     if with_video:
         opts["format"] = "bv*[height<=720]+ba/b[height<=720]"

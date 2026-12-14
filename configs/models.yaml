@@ -8,6 +8,11 @@ ingest:
   max_queue_length: 20
   allowed_domains: [youtube.com, youtu.be, youtube-nocookie.com]
   guest_url_ingest_enabled: false # Chỉ bật sau khi đã xác nhận egress firewall
+  # yt-dlp cần một chương trình chạy JavaScript để giải thử thách của YouTube (wiki "EJS" của yt-dlp); thiếu thì
+  # có định dạng không tải được. Dùng chương trình nào có trên PATH: deno (mặc định của yt-dlp) hoặc node (bản ≥ 22).
+  # yt-dlp chạy node với --permission. Để [] là tắt hết (kể cả deno). Không bao giờ cho yt-dlp tải mã JavaScript
+  # từ GitHub/npm (remote_components).
+  js_runtimes: [deno, node]
 
 limits:
   guest:

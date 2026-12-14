@@ -26,13 +26,13 @@ FRAMES = [float(t) for t in range(0, 400, 10)]  # 40 frame
 class TestFilterScreenText(unittest.TestCase):
     def setUp(self):
         self.rows = [
-            _row("WECOMMIT.COM.VN TRANQUOCHUY", 0, 390, 705),            # watermark, mọi frame, mép dưới
+            _row("VIDU.EDU.VN GIANGVIENA", 0, 390, 705),            # watermark, mọi frame, mép dưới
             _row("Object Explorer Dashboard Properties", 0, 200, 60),    # menu, nửa video, mép trên
             _row("Object Explorer Dashbcard Properties", 210, 300, 62),  # OCR đọc lệch 1 từ: vẫn là menu
             _row("Kiến trúc vật lý của PostgreSQL", 100, 110, 360),      # nội dung slide, giữa màn hình
             _row("hire_date timestamp without time zone", 300, 310, 300),
             _row("Bảng employees", 20, 30, 50),                          # mép trên nhưng từ hiếm → giữ
-            _row("1721031511 Nguyen Van A", 200, 200, 400),             # mã số sinh viên trong khung chat
+            _row("1234567890 Hoc Vien A", 200, 200, 400),             # mã số sinh viên trong khung chat
         ]
 
     def _kept(self, **options):
@@ -47,18 +47,18 @@ class TestFilterScreenText(unittest.TestCase):
 
     def test_frequent_line_in_the_middle_of_the_screen_is_kept(self):
         # Một slide nội dung có thể lặp nhiều, nhưng ở giữa màn hình thì không bị coi là rác.
-        self.rows.append(_row("WECOMMIT.COM.VN TRANQUOCHUY", 0, 390, 360))
+        self.rows.append(_row("VIDU.EDU.VN GIANGVIENA", 0, 390, 360))
         kept, _ = self._kept()
-        self.assertIn("WECOMMIT.COM.VN TRANQUOCHUY", kept)
+        self.assertIn("VIDU.EDU.VN GIANGVIENA", kept)
 
     def test_persistent_rule_drops_repeated_text_anywhere_when_enabled(self):
         # Watermark lọt vào giữa màn hình ở mọi frame: mặc định giữ, bật persistent_ratio thì bỏ.
-        self.rows.append(_row("WECOMMIT.COM.VN TRANQUOCHUY", 0, 390, 360))
+        self.rows.append(_row("VIDU.EDU.VN GIANGVIENA", 0, 390, 360))
         kept, stats = self._kept()
-        self.assertIn("WECOMMIT.COM.VN TRANQUOCHUY", kept)
+        self.assertIn("VIDU.EDU.VN GIANGVIENA", kept)
         self.assertEqual(stats["persistent"], 0)
         kept, stats = self._kept(persistent_ratio=0.6)
-        self.assertNotIn("WECOMMIT.COM.VN TRANQUOCHUY", kept)
+        self.assertNotIn("VIDU.EDU.VN GIANGVIENA", kept)
         self.assertEqual(stats["persistent"], 1)
         self.assertIn("Kiến trúc vật lý của PostgreSQL", kept)
 
@@ -75,7 +75,7 @@ class TestFilterScreenText(unittest.TestCase):
 
     def test_long_number_rule_can_be_turned_off(self):
         kept, _ = self._kept(drop_long_numbers=False)
-        self.assertIn("1721031511 Nguyen Van A", kept)
+        self.assertIn("1234567890 Hoc Vien A", kept)
 
     def test_frame_height_prefers_ocr_info_then_estimates(self):
         self.assertEqual(frame_height(self.rows, [1280, 720]), 720.0)
@@ -98,7 +98,7 @@ class TestIndexUsesFilter(unittest.TestCase):
             {"start": 100, "end": 140, "text": "phần kiến trúc vật lý của hệ thống"},
         ]})
         write_json(self.vd / "screen_text.json", [
-            _row("WECOMMIT.COM.VN TRANQUOCHUY", 0, 390, 705),
+            _row("VIDU.EDU.VN GIANGVIENA", 0, 390, 705),
             _row("Kiến trúc vật lý của PostgreSQL", 100, 110, 360),
         ])
         write_json(self.vd / "ocr_info.json", {"frames": [{"t": t} for t in FRAMES], "frame_size": [1280, 720]})
@@ -111,7 +111,7 @@ class TestIndexUsesFilter(unittest.TestCase):
 
     def test_index_drops_watermark_but_keeps_slide_text_and_captions(self):
         text, log = self._chunk_text()
-        self.assertNotIn("WECOMMIT", text)
+        self.assertNotIn("VIDU.EDU.VN", text)
         self.assertIn("Kiến trúc vật lý của PostgreSQL", text)
         self.assertIn("Sơ đồ ba tầng", text)
         self.assertIn("OCR giữ 1/2 dòng", log)
@@ -120,7 +120,7 @@ class TestIndexUsesFilter(unittest.TestCase):
     def test_filter_can_be_disabled_in_config(self):
         self.cfg["chunk"]["screen_text_filter"] = {"enabled": False}
         text, _ = self._chunk_text()
-        self.assertIn("WECOMMIT", text)
+        self.assertIn("VIDU.EDU.VN", text)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ liệu đều được ghi audit.
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from ..config import data_dir, load_config
 from ..util import read_json, write_json
 from fastapi.responses import FileResponse, RedirectResponse
@@ -24,7 +24,7 @@ router = APIRouter(dependencies=[Depends(auth.require_admin)])
 class VisibilityPayload(BaseModel):
     """Trạng thái quyền xem admin muốn đặt; ``note`` là lý do khi trả lại (đưa về ``private``) nội dung có chủ."""
     visibility: str
-    note: str | None = Field(default=None, max_length=500)
+    note: str | None = None
 
 
 @router.get("/api/admin/content")
@@ -63,6 +63,8 @@ def set_content_visibility(kind: str, item_id: str, payload: VisibilityPayload):
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta = read_json(meta_path)
     note = (payload.note or "").strip()
+    if len(note) > 500:  # đếm sau khi bỏ khoảng trắng hai đầu; lỗi trả chuỗi tiếng Việt như các lỗi khác
+        raise HTTPException(422, "Lý do dài tối đa 500 ký tự.")
     returned_to_owner = payload.visibility == "private" and bool(meta.get("owner") or meta.get("owner_id"))
     if returned_to_owner and not note:
         raise HTTPException(422, "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại.")
@@ -77,7 +79,9 @@ def set_content_visibility(kind: str, item_id: str, payload: VisibilityPayload):
             meta.pop(key, None)
     write_json(meta_path, meta)
     handlers.library.sync_service_meta(kind, item_id, meta)
-    audit.write_event("content.visibility", target_id=item_id, kind=kind, visibility=payload.visibility)
+    # Chỉ ghi có lý do hay không, không ghi nguyên văn lý do vào nhật ký.
+    audit.write_event("content.visibility", target_id=item_id, kind=kind, visibility=payload.visibility,
+                      has_note=True if returned_to_owner else None)
     return {"id": item_id, "visibility": payload.visibility}
 
 

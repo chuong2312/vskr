@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from vskr.access import accounts, auth
+from vskr.access import accounts, audit, auth
 from vskr.api import app, handlers
 
 from tests.asgi_client import ASGITestClient
@@ -109,7 +109,21 @@ class TestReviewNote(unittest.TestCase):
     def test_reason_longer_than_500_characters_is_refused(self):
         response = self.set_visibility("video", "cho", {"visibility": "private", "note": "x" * 501})
         self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"], "Lý do dài tối đa 500 ký tự.")
         self.assertEqual(self.saved("videos", "cho")["visibility"], "pending")
+
+    def test_reason_length_is_counted_after_trimming_spaces(self):
+        response = self.set_visibility("video", "cho", {"visibility": "private", "note": "  " + "x" * 500 + "  "})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.saved("videos", "cho")["review_note"], "x" * 500)
+
+    def test_audit_records_that_a_reason_was_given_but_not_its_text(self):
+        self.set_visibility("video", "cho", {"visibility": "private", "note": "Thiếu tiếng riêng tư."})
+        self.set_visibility("video", "cho", {"visibility": "public"})
+        events = [event for event in audit.recent_events() if event["event"] == "content.visibility"]
+        self.assertEqual([(event["visibility"], event.get("has_note")) for event in events],
+                         [("private", True), ("public", None)])
+        self.assertNotIn("Thiếu tiếng riêng tư", (self.root / "audit.jsonl").read_text(encoding="utf-8"))
 
     def test_return_with_reason_is_saved_and_shown_only_to_owner(self):
         for kind, folder, item_id in (("video", "videos", "cho"), ("document", "documents", "doc-cho")):
@@ -131,6 +145,26 @@ class TestReviewNote(unittest.TestCase):
         self.assertNotIn("review_note", entry)
         own = self.catalog_entry(OWNER, "videos", "chung")
         self.assertEqual(own["visibility"], "public")
+
+    def test_other_routes_give_review_fields_only_to_owner(self):
+        """``/api/videos``, ``scope=mine`` và ``scope=public`` cùng quy tắc với catalog mặc định."""
+        self.set_visibility("video", "chung", {"visibility": "private", "note": "Sai bài."})
+        self.set_visibility("video", "cho", {"visibility": "public"})
+        with self.learner(OWNER) as client:
+            videos = {item["video_id"]: item for item in client.get("/api/videos").json()}
+            mine = {item["video_id"]: item for item in client.get("/api/catalog?scope=mine").json()["videos"]}
+        for name, items in (("/api/videos", videos), ("scope=mine", mine)):
+            with self.subTest(route=name):
+                self.assertEqual((items["chung"]["visibility"], items["chung"]["review_note"]), ("private", "Sai bài."))
+                self.assertEqual(items["cho"]["visibility"], "public")
+        with self.learner(OTHER) as client:
+            videos = {item["video_id"]: item for item in client.get("/api/videos").json()}
+            shared = {item["video_id"]: item for item in client.get("/api/catalog?scope=public").json()["videos"]}
+        for name, items in (("/api/videos", videos), ("scope=public", shared)):
+            with self.subTest(route=name, viewer="other"):
+                self.assertNotIn("chung", items)
+                self.assertNotIn("visibility", items["cho"])
+                self.assertNotIn("review_note", items["cho"])
 
     def test_unpublishing_owned_public_item_also_needs_reason(self):
         self.assertEqual(self.set_visibility("video", "chung", {"visibility": "private"}).status_code, 422)

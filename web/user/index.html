@@ -50,8 +50,11 @@
         <button id="sidebar-library" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h3v12H4zm5 0h3v12H9zm5 0h2v12h-2z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span>Thư viện</span><span id="sidebar-library-badge" class="count-badge" hidden>0</span></button>
       </nav>
       <section id="project-section" class="project-section" aria-label="Dự án" hidden>
-        <div class="section-heading"><div><p class="eyebrow">WORKSPACE</p><h2>Dự án</h2></div><button id="new-project" class="icon-button" type="button" aria-label="Tạo dự án mới">＋</button></div>
-        <select id="project-select" class="project-select" aria-label="Chọn dự án"></select>
+        <label class="project-label" for="project-select">Dự án</label>
+        <div class="project-row">
+          <select id="project-select" class="project-select"></select>
+          <button id="new-project" class="icon-button" type="button" aria-label="Tạo dự án mới">＋</button>
+        </div>
       </section>
       <section class="chat-history" id="history-section" hidden>
         <div class="section-heading"><div><p class="eyebrow">CÁ NHÂN</p><h2>Lịch sử trò chuyện</h2></div></div>

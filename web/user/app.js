@@ -1553,8 +1553,9 @@ function setAccountView(session, { preserveCurrentThread = false } = {}) {
   $("#history-section").hidden = !signedIn;
   $("#guest-history-cta").hidden = signedIn;
   $("#guest-add-notice").hidden = signedIn;
+  // Ô chọn dự án như bản demo: chỉ người đã đăng nhập (khách không thêm nội dung riêng nên không cần dự án).
   const projectSection = $("#project-section");
-  if (projectSection) projectSection.hidden = true;
+  if (projectSection) projectSection.hidden = !signedIn;
   $("#user-video-form").hidden = !signedIn;
   $("#user-document-form").hidden = !signedIn;
   $("#signed-in-account").hidden = !signedIn;
@@ -1713,6 +1714,9 @@ async function loadProjects() {
       option.selected = project.project_id === state.currentProjectId;
       select.append(option);
     }
+    // Tài khoản mới chưa có dự án (server tạo dự án "Mặc định" ở cuộc trò chuyện đầu tiên): ô chọn báo vậy và khoá lại.
+    if (!state.projects.length) select.append(new Option("Chưa có dự án", ""));
+    select.disabled = !state.projects.length;
     updateProjectLabel();
     if (state.signedIn) await loadConversations();
   } catch (error) {

@@ -542,7 +542,6 @@ body { background:var(--canvas); }
   overflow: hidden;
 }
 .layout { grid-template-columns:260px minmax(0,1fr); }
-.project-section { display:none !important; }
 .library-panel > section:not(.chat-history):not(.signed-in-account):not(.project-section) {
   display:none;
 }
@@ -975,3 +974,14 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
 .outline-item[aria-current="true"] .outline-time { color:inherit; }
 .outline-text { min-width:0; white-space:pre-line; overflow-wrap:anywhere; }
 .outline-code { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:.78rem; white-space:pre-wrap; }
+
+/* Ô chọn dự án ở thanh bên, như bản demo: nhãn chữ hoa nhỏ, ô chọn nền xanh nhạt; nút "+" tạo dự án giữ lại
+   (bản demo không có) để vẫn tạo được dự án mới. Trước đây ô này bị ẩn hẳn (fe21c07). */
+.project-section { display:flex; flex-direction:column; gap:6px; margin:0; }
+.project-section[hidden] { display:none; }
+.project-label { color:var(--muted); font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
+.project-row { display:flex; gap:6px; }
+.project-select { flex:1; min-width:0; min-height:40px; padding:0 10px; border:1px solid var(--line); border-radius:10px; background:var(--canvas); color:var(--ink); }
+.project-select:disabled { color:var(--muted); }
+.project-row .icon-button { flex:none; display:grid; place-items:center; width:40px; height:40px; min-width:40px; min-height:40px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--brand-hover); }
+body.sidebar-collapsed #project-section { display:none; }

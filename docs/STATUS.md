@@ -11,14 +11,20 @@
   - #87 + #89 (B3): trả lại hoặc gỡ công khai nội dung có chủ phải ghi lý do (`review_note`); chỉ chủ và admin thấy lý do; audit có `has_note`.
   - #90 (A4): trang "Học liệu" của admin thành trang kiểm duyệt (bộ lọc theo trạng thái, hàng chờ, khung xem xét, ô lý do), số chờ duyệt ở menu. `/api/admin/content` thêm thời lượng, nguồn, loại file và `submitted_at`; chủ gửi duyệt thì ghi `submitted_at`. Bản sửa theo review độc lập đã vào trước khi gộp.
   - #91 (B4): hộp Thư viện của người học hiện trạng thái duyệt, lý do admin trả lại, nút gửi duyệt. "Thư viện chung" không lọc theo dự án.
-- Chờ gộp: #92, bản sửa theo review của #91 (giữ đúng tab khi tải chồng và khi gửi duyệt xong; khách được mời đăng nhập; PWA v35/r18).
-- Chưa làm, cần chủ dự án chọn trước: B5, các tab Chương / Lời giảng / Chữ trên màn hình ở khung video. Cần một API đọc mới (kiểm quyền xem, thêm vào ACCESS_MATRIX). Câu hỏi:
-  - video chưa có `chapters.json` thì hiện gì (hiện chưa video nào chạy `vskr chapters`);
-  - chữ màn hình lấy `screen_text.json` (OCR thô, video PostgreSQL có 4413 dòng) hay `code_text.<cách dò>.json` (bản chép code).
-- Còn tồn, ngoài phạm vi: các nút tab trong `role="tablist"` ở trang người học chưa có `role="tab"` và chưa đi được bằng phím mũi tên (hộp Thêm nội dung, Thư viện, chọn nguồn).
-- Chờ chủ dự án quyết:
-  - hộp chọn "Dự án" có trong bản demo nhưng bị ẩn từ fe21c07 (2026-11-16), chưa bật lại;
-  - viền ô nhập theo màu demo (#d6e8f5) có độ tương phản dưới 3:1.
+- Chờ gộp, theo đúng thứ tự (ba PR nối nhau vì cùng sửa số phiên bản PWA):
+  1. #92: bản sửa theo review của #91 (giữ đúng tab khi tải chồng và khi gửi duyệt xong; khách được mời đăng nhập; PWA v35/r18).
+  2. #94 (B5, chủ dự án: "làm cho nó giống với demo đi"):
+     - route `GET /api/videos/{id}/outline` (quyền như file video);
+     - ba tab Chương / Lời giảng / Chữ trên màn hình ở khung video;
+     - "Chương tự động" ở trang kiểm duyệt của admin;
+     - bật lại ô chọn "Dự án" (ẩn từ fe21c07, 2026-11-16);
+     - PWA v36/r19.
+     Chữ màn hình lấy đúng phần chữ mà chỉ mục dùng (`index.screen_sources`). Tab Chương còn trống cho tới khi chạy `vskr chapters --video <id> --llm ollama` (chưa video nào có `chapters.json`).
+  3. #95: trang Thư viện theo bản demo Library (lưới thẻ, ô tìm không dấu, bộ lọc Video/Tài liệu, thẻ nội dung đang xử lý, khung "Ai xem được"). `/api/catalog` thêm `chapter_count` và `file_type`. PWA v37/r20.
+  Cả ba đã qua review độc lập.
+- Còn tồn, ngoài phạm vi: các nút tab trong `role="tablist"` ở hộp Thêm nội dung và hộp chọn nguồn chưa có `role="tab"` và chưa đi được bằng phím mũi tên (tab của Thư viện và khung video đã đổi sang nút bật/tắt `aria-pressed`).
+- Viền ô nhập giữ màu demo (#d6e8f5), độ tương phản dưới 3:1 (chủ dự án chọn làm giống demo).
+- Chờ chủ dự án trả lời: email tác giả hiện trong commit của repo công khai.
 - Lưu ý quy trình: ba lần bản sửa theo review được đẩy lên sau khi PR đã gộp (#86 → #88, #87 → #89, #91 → #92). Từ nay trong mô tả PR ghi rõ "đang chờ review độc lập" cho tới khi bản sửa đã đẩy.
 
 **Việc trước (2026-12-14, phiên sáng): ROADMAP bước 6, nối Gemini (chủ dự án duyệt 2026-12-14 "làm hết": kết nối Gemini → bộ chọn đường local/Gemini → chia chương; chỉ gửi nội dung công khai).**

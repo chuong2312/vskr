@@ -22,6 +22,7 @@ PUBLIC_API_ROUTES = {
     ("GET", "/api/jobs/{job_id}"),
     ("GET", "/api/documents/{document_id}/sections/{section}"),
     ("GET", "/api/videos/{video_id}/file"),
+    ("GET", "/api/videos/{video_id}/outline"),
     ("GET", "/api/status"),
     ("POST", "/api/ask"),
     ("GET", "/api/auth/me"),
@@ -44,7 +45,8 @@ LEARNER_API_ROUTES = {
     ("GET", "/api/videos"), ("GET", "/api/catalog"), ("POST", "/api/ingest"),
     ("POST", "/api/documents"), ("GET", "/api/jobs/{job_id}"),
     ("GET", "/api/documents/{document_id}/sections/{section}"),
-    ("GET", "/api/videos/{video_id}/file"), ("GET", "/api/status"), ("POST", "/api/ask"),
+    ("GET", "/api/videos/{video_id}/file"), ("GET", "/api/videos/{video_id}/outline"), ("GET", "/api/status"),
+    ("POST", "/api/ask"),
 }
 
 

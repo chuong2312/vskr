@@ -14,7 +14,8 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse
 
 from ...config import data_dir, index_dir, load_config, video_dir, videos_dir
-from ...retrieval.index import load_meta
+from ...retrieval.index import load_meta, screen_sources
+from ...pipeline.chapters import chapters_path
 from ...pipeline.ingest import resolve_source
 from ...time_range import SummaryCache
 from ...util import is_youtube_host, read_json
@@ -235,6 +236,99 @@ def document_section(document_id: str, section: int, owner_id=None, *, shared_on
         raise HTTPException(404, "Không tìm thấy mục tài liệu.")
     _log_admin_view(cfg, meta, "document", document_id, admin)
     return {"document_id": document_id, "title": meta.get("title"), "section": section, "text": match["text"]}
+
+
+def _seconds(value):
+    """Số giây hợp lệ (số thực không âm), không thì ``None``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or value < 0:
+        return None
+    return round(float(value), 2)
+
+
+def _outline_chapters(vdir):
+    """Các chương trong ``chapters.json`` (do ``vskr chapters`` ghi); bỏ mục sai định dạng."""
+    path = chapters_path(vdir)
+    if not path.is_file():
+        return []
+    data = read_json(path)
+    items = data if isinstance(data, list) else data.get("chapters", []) if isinstance(data, dict) else []
+    chapters = []
+    for item in items:
+        start = _seconds(item.get("start")) if isinstance(item, dict) else None
+        title = str(item.get("title") or "").strip() if start is not None else ""
+        if title:
+            chapters.append({"start": start, "end": _seconds(item.get("end")), "title": title})
+    return sorted(chapters, key=lambda c: c["start"])
+
+
+def _outline_transcript(vdir):
+    """Lời giảng theo từng câu của ``transcript.json``."""
+    path = vdir / "transcript.json"
+    if not path.is_file():
+        return []
+    rows = []
+    for seg in read_json(path).get("segments", []):
+        start, text = _seconds(seg.get("start")), str(seg.get("text") or "").strip()
+        if start is not None and text:
+            rows.append({"start": start, "end": _seconds(seg.get("end")), "text": text})
+    return rows
+
+
+def _outline_screen_text(cfg, vdir, video_id):
+    """Chữ trên màn hình đúng như chỉ mục dùng (``screen_sources``): dòng OCR cùng lúc hiện ra gộp thành một khối,
+    xếp từ trên xuống, trái sang phải; chữ Qwen chép màn hình code là một khối riêng. Mô tả hình của VLM không có ở
+    đây vì không phải chữ trên màn hình."""
+    screen = screen_sources(cfg["chunk"], vdir, video_id)
+    groups = {}
+    for row in screen["ocr"]:
+        start, text = _seconds(row.get("start")), str(row.get("text") or "").strip()
+        if start is None or not text:
+            continue
+        end = _seconds(row.get("end"))
+        group = groups.setdefault(round(start, 1), {"start": start, "end": end, "lines": []})
+        if end is not None and (group["end"] is None or end > group["end"]):
+            group["end"] = end
+        box = row.get("box") or [[0, 0]]
+        try:
+            top_left = (min(float(point[1]) for point in box), min(float(point[0]) for point in box))
+        except (TypeError, ValueError, IndexError):
+            top_left = (0.0, 0.0)
+        group["lines"].append((top_left, text))
+    blocks = [{"start": g["start"], "end": g["end"], "kind": "slide",
+               "text": "\n".join(text for _, text in sorted(g["lines"], key=lambda line: line[0]))}
+              for g in groups.values()]
+    for row in screen["code"]:
+        start = _seconds(row.get("start"))
+        if start is not None:
+            blocks.append({"start": start, "end": _seconds(row.get("end")), "kind": "code", "text": str(row["text"]).strip()})
+    blocks.sort(key=lambda b: (b["start"], b["kind"]))
+    # Bỏ khối giống hệt khối ngay trước (chữ hiện lại sau khi màn hình chớp qua cảnh khác).
+    return [b for i, b in enumerate(blocks) if not i or b["text"] != blocks[i - 1]["text"]]
+
+
+def video_outline(video_id: str, owner_id=None, *, shared_only=False, admin=False):
+    """Chương, lời giảng và chữ trên màn hình của một video, nếu người xem được phép thấy (admin thấy hết); không thì
+    404, không tiết lộ video có tồn tại hay không. Admin mở video chưa công khai thì ghi ``content.view`` như khi phát
+    file, vì lời giảng và chữ màn hình cũng là nội dung của video."""
+    cfg = load_config()
+    video_root = videos_dir(cfg).resolve()
+    vdir = video_dir(cfg, video_id)
+    if not vdir.resolve().is_relative_to(video_root):
+        raise HTTPException(404, "Không tìm thấy video.")
+    meta_path = vdir / "meta.json"
+    if not meta_path.is_file():
+        raise HTTPException(404, "Không tìm thấy video.")
+    meta = read_json(meta_path)
+    if not _meta_is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
+        raise HTTPException(404, "Không tìm thấy video.")
+    outline = {
+        "video_id": video_id,
+        "chapters": _outline_chapters(vdir),
+        "transcript": _outline_transcript(vdir),
+        "screen_text": _outline_screen_text(cfg, vdir, video_id),
+    }
+    _log_admin_view(cfg, meta, "video", video_id, admin)
+    return outline
 
 
 def uploaded_video_file(video_id: str, owner_id=None, *, shared_only=False, admin=False):

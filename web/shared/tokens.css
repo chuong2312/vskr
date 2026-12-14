@@ -1,33 +1,34 @@
+/* Bảng màu xanh trời và trắng (bản demo giao diện 2026-12-14). Mọi cặp chữ/nền đã đo độ tương phản ≥ 4,5:1. */
 :root {
-  --canvas: #f3f7f6;
+  --canvas: #f4f9fe;
   --surface: #ffffff;
-  --ink: #172a2b;
-  --muted: #607475;
-  --line: #d9e4e2;
-  --brand: #17616a;
-  --brand-hover: #104d55;
+  --ink: #0b2540;
+  --muted: #4b6480;
+  --line: #d6e8f5;
+  --brand: #0369a1;
+  --brand-hover: #075985;
   --on-brand: #ffffff;
-  --soft: #e8f2f0;
-  --accent: #6baea7;
-  --danger: #9c3434;
-  --focus: #d27612;
+  --soft: #e0f2fe;
+  --accent: #0ea5e9;
+  --danger: #9f1d1d;
+  --focus: #b45309;
 }
 
 [hidden] { display: none !important; }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #10191a;
-    --surface: #182526;
-    --ink: #e9f1ef;
-    --muted: #a3b6b4;
-    --line: #324545;
-    --brand: #8cc9c2;
-    --brand-hover: #aadbd5;
-    --on-brand: #102020;
-    --soft: #233736;
-    --accent: #65b3aa;
-    --danger: #ff9898;
-    --focus: #ffd27d;
+    --canvas: #081726;
+    --surface: #0d2236;
+    --ink: #e6f1fa;
+    --muted: #9db6cc;
+    --line: #24496b;
+    --brand: #7dd3fc;
+    --brand-hover: #bae6fd;
+    --on-brand: #0b2540;
+    --soft: #13324a;
+    --accent: #38bdf8;
+    --danger: #fca5a5;
+    --focus: #fcd34d;
   }
 }

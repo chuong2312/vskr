@@ -197,7 +197,7 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 | `backend/src/vskr/llm/` | gemini (gọi Gemini API qua HTTP: khoá trong `.env`, đếm lượt mỗi ngày, cache phản hồi), router (bộ chọn đường Ollama → Gemini khi Ollama từ chối dù có nguồn hoặc admin bấm "Hỏi sâu"; chỉ nguồn công khai); thử nghiệm, mặc định tắt |
 | `backend/src/vskr/api/` | app FastAPI và middleware; route trong `public.py` (có `PUT /api/feedback`), `admin.py`; `limits.py`; logic trong `handlers/` |
 | `backend/requirements/` | thư viện chia nhóm; `core.lock.txt` là phiên bản đã chốt cho `.venv` |
-| `web/user/`, `web/admin/`, `web/shared/` | trang người học (PWA), trang quản trị, file dùng chung |
+| `web/user/`, `web/admin/`, `web/shared/` | trang người học (PWA), trang quản trị, file dùng chung (`api.js`, bảng màu `tokens.css`, font Be Vietnam Pro tự phục vụ trong `fonts/` + `fonts.css`) |
 | `configs/models.yaml` | file cấu hình duy nhất |
 | `scripts/` | `activate-venv.sh`; `bench/` đo hiệu năng; `eval/` đánh giá truy hồi, câu trả lời và bộ dò trạng thái slide |
 | `tests/` | chia thư mục giống backend (`pipeline/`, `retrieval/`, `access/`, `api/`), thêm `web/` và `scripts/`; test chạy xuyên nhiều khâu nằm ở gốc `tests/` |

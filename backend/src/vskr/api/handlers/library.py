@@ -246,11 +246,16 @@ def _seconds(value):
 
 
 def _outline_chapters(vdir):
-    """Các chương trong ``chapters.json`` (do ``vskr chapters`` ghi); bỏ mục sai định dạng."""
+    """Các chương trong ``chapters.json`` (do ``vskr chapters`` ghi); bỏ mục sai định dạng. File hỏng thì coi như chưa
+    có chương, để thư viện và khung video không lỗi theo."""
     path = chapters_path(vdir)
     if not path.is_file():
         return []
-    data = read_json(path)
+    try:
+        data = read_json(path)
+    except (OSError, ValueError):
+        logging.warning("Không đọc được %s; coi như video chưa có chương", path)
+        return []
     items = data if isinstance(data, list) else data.get("chapters", []) if isinstance(data, dict) else []
     chapters = []
     for item in items:
@@ -433,6 +438,7 @@ def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project
         if video_id:
             video_owners.setdefault(video_id, set()).add(chunk.get("owner_id"))
     result = []
+    cfg = load_config()
     for meta in service.meta.values():
         video_id = meta.get("video_id")
         owners = video_owners.get(video_id, set())
@@ -465,6 +471,8 @@ def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project
             "duration": meta.get("duration"),
             "playback_url": playback_url,
             "project_id": item_project,
+            # Số chương (``chapters.json`` của ``vskr chapters``) cho dòng "Video · N chương" ở trang Thư viện.
+            "chapter_count": len(_outline_chapters(video_dir(cfg, video_id))),
             **_owner_review_fields(meta, item_owner, owner_id),
         })
     return result
@@ -510,6 +518,8 @@ def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, projec
             "document_id": document_id,
             "title": item.get("title") or item.get("filename") or document_id,
             "sections": count,
+            # Loại file (PDF, DOCX, …) cho nhãn ở ảnh nhỏ của thẻ tài liệu; không có tên file thì None.
+            "file_type": os.path.splitext(str(item.get("filename") or ""))[1].lstrip(".").upper() or None,
             "project_id": item_project,
             **_owner_review_fields(visibility_meta, item_owner, owner_id),
         })

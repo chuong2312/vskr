@@ -27,8 +27,9 @@ class TestAdminDashboardApi(unittest.TestCase):
 
     def test_library_deletion_actions_require_a_confirmation_prompt(self):
         admin_bundle = Path(__file__).parents[2] / "web" / "admin" / "admin.js"
-        self.assertIn("window.confirm(`Xóa ${kindLabel}", admin_bundle.read_text(encoding="utf-8"))
-        self.assertIn("window.confirm(\"Xóa tác vụ lỗi", admin_bundle.read_text(encoding="utf-8"))
+        # Khung xem xét của trang kiểm duyệt (A4): xoá video/tài liệu phải xác nhận, kèm tên nội dung.
+        self.assertIn('window.confirm(`Xóa ${item.kind === "document" ? "tài liệu" : "video"} “${title}”',
+                      admin_bundle.read_text(encoding="utf-8"))
 
     def test_dashboard_reads_current_and_legacy_index_metadata(self):
         service = type("ServiceStub", (), {})()

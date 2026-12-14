@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -560,6 +561,10 @@ def request_visibility(kind: str, item_id: str, payload: VisibilityPayload,
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta["visibility"] = payload.visibility
     meta["visibility_set_by"] = "owner"
+    if payload.visibility == "pending":  # lúc gửi duyệt, để hàng chờ của admin ghi "Gửi … trước"
+        meta["submitted_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    else:
+        meta.pop("submitted_at", None)
     # Chủ gửi lại hoặc tự rút về riêng tư: lý do trả lại lần trước không còn áp dụng.
     for key in handlers.library.REVIEW_NOTE_KEYS:
         meta.pop(key, None)

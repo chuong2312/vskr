@@ -573,9 +573,10 @@ function setActiveSource(turnId, source) {
     const active = item.dataset.turnId === state.activeTurnId
       && item.dataset.sourceKey === state.activeSourceKey;
     item.classList.toggle("is-active", active);
-    if (active && item.classList.contains("part-timeline-card")) {
-      const details = item.closest("details");
-      if (details) details.open = true;
+    // Lượt có ô nguồn thì ô sáng lên là đủ; lượt không có ô (không trích dẫn, diễn biến từng phần) thì mở danh sách.
+    const hasTiles = Boolean(document.querySelector(`.source-tile[data-turn-id="${CSS.escape(String(item.dataset.turnId))}"]`));
+    if (active && item.closest("details") && (!hasTiles || item.classList.contains("part-timeline-card"))) {
+      item.closest("details").open = true;
     }
     if (active) item.setAttribute("aria-current", "true");
     else item.removeAttribute("aria-current");
@@ -595,7 +596,8 @@ function renderTimeline() {
     mark.dataset.turnId = String(state.activeTurnId || "");
     mark.dataset.sourceNumber = String(source.n);
     mark.dataset.sourceKey = sourceKey(source);
-    mark.style.left = `${Math.max(0, Math.min(100, Number(source.start) / duration * 100))}%`;
+    // Giữ ô số trong thanh: mốc sát cuối video không tràn ra mép phải.
+    mark.style.left = `clamp(0px, ${Math.max(0, Math.min(100, Number(source.start) / duration * 100))}%, calc(100% - 22px))`;
     mark.textContent = String(source.n);
     mark.title = `Nguồn ${source.n} · ${source.label || formatTime(source.start)}`;
     mark.setAttribute("aria-label", `Tua đến nguồn ${source.n}, ${source.label || formatTime(source.start)}`);
@@ -945,10 +947,6 @@ function coverageNoteText(sources, scope) {
   return `Câu trả lời dựa trên các đoạn liên quan nhất tìm được trong thư viện.${tail}`;
 }
 
-/**
- * Hiển thị kết quả hỏi đáp của một lượt: câu trả lời, danh sách nguồn và mốc thời gian trên video. ``scope`` là
- * nguồn của cuộc trò chuyện lúc hỏi (mặc định nguồn đang chọn), dùng cho ghi chú dưới câu trả lời.
- */
 /** Dòng mở đầu câu trả lời: số đoạn nguồn và loại nguồn (bài giảng, tài liệu). */
 function answerMetaText(sources) {
   const hasDocument = sources.some((source) => source.source_type === "document");
@@ -984,6 +982,10 @@ function sourceTiles(sources, turnId) {
   return list;
 }
 
+/**
+ * Hiển thị kết quả hỏi đáp của một lượt: câu trả lời, danh sách nguồn và mốc thời gian trên video. ``scope`` là
+ * nguồn của cuộc trò chuyện lúc hỏi (mặc định nguồn đang chọn), dùng cho ghi chú dưới câu trả lời.
+ */
 function renderResult(result, root, turnId, { scroll = true, scope = state.conversationSource } = {}) {
   const followThread = isThreadNearEnd();
   state.sources = Array.isArray(result.sources) ? result.sources : [];

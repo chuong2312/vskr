@@ -355,7 +355,8 @@ async function submitForReview(kind, item, button) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ visibility: "pending" }),
     });
-    await renderLibraryDialog("mine");
+    // Người dùng có thể đã sang tab "Thư viện chung" trong lúc chờ: chỉ tải lại khi còn ở "Của tôi".
+    if (libraryDialogScope === "mine") await renderLibraryDialog("mine");
     status.textContent = `Đã gửi “${item.title || "nội dung"}” cho admin duyệt.`;
   } catch (error) {
     status.className = "request-status error";
@@ -396,12 +397,21 @@ function libraryRow(kind, item, scope) {
   }
   return row;
 }
-/** Hộp Thư viện: "Của tôi" theo dự án đang mở, kèm trạng thái duyệt; "Thư viện chung" là mọi nội dung đã công khai. */
+/** Hộp Thư viện: "Của tôi" theo dự án đang mở, kèm trạng thái duyệt; "Thư viện chung" là mọi nội dung đã công khai.
+ * Mọi lần đổi tab (bấm tab, mở hộp, tải lại sau khi gửi duyệt) đều đi qua đây để nhãn tab luôn khớp danh sách. */
 async function renderLibraryDialog(scope = libraryDialogScope) {
   libraryDialogScope = scope;
+  document.querySelectorAll(".library-tab[data-library-tab]").forEach((item) =>
+    item.setAttribute("aria-selected", String(item.dataset.libraryTab === scope)));
   const list = $("#library-dialog-list");
-  list.replaceChildren(make("p", "muted", "Đang tải thư viện…"));
   $("#library-dialog-status").textContent = "";
+  if (scope === "mine") $("#library-mine-count").textContent = "";  // bỏ số cũ (có thể của dự án khác) trong lúc tải
+  if (scope === "mine" && !state.signedIn) {
+    // Khách không có danh sách riêng: /api/catalog?scope=mine luôn trả rỗng khi chưa đăng nhập.
+    list.replaceChildren(make("p", "muted", "Đăng nhập để thêm video, tài liệu riêng và gửi admin duyệt công khai."));
+    return;
+  }
+  list.replaceChildren(make("p", "muted", "Đang tải thư viện…"));
   try {
     const query = scope === "mine" ? `scope=mine&project_id=${encodeURIComponent(state.currentProjectId || "")}` : "scope=public";
     const catalog = await request(`/api/catalog?${query}`);
@@ -1977,17 +1987,11 @@ $("#sidebar-logout").addEventListener("click", () => {
 });
 $("#sidebar-library").addEventListener("click", () => {
   libraryDialog.showModal();
-  document.querySelectorAll(".library-tab[data-library-tab]").forEach((item) =>
-    item.setAttribute("aria-selected", String(item.dataset.libraryTab === "mine")));
-  renderLibraryDialog("mine");
+  renderLibraryDialog(state.signedIn ? "mine" : "public");
   closeDrawer({ restoreFocus: false });
 });
-document.querySelectorAll(".library-tab[data-library-tab]").forEach((tab) => tab.addEventListener("click", () => {
-  const scope = tab.dataset.libraryTab;
-  document.querySelectorAll(".library-tab[data-library-tab]").forEach((item) =>
-    item.setAttribute("aria-selected", String(item === tab)));
-  renderLibraryDialog(scope);
-}));
+document.querySelectorAll(".library-tab[data-library-tab]").forEach((tab) =>
+  tab.addEventListener("click", () => renderLibraryDialog(tab.dataset.libraryTab)));
 $("#close-content-dialog").addEventListener("click", () => contentDialog.close());
 contentDialog.addEventListener("close", stopJobPolling);
 projectDialog.addEventListener("click", (event) => { if (event.target === projectDialog) projectDialog.close(); });

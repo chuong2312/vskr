@@ -54,7 +54,7 @@ flowchart TB
 - Trình duyệt chỉ gọi lớp API. API hỏi `access/` về phiên và quyền, rồi gọi `api/handlers/`; handlers mới gọi xuống lõi.
 - Import trong `api/handlers/` chỉ đi một chiều: `runtime ← jobs ← library` và `runtime ← ask, evaluation, graph`. Trạng thái dùng chung (service, các khoá, danh sách job) chỉ nằm trong `runtime`.
 - Server có 66 đường dẫn: 41 trong `public.py`, 25 trong `admin.py`. Quyền của từng đường dẫn ghi ở [ACCESS_MATRIX.md](ACCESS_MATRIX.md).
-- Job nằm trong `data/jobs.sqlite3` và phiên admin trong `data/admin_sessions.sqlite3` (chỉ lưu băm SHA-256 của token), nên còn sau khi khởi động lại; `_jobs` và `auth._sessions` chỉ là bộ đệm RAM. Lúc khởi động, job đang chờ hoặc đang chạy được đổi sang lỗi (không chạy tiếp), người dùng bấm Thử lại. Hàng đợi một luồng và các khoá GPU vẫn ở RAM. Tài khoản, phiên và lịch sử hội thoại của người học nằm trong SQLite.
+- Job nằm trong `data/jobs.sqlite3` và phiên admin trong `data/admin_sessions.sqlite3` (chỉ lưu băm SHA-256 của token), nên còn sau khi khởi động lại; `_jobs` và `auth._sessions` chỉ là bộ đệm RAM. Lúc khởi động, job đang chờ hoặc đang chạy được đổi sang lỗi (không chạy tiếp), người dùng bấm Thử lại. Cũng lúc đó, bản ghi job đã xong cũ hơn `jobs.keep_done_days` ngày bị xoá; job lỗi được giữ. Hàng đợi một luồng và các khoá GPU vẫn ở RAM. Tài khoản, phiên và lịch sử hội thoại của người học nằm trong SQLite.
 
 ## Nạp video
 

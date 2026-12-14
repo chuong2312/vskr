@@ -8,7 +8,7 @@ import logging
 import os
 import shutil
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -114,7 +114,20 @@ def _update_job(job_id, **changes):
 
 
 def restore_jobs():
-    """Nạp job từ DB vào RAM khi server khởi động; job đang chờ/chạy thành lỗi để người dùng bấm Thử lại."""
+    """Nạp job từ DB vào RAM khi server khởi động; job đang chờ/chạy thành lỗi để người dùng bấm Thử lại.
+
+    Trước khi nạp, xoá bản ghi job đã xong cũ hơn ``jobs.keep_done_days`` ngày (``null`` là giữ hết), để danh
+    sách job không dài mãi. Job lỗi luôn được giữ.
+    """
+    try:
+        keep_days = load_config()["jobs"]["keep_done_days"]
+        if keep_days is not None:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=float(keep_days))).isoformat()
+            purged = job_store.purge_done_jobs(cutoff)
+            if purged:
+                logging.info("Đã xoá %d job đã xong cũ hơn %s ngày", purged, keep_days)
+    except Exception:  # dọn lỗi thì vẫn nạp job như cũ
+        logging.exception("Không dọn được job cũ; bỏ qua")
     try:
         restored = job_store.load_jobs()
     except Exception:  # DB hỏng không được làm server không khởi động được
@@ -600,10 +613,14 @@ def get_job(job_id: str):
         return result
 
 
-def list_jobs(limit: int = 100):
-    """Tối đa ``limit`` (không quá 100) tác vụ gần nhất, mới nhất trước."""
+def list_jobs(limit: int = 100, *, owner_id=None):
+    """Tối đa ``limit`` (không quá 100) tác vụ gần nhất, mới nhất trước.
+
+    Có ``owner_id`` thì chỉ lấy tác vụ của người đó, lọc TRƯỚC khi cắt: nếu cắt trước, tác vụ của một người có
+    thể biến mất khi cả hệ thống có hơn ``limit`` tác vụ mới hơn.
+    """
     with _jobs_lock:
-        snapshot = list(_jobs.values())
+        snapshot = [job for job in _jobs.values() if owner_id is None or job.get("owner_id") == owner_id]
         jobs = [dict(job) for job in reversed(snapshot[-max(1, min(int(limit), 100)):])]
     result = []
     for job in jobs:

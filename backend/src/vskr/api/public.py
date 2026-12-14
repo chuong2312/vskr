@@ -514,10 +514,12 @@ def delete_conversation(conversation_id: str, user=Depends(accounts.require_user
 def my_jobs(user=Depends(accounts.require_learner_or_guest)):
     """Các tác vụ của chính người gọi (người học/khách), kể cả tác vụ trước lần khởi động lại server."""
     owner = user.get("owner") or user.get("user_id")
+    if not owner:
+        return []
     fields = ("job_id", "status", "phase", "message", "title", "video_id", "document_id", "project_id")
     return [
         {key: job[key] for key in fields if key in job}
-        for job in handlers.jobs.list_jobs(200)
+        for job in handlers.jobs.list_jobs(100, owner_id=owner)
         if job.get("owner_id") == owner
     ]
 

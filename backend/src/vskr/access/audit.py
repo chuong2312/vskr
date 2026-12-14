@@ -29,7 +29,7 @@ def _rotate(path: Path, keep: int) -> None:
 
 
 def write_event(event: str, *, actor: str = "admin", target_id: str | None = None, kind: str | None = None,
-                result: str = "success", visibility: str | None = None) -> None:
+                result: str = "success", visibility: str | None = None, has_note: bool | None = None) -> None:
     """Ghi một sự kiện audit, cắt ngắn từng trường. Không nhận mật khẩu, cookie, token hay IP thô."""
     entry = {
         "at": datetime.now(timezone.utc).isoformat(),
@@ -43,6 +43,8 @@ def write_event(event: str, *, actor: str = "admin", target_id: str | None = Non
         entry["kind"] = str(kind)[:32]
     if visibility is not None:  # mức hiển thị mới khi admin duyệt nội dung (private/pending/public)
         entry["visibility"] = str(visibility)[:16]
+    if has_note is not None:  # admin trả lại nội dung có kèm lý do; chỉ ghi có/không, không ghi nguyên văn lý do
+        entry["has_note"] = bool(has_note)
     cfg = load_config()
     path = data_dir(cfg) / "audit.jsonl"
     try:
@@ -111,5 +113,6 @@ def recent_events(limit: int = 200) -> list[dict]:
                 **({"target_id": str(item["target_id"])[:160]} if item.get("target_id") is not None else {}),
                 **({"kind": str(item["kind"])[:32]} if item.get("kind") is not None else {}),
                 **({"visibility": str(item["visibility"])[:16]} if item.get("visibility") is not None else {}),
+                **({"has_note": item["has_note"]} if isinstance(item.get("has_note"), bool) else {}),
             })
     return events

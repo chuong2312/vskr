@@ -650,7 +650,7 @@ function renderLibraryTable() {
       if (item.visibility !== "private") actions.push(`<button class="small-action" data-visibility="${esc(item.kind)}:${esc(item.id)}:private"${item.owner ? ' data-needs-note="1"' : ""} type="button">${item.visibility === "pending" ? "Trả lại" : "Gỡ công khai"}</button>`);
       actions.push(`<button class="small-action danger" data-delete="${esc(item.kind)}:${esc(item.id)}" type="button">Xóa</button>`);
     }
-    return `<article class="library-item"><div class="library-title-cell"><span class="library-thumb" aria-hidden="true">${item.kind === "document" ? "▤" : "▶"}</span><span class="item-text"><span class="item-title">${esc(item.title || "Học liệu chưa có tên")}</span>${item.review_note ? `<small class="review-note">Lý do trả lại: ${esc(item.review_note)}</small>` : ""}</span></div><span>${item.kind === "document" ? "Tài liệu" : "Video"}</span><span class="state ${stateClass}">${esc(statusText)}</span><span>${esc(extra)}</span><span class="library-actions">${actions.join("")}</span></article>`;
+    return `<article class="library-item"><div class="library-title-cell"><span class="library-thumb" aria-hidden="true">${item.kind === "document" ? "▤" : "▶"}</span><span class="item-text"><span class="item-title">${esc(item.title || "Học liệu chưa có tên")}</span>${item.review_note ? `<small class="review-note">Lý do đã báo người gửi: ${esc(item.review_note)}</small>` : ""}</span></div><span>${item.kind === "document" ? "Tài liệu" : "Video"}</span><span class="state ${stateClass}">${esc(statusText)}</span><span>${esc(extra)}</span><span class="library-actions">${actions.join("")}</span></article>`;
   }).join("");
   list.innerHTML = `<div class="library-table-head" aria-hidden="true"><span>Tiêu đề</span><span>Loại</span><span>Trạng thái</span><span>Thời lượng / Số mục</span><span>Thao tác</span></div>${rows}`;
 }
@@ -695,11 +695,11 @@ $("#library-list").addEventListener("click", async (e) => {
       const [kind, id, nextVisibility] = visibility.dataset.visibility.split(":");
       let note = "";
       if (visibility.dataset.needsNote) {
-        const answer = window.prompt("Lý do trả lại (bắt buộc, người gửi sẽ thấy):", "");
+        const answer = window.prompt(`${visibility.textContent.trim()}: ghi lý do (bắt buộc, người gửi sẽ thấy)`, "");
         if (answer === null) { action.disabled = false; return; }
         note = answer.trim().slice(0, 500);
         if (!note) {
-          $("#pipeline-status").textContent = "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại.";
+          $("#pipeline-status").textContent = "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại hoặc gỡ công khai.";
           action.disabled = false;
           return;
         }
@@ -714,7 +714,8 @@ $("#library-list").addEventListener("click", async (e) => {
       r = await adminFetch(`/api/${kind === "document" ? "documents" : "videos"}/${encodeURIComponent(id)}`, { method: "DELETE" });
     } else return;
     const data = await r.json();
-    if (!r.ok) throw new Error(data.detail || r.statusText);
+    // detail của lỗi kiểm tra dữ liệu (FastAPI) là mảng; chỉ hiện khi là chuỗi để không in "[object Object]".
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (r.statusText || `HTTP ${r.status}`));
     if (retry) await waitForIngest(data.job_id);
     else if (visibility) $("#pipeline-status").textContent = "Đã cập nhật trạng thái kiểm duyệt.";
     else $("#pipeline-status").textContent = "Đã xóa nội dung.";

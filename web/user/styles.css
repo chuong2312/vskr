@@ -966,7 +966,7 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
 .library-status.returned { background:#fdecec; color:#9f1d1d; }
 .library-status.private { background:#eef2f6; color:#3f5568; }
 .library-review-note { align-self:stretch; margin:0; padding:8px 10px; border-radius:10px; background:var(--note-returned); color:var(--ink); font-size:.8125rem; line-height:1.45; overflow-wrap:anywhere; }
-.library-card-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.library-card-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .library-card-actions .small-button { min-height:34px; padding:0 12px; border-radius:9px; font-size:.8125rem; font-weight:600; }
 .library-card-actions .library-submit { border-color:var(--brand); background:var(--surface); color:var(--brand); }
 .library-card-actions .library-submit:disabled { opacity:.6; cursor:default; }
@@ -986,6 +986,7 @@ body.sidebar-collapsed .sidebar-nav kbd { display:none; }
 .library-visibility-icon.pending { background:#fff4db; color:#8a4b00; }
 .library-visibility-icon.public { background:#e0f2fe; color:#075985; }
 .library-visibility-note { margin:0; padding:10px 12px; border-radius:10px; background:var(--thumb-doc); color:var(--ink); font-size:.8125rem; line-height:1.5; }
+.library-page .app-toast { left:50%; }  /* thông báo nằm trong trang Thư viện: giữa màn hình, không lệch theo thanh bên */
 @media (max-width:640px) {
   .library-page-inner { padding:16px 16px 28px; gap:16px; }
   .library-page-head { align-items:flex-start; }

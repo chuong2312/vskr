@@ -1,5 +1,7 @@
 """Trang Thư viện theo bản demo Library: thẻ có ảnh nhỏ và nhãn (thời lượng, loại file), dòng "Video · N chương · dự án",
 ô tìm không phân biệt dấu, bộ lọc Video/Tài liệu, thẻ nội dung đang xử lý, và việc hỏi lại tiến độ khi trang đang mở.
+Có cả các ca theo review độc lập: thêm nội dung từ trang Thư viện (hộp Thêm tự đóng) vẫn hiện thẻ và hỏi tiến độ, thông báo
+và lỗi hiện trên trang thay vì bị che bên dưới, danh sách tác vụ cũ không được vẽ trước lần hỏi đầu tiên.
 
 Chạy thật các hàm trong app.js bằng Node với một DOM giả tối giản (bỏ qua nếu máy không có Node; CI có). Có cả trường hợp
 ngược: tác vụ đã xong/lỗi hoặc của dự án khác không thành thẻ, gõ tìm trong lúc đang tải không vẽ thẻ, bản trả về muộn của lần
@@ -37,7 +39,8 @@ const catalogs = { mine: { videos: [], documents: [] }, public: { videos: [], do
 // Khi held là một mảng, request giữ câu trả lời (chụp lúc gọi) cho tới khi được resolve: giả lập các lần tải chồng nhau.
 let held = null;
 const calls = [];
-const state = { currentProjectId: "p-1", signedIn: true, projects: [{ project_id: "p-1", name: "Cơ sở dữ liệu" }], jobs: [] };
+const state = { currentProjectId: "p-1", signedIn: true, projects: [{ project_id: "p-1", name: "Cơ sở dữ liệu" }], jobs: [],
+                libraryJobsFresh: true };
 const context = {
   document: {
     createElement: (tag) => new El(tag),
@@ -103,13 +106,17 @@ const evil = '<img src=x onerror="alert(1)">';
   catalogs.public = { videos: [{ video_id: "pub1", title: "Bài công khai", duration: 60, visibility: "public" }], documents: [] };
   state.jobs = [
     { job_id: "j1", status: "running", phase: "asr", message: "Đang nhận dạng lời nói…", title: "Bài 4 – Khoá ngoại", project_id: "p-1" },
-    { job_id: "j2", status: "queued", phase: "queued", message: "", title: "Đề cương mới", document_id: "doc-new", project_id: "p-1" },
+    { job_id: "j2", status: "queued", phase: "queued", message: "", title: "Đề cương mới", kind: "document", project_id: "p-1" },
     { job_id: "j3", status: "done", phase: "done", title: "Đã xong", project_id: "p-1" },
     { job_id: "j4", status: "error", phase: "error", title: "Bị lỗi", project_id: "p-1" },
     { job_id: "j5", status: "running", phase: "asr", title: "Dự án khác", project_id: "p-2" },
     { job_id: "j6", status: "running", phase: "reload", title: "Bài 6 đang nạp lại", video_id: "v2", project_id: "p-1" },
   ];
+  state.libraryJobsFresh = false;  // vừa mở trang, chưa hỏi lại /api/my/jobs: danh sách tác vụ có thể đã cũ
   await api.renderLibraryDialog("mine");
+  out.staleJobs = titles();
+  state.libraryJobsFresh = true;
+  api.renderLibraryCards();
   out.mine = { titles: titles(), count: node("#library-mine-count").textContent, tabs: pressed(tabs) };
   const firstJob = list().children[0];
   out.jobCard = card(firstJob);
@@ -173,6 +180,78 @@ const evil = '<img src=x onerror="alert(1)">';
 })().catch((error) => { console.error(error); process.exit(1); });
 """
 
+FLOW_RUNNER = r"""
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const pick = (from, to) => { const a = source.indexOf(from); const b = source.indexOf(to, a); if (a < 0 || b < 0) throw new Error("không thấy " + from); return source.slice(a, b); };
+const log = [];
+class El {
+  constructor(name) { this.name = name; this.children = []; this.parentElement = null; this.hidden = true; this.textContent = ""; this.classList = { toggle: (c, on) => { this.error = on; } }; }
+  append(child) { child.parentElement?.children.splice(child.parentElement.children.indexOf(child), 1); child.parentElement = this; this.children.push(child); }
+}
+const nodes = { "#app-toast": new El("toast"), "#app-status": new El("app-status"), "#library-dialog-status": new El("library-status"),
+                "#content-dialog-status": new El("content-status") };
+const body = new El("body");
+body.append(nodes["#app-toast"]);
+const contentDialog = Object.assign(new El("content-dialog"), { open: false, close() { this.open = false; log.push("content.close"); } });
+const libraryDialog = Object.assign(new El("library-dialog"), { open: false });
+const state = { currentProjectId: "p-1", jobs: [], jobPollInFlight: false, jobPollTimer: null, toastTimer: null, libraryJobsFresh: true };
+let jobsReply = async () => [];
+const context = {
+  $: (selector) => nodes[selector], document: { body }, state, contentDialog, libraryDialog, libraryDialogScope: "mine",
+  validateUploadFile: () => "", URL,
+  FormData: class { append() {} },
+  request: async (path) => { log.push(`request ${path}`); return path === "/api/my/jobs" ? jobsReply() : { job_id: "j-new", status: "queued", project_id: "p-1" }; },
+  renderLibraryBadge() {}, renderContentJobs: () => log.push("renderContentJobs"),
+  // Ghi cả loại và dự án của tác vụ đầu danh sách lúc vẽ thẻ: đó là thẻ tạm vừa gửi, trước khi máy chủ trả danh sách thật.
+  renderLibraryCards: () => log.push(`renderLibraryCards ${state.jobs[0]?.kind} ${state.jobs[0]?.project_id}`),
+  loadLibrary: async () => {}, renderLibraryDialog: async () => {}, updateProjectLabel() {},
+  setTimeout: () => 0, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+  Array, Map, Error, Promise,
+};
+const code = pick("function setStatus(", "\nfunction setContentDialogStatus(")
+  + pick("function setContentDialogStatus(", "\n}\n") + "\n}\n"
+  + pick("/** Thông báo ngắn.", "\nfunction renderContentJobs(")
+  + pick("function stopJobPolling() {", "\nconst contentDialog = ")
+  + pick("/** Gửi video (URL hoặc tệp)", "\n$(\"#add-video-toggle\")")
+  + pick("function openContentDialog() {", "\n}\n") + "\n}\n"
+  + ";({ enqueueContent, showToast, refreshMyJobs, openContentDialog })";
+const api = vm.runInNewContext(code, context);
+const toastIn = () => ({ host: nodes["#app-toast"].parentElement.name, text: nodes["#app-toast"].textContent, hidden: nodes["#app-toast"].hidden });
+(async () => {
+  const out = {};
+  // Thêm từ trang Thư viện: hộp Thêm mở chồng lên Thư viện, gửi xong thì tự đóng.
+  libraryDialog.open = true;
+  contentDialog.open = true;
+  jobsReply = async () => [{ job_id: "j-new", status: "queued", title: "Bài 4", project_id: "p-1" }];
+  await api.enqueueContent({ type: "video", url: "https://example.com/v", statusNode: new El("form-status"), closeOnQueue: true });
+  out.fromLibrary = { log: log.splice(0), toast: toastIn() };
+  // Thêm tài liệu: thẻ tạm ghi đúng loại trước khi máy chủ trả document_id.
+  jobsReply = async () => { throw new Error("boom"); };
+  contentDialog.open = true;
+  await api.enqueueContent({ type: "document", file: { name: "de-cuong.pdf" }, statusNode: new El("form-status"), closeOnQueue: true });
+  log.splice(0);
+  out.documentKind = state.jobs[0].kind;
+  // Lỗi hỏi trạng thái khi chỉ còn trang Thư viện mở: báo ngay trên trang.
+  out.refreshError = { text: nodes["#library-dialog-status"].textContent, error: nodes["#library-dialog-status"].error };
+  // Không còn hộp nào mở: thông báo về lại trang chính.
+  libraryDialog.open = false;
+  api.showToast("Xong.");
+  out.toastBody = toastIn().host;
+  // Bấm Thêm trong trang Thư viện khi chưa có dự án: báo trên trang Thư viện.
+  libraryDialog.open = true;
+  state.currentProjectId = null;
+  nodes["#library-dialog-status"].textContent = "";
+  api.openContentDialog();
+  out.noProject = { library: nodes["#library-dialog-status"].textContent, app: nodes["#app-status"].textContent, contentOpen: contentDialog.open };
+  libraryDialog.open = false;
+  api.openContentDialog();
+  out.noProjectMain = nodes["#app-status"].textContent;
+  process.stdout.write(JSON.stringify(out));
+})().catch((error) => { console.error(error); process.exit(1); });
+"""
+
 POLL_RUNNER = r"""
 const fs = require("fs");
 const vm = require("vm");
@@ -205,6 +284,7 @@ const code = pick("function stopJobPolling() {", "\nconst contentDialog = ")
   api = vm.runInNewContext(code, ctx);
   await api.refreshMyJobs();
   out.libraryOpen = log.splice(0);
+  out.freshAfterReply = api.state.libraryJobsFresh;
   // Tác vụ vừa xong khi trang Thư viện mở ở "Của tôi": tải lại danh sách để thẻ đang xử lý thành thẻ nội dung.
   ctx.request = async (path) => { log.push(`GET ${path}`); return [{ job_id: "j1", status: "done", title: "Bài 4" }]; };
   await api.refreshMyJobs();
@@ -272,6 +352,11 @@ class TestLibraryPageCards(unittest.TestCase):
         self.assertEqual(mine["count"], " · 4")  # chỉ đếm nội dung đã sẵn sàng
         self.assertEqual(mine["tabs"], ["mine"])
 
+    def test_old_job_list_is_not_drawn_before_the_first_check(self):
+        self.assertEqual(self.out["staleJobs"], [
+            "Bài 5 – Chỉ mục trong SQL Server", "Bài 6 – Giao tác và khoá", "Đề cương môn học", "Ghi chú ôn thi",
+        ])
+
     def test_job_card_has_message_and_progress_without_made_up_percent(self):
         job = self.out["jobCard"]
         self.assertEqual((job["className"], job["meta"], job["badge"]),
@@ -325,6 +410,9 @@ class TestLibraryPageJobPolling(unittest.TestCase):
         self.assertIn("renderLibraryCards", log)
         self.assertEqual(log[-1], "setInterval")
 
+    def test_reply_marks_job_list_fresh(self):
+        self.assertTrue(self.out["freshAfterReply"])
+
     def test_finished_job_reloads_mine(self):
         log = self.out["finished"]
         self.assertIn("toast Bài 4 đã xử lý xong.", log)
@@ -333,6 +421,30 @@ class TestLibraryPageJobPolling(unittest.TestCase):
     def test_polling_stops_only_when_both_views_are_closed(self):
         self.assertEqual(self.out["stillPolling"], 7)
         self.assertEqual(self.out["stopped"], {"timer": None, "log": ["clearInterval"]})
+
+
+@unittest.skipUnless(shutil.which("node"), "cần Node để chạy app.js")
+class TestLibraryPageAddFlow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = _run(FLOW_RUNNER)
+
+    def test_adding_from_library_draws_job_card_and_starts_polling(self):
+        log = self.out["fromLibrary"]["log"]
+        self.assertEqual(log[:2], ["request /api/ingest", "content.close"])
+        self.assertIn("renderLibraryCards video p-1", log)
+        self.assertLess(log.index("renderLibraryCards video p-1"), log.index("request /api/my/jobs"))
+        self.assertEqual(self.out["documentKind"], "document")
+
+    def test_toast_shows_inside_the_open_library_page(self):
+        self.assertEqual(self.out["fromLibrary"]["toast"],
+                         {"host": "library-dialog", "text": "Đã thêm vào hàng đợi xử lý.", "hidden": False})
+        self.assertEqual(self.out["toastBody"], "body")
+
+    def test_errors_show_on_the_library_page(self):
+        self.assertEqual(self.out["refreshError"], {"text": "boom", "error": True})
+        self.assertEqual(self.out["noProject"], {"library": "Chưa tải được thư viện. Hãy thử lại sau.", "app": "", "contentOpen": False})
+        self.assertEqual(self.out["noProjectMain"], "Chưa tải được thư viện. Hãy thử lại sau.")
 
 
 class TestLibraryPageMarkup(unittest.TestCase):

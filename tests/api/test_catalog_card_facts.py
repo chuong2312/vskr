@@ -1,7 +1,8 @@
 """Thông tin cho thẻ ở trang Thư viện của người học: số chương của video và loại file của tài liệu.
 
 Có cả trường hợp ngược: video chưa có chương hoặc ``chapters.json`` hỏng thì là 0 chương (thư viện và khung video
-không lỗi theo), tài liệu không có tên file thì không có loại file.
+không lỗi theo, cảnh báo chỉ ghi một lần dù catalog đọc lại mỗi lần mở Thư viện), tài liệu không có tên file hoặc có
+đuôi lạ (dài, có dấu cách) thì không có loại file.
 """
 
 import json
@@ -37,7 +38,8 @@ class TestCatalogCardFacts(unittest.TestCase):
                 (vdir / "chapters.json").write_text(chapters, encoding="utf-8")
             meta[video_id] = video
             chunks.append({"video_id": video_id, "owner_id": None})
-        for document_id, filename in (("d-pdf", "de-cuong.pdf"), ("d-docx", "Ghi.Chu.docx"), ("d-khong", None)):
+        for document_id, filename in (("d-pdf", "de-cuong.pdf"), ("d-docx", "Ghi.Chu.docx"), ("d-khong", None),
+                                      ("d-md", "readme.md"), ("d-dai", "ghi-chu.một-đuôi-rất-dài"), ("d-cach", "bao cao.p df")):
             ddir = root / "documents" / document_id
             ddir.mkdir(parents=True)
             document = {"document_id": document_id, "title": document_id, "visibility": "public"}
@@ -68,7 +70,15 @@ class TestCatalogCardFacts(unittest.TestCase):
 
     def test_documents_carry_file_type_and_sections(self):
         facts = {doc["document_id"]: (doc["file_type"], doc["sections"]) for doc in self.catalog()["documents"]}
-        self.assertEqual(facts, {"d-pdf": ("PDF", 2), "d-docx": ("DOCX", 2), "d-khong": (None, 2)})
+        self.assertEqual(facts, {"d-pdf": ("PDF", 2), "d-docx": ("DOCX", 2), "d-khong": (None, 2), "d-md": ("MD", 2),
+                                 "d-dai": (None, 2), "d-cach": (None, 2)})
+
+    def test_broken_chapters_file_is_reported_once(self):
+        with self.assertLogs(level="WARNING") as logs:
+            self.catalog()
+            self.catalog()
+        broken = [line for line in logs.output if "file-hong" in line]
+        self.assertEqual(len(broken), 1, logs.output)
 
     def test_broken_chapters_file_does_not_break_the_video_outline(self):
         with ASGITestClient(app, authenticated_learner=False) as client, self.assertLogs(level="WARNING"):

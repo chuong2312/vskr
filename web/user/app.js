@@ -131,8 +131,12 @@ function renderLibraryBadge() {
   libraryButton.setAttribute("aria-label", hasActiveJobs ? "Thư viện, có nội dung đang xử lý" : "Thư viện");
 }
 
+/** Thông báo ngắn. Hộp thoại modal nằm ở lớp trên cùng và che mọi phần tử thường (trang Thư viện còn phủ cả màn hình),
+ * nên khi có hộp đang mở thì đặt thông báo vào trong hộp đó; hộp Thêm nội dung luôn mở chồng lên Thư viện nên được ưu tiên. */
 function showToast(message) {
   const toast = $("#app-toast");
+  const host = contentDialog.open ? contentDialog : libraryDialog.open ? libraryDialog : document.body;
+  if (toast.parentElement !== host) host.append(toast);
   toast.textContent = message;
   toast.hidden = false;
   clearTimeout(state.toastTimer);
@@ -189,6 +193,7 @@ async function refreshMyJobs() {
     if (!jobViewsOpen()) return;
     const previousStatuses = new Map(state.jobs.map((job) => [job.job_id, job.status]));
     state.jobs = jobs;
+    state.libraryJobsFresh = true;
     renderContentJobs();
     renderLibraryBadge();
     renderLibraryCards();
@@ -206,7 +211,9 @@ async function refreshMyJobs() {
       stopJobPolling();
     }
   } catch (error) {
-    if (contentDialog.open) setContentDialogStatus(error.message || "Không tải được trạng thái xử lý.", "error");
+    const message = error.message || "Không tải được trạng thái xử lý.";
+    if (contentDialog.open) setContentDialogStatus(message, "error");
+    else if (libraryDialog.open) setStatus(message, "error", $("#library-dialog-status"));
   } finally {
     state.jobPollInFlight = false;
   }
@@ -274,15 +281,18 @@ async function enqueueContent({ type, url = "", file = null, statusNode, button,
       body: payload,
     });
     state.jobs = [
-      { job_id: queued.job_id, title: file?.name || parsedUrl?.hostname || "Nội dung mới", status: "queued", phase: "queued", message: "Đang chờ xử lý…" },
+      { job_id: queued.job_id, title: file?.name || parsedUrl?.hostname || "Nội dung mới", status: "queued", phase: "queued",
+        message: "Đang chờ xử lý…", kind: type, project_id: queued.project_id || state.currentProjectId },
       ...state.jobs.filter((job) => job.job_id !== queued.job_id),
     ];
     renderLibraryBadge();
     if (closeOnQueue && contentDialog.open) contentDialog.close();
     showToast("Đã thêm vào hàng đợi xử lý.");
     setStatus("Đã thêm vào hàng đợi xử lý.", "", statusNode);
-    if (contentDialog.open) {
+    // Thêm từ trang Thư viện: hộp Thêm đã đóng nhưng trang Thư viện còn mở, vẫn phải hiện thẻ "đang xử lý" và hỏi tiến độ.
+    if (jobViewsOpen()) {
       renderContentJobs();
+      renderLibraryCards();
       await refreshMyJobs();
     }
   } catch (error) {
@@ -323,7 +333,8 @@ $("#user-document-form").addEventListener("submit", (event) => {
 
 function openContentDialog() {
   if (!state.currentProjectId) {
-    setStatus("Chưa tải được thư viện. Hãy thử lại sau.", "error");
+    // Trang Thư viện phủ cả màn hình: báo trên trang đó, không báo ở trang hỏi đáp bị che bên dưới.
+    setStatus("Chưa tải được thư viện. Hãy thử lại sau.", "error", libraryDialog.open ? $("#library-dialog-status") : $("#app-status"));
     return;
   }
   updateProjectLabel();
@@ -387,7 +398,7 @@ let libraryKind = "all";
 
 /** Bỏ dấu và chữ hoa, để gõ "chi muc" vẫn tìm ra "Chỉ mục", "de cuong" ra "Đề cương". */
 function foldText(text) {
-  return String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[đĐ]/g, "d").toLocaleLowerCase("vi");
 }
 function libraryTitle(kind, item) {
@@ -418,11 +429,13 @@ function libraryCard(kind, item, scope) {
   body.append(make("h3", "library-item-title", title), make("p", "library-item-meta", libraryMeta(kind, item)));
   const actions = make("div", "library-card-actions");
   if (status) {
-    body.append(statusPill(status));
+    // Như demo: nhãn trạng thái nằm cùng hàng với nút; nội dung bị trả lại thì nhãn, lý do, nút xếp dọc.
     if (status === "returned") {
       const note = make("p", "library-review-note");
       note.append(make("strong", "", "Lý do của admin: "), item.review_note);
-      body.append(note);
+      body.append(statusPill(status), note);
+    } else {
+      actions.append(statusPill(status));
     }
     if (status === "private" || status === "returned") {
       const submit = make("button", "small-button library-submit", status === "returned" ? "Gửi duyệt lại" : "Gửi duyệt công khai");
@@ -444,8 +457,11 @@ function libraryCard(kind, item, scope) {
 }
 /** Thẻ của nội dung đang chờ hoặc đang xử lý. Máy chủ chỉ báo bước đang chạy, không báo phần trăm,
  * nên thanh tiến độ không có giá trị (chạy liên tục) thay vì một con số tự đặt. */
+function jobKind(job) {
+  return job.document_id || job.kind === "document" ? "document" : "video";
+}
 function libraryJobCard(job) {
-  const kind = job.document_id ? "document" : "video";
+  const kind = jobKind(job);
   const title = job.title || "Nội dung mới";
   const card = make("article", "library-card is-processing");
   const body = make("div", "library-card-body");
@@ -460,8 +476,10 @@ function libraryJobCard(job) {
   card.append(libraryThumb(kind, ""), body);
   return card;
 }
-/** Tác vụ đang chờ/đang chạy của dự án đang mở, trừ nội dung đã có thẻ (lúc vừa nạp xong chỉ mục). */
+/** Tác vụ đang chờ/đang chạy của dự án đang mở, trừ nội dung đã có thẻ (lúc vừa nạp xong chỉ mục).
+ * Danh sách tác vụ chỉ được hỏi lại khi có hộp đang mở, nên lúc vừa mở trang nó có thể đã cũ: chờ lần hỏi đầu tiên rồi mới vẽ. */
 function libraryActiveJobs() {
+  if (!state.libraryJobsFresh) return [];
   const shown = new Set(libraryEntries.map((entry) => `${entry.kind}:${entry.kind === "video" ? entry.item.video_id : entry.item.document_id}`));
   return (state.jobs || []).filter((job) => (job.status === "queued" || job.status === "running")
     && (!job.project_id || job.project_id === state.currentProjectId)
@@ -475,7 +493,7 @@ function renderLibraryCards() {
   const matches = (kind, title) => (libraryKind === "all" || libraryKind === kind) && (!query || foldText(title).includes(query));
   const jobs = libraryDialogScope === "mine" ? libraryActiveJobs() : [];
   const cards = [
-    ...jobs.filter((job) => matches(job.document_id ? "document" : "video", job.title || "Nội dung mới")).map(libraryJobCard),
+    ...jobs.filter((job) => matches(jobKind(job), job.title || "Nội dung mới")).map(libraryJobCard),
     ...libraryEntries.filter((entry) => matches(entry.kind, libraryTitle(entry.kind, entry.item)))
       .map((entry) => libraryCard(entry.kind, entry.item, libraryDialogScope)),
   ];
@@ -2176,6 +2194,7 @@ $("#sidebar-logout").addEventListener("click", () => {
   $("#user-logout").click();
 });
 $("#sidebar-library").addEventListener("click", () => {
+  state.libraryJobsFresh = false;
   libraryDialog.showModal();
   renderLibraryDialog(state.signedIn ? "mine" : "public");
   if (state.signedIn) refreshMyJobs();  // thẻ "đang xử lý" và hỏi lại mỗi 2 giây khi còn tác vụ chạy

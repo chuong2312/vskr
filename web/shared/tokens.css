@@ -1,4 +1,4 @@
-/* Bảng màu xanh trời và trắng (bản demo giao diện 2026-12-14). Mọi cặp chữ/nền đã đo độ tương phản ≥ 4,5:1. */
+/* Bảng màu xanh trời và trắng (bản demo giao diện 2026-12-14). Chữ/nền đo độ tương phản ≥ 4,5:1; --accent chỉ dùng cho vạch/đồ hoạ (≥ 3:1). */
 :root {
   --canvas: #f4f9fe;
   --surface: #ffffff;
@@ -9,7 +9,7 @@
   --brand-hover: #075985;
   --on-brand: #ffffff;
   --soft: #e0f2fe;
-  --accent: #0ea5e9;
+  --accent: #0284c7;
   --danger: #9f1d1d;
   --focus: #b45309;
 }

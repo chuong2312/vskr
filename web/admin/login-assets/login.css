@@ -5,4 +5,4 @@ form { display: grid; gap: .7rem; }
 input, button { font: inherit; padding: .7rem .8rem; border-radius: .5rem; }
 button { margin-top: .6rem; border: 0; background: #0369a1; color: #fff; cursor: pointer; }
 #error { color: #9f1d1d; }
-@media (prefers-color-scheme: dark) { body { background: #081726; color: #e6f1fa; } main { background: #0d2236; } }
+@media (prefers-color-scheme: dark) { body { background: #081726; color: #e6f1fa; } main { background: #0d2236; } #error { color: #fca5a5; } }

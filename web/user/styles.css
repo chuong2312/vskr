@@ -7,7 +7,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .topbar { position: sticky; top: 0; z-index: 5; height: 68px; display: flex; align-items: center; justify-content: space-between; padding: 0 max(1rem, calc((100vw - 1440px) / 2)); background: var(--surface); border-bottom: 1px solid var(--line); }
 .brand { display: inline-flex; align-items: center; gap: .7rem; color: inherit; text-decoration: none; }
-.brand-mark { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 12px; color: white; background: var(--brand); font-weight: 800; font-size: 1.3rem; }
+.brand-mark { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 12px; color: var(--on-brand); background: var(--brand); font-weight: 800; font-size: 1.3rem; }
 .brand strong, .brand small { display: block; line-height: 1.2; }
 .brand strong { letter-spacing: .04em; }
 .brand small { margin-top: .2rem; color: var(--muted); font-size: .72rem; }
@@ -316,7 +316,7 @@ body { background:var(--canvas); }
 .account-actions { display:flex; gap:7px; }
 .account-actions a { flex:1; justify-content:center; text-align:center; }
 .signed-in-account { position:absolute; inset:auto 10px 12px; display:flex; align-items:center; gap:8px; padding:10px 5px; border-top:1px solid var(--line) !important; }
-.account-avatar { display:grid; place-items:center; width:32px; height:32px; border-radius:50%; background:var(--brand); color:#fff; font-weight:750; }
+.account-avatar { display:grid; place-items:center; width:32px; height:32px; border-radius:50%; background:var(--brand); color:var(--on-brand); font-weight:750; }
 .signed-in-account strong, .signed-in-account small { display:block; }
 .signed-in-account small { color:var(--muted); font-size:11px; }
 .signed-in-account .icon-button { margin-left:auto; border:0; background:transparent; }

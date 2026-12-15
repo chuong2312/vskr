@@ -227,7 +227,7 @@ class TestUsersOfTheLock(unittest.TestCase):
             return {"answer": "ok", "sources": []}
 
         service = SimpleNamespace(ask=fake_ask, meta={})
-        req = SimpleNamespace(question="Câu hỏi?", mode=None, video_id=None, time_from=None, time_to=None, deep=False)
+        req = handlers.ask.AskRequest(question="Câu hỏi?")  # model thật: có đủ trường (kể cả `intent`) với giá trị mặc định
         env = {"VSKR__LIMITS__ASK_GPU_WAIT_S": "7"}
         with mock.patch.dict("os.environ", env), \
                 mock.patch.dict(handlers.runtime.state, {"service": service, "error": None}):

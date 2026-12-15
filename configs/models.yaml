@@ -33,6 +33,8 @@ limits:
   ask_per_minute: 10              # mỗi IP tối đa 10 câu hỏi mỗi phút
   ask_per_hour: 100               # và 100 câu hỏi mỗi giờ
   ask_concurrent: 3               # cả server xử lý tối đa 3 câu hỏi cùng lúc (đọc lúc khởi động server)
+  ask_gpu_wait_s: 10              # giây một câu hỏi chờ khoá GPU trước khi nhận 503 (khoá ưu tiên câu hỏi hơn bước job; đo rồi mới tăng)
+  gpu_interactive_burst: 5        # sau 5 lần cấp liên tiếp cho câu hỏi mà bước job vẫn chờ thì bước job được lượt kế (chống đói; 5 vì mỗi câu vài giây, bước job chỉ chờ cỡ nửa phút)
   max_question_chars: 500         # độ dài câu hỏi tối đa (đọc lúc khởi động server và đồng bộ tự động xuống giao diện người học)
 
 asr:

@@ -5,7 +5,7 @@ from .config import load_config
 
 
 def main():
-    """Đọc tham số dòng lệnh và chạy lệnh tương ứng: doctor, ingest, asr, frames, slides, slide_ocr, slide_classify, code_text, chapters, ocr, vlm, index, doc, ask, serve, admin."""
+    """Đọc tham số dòng lệnh và chạy lệnh tương ứng: doctor, ingest, asr, frames, slides, slide_ocr, slide_classify, code_text, chapters, ocr, vlm, index, doc, ask, serve, admin, backup."""
     ap = argparse.ArgumentParser(prog="vskr")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("doctor", help="kiểm tra môi trường")
@@ -72,6 +72,12 @@ def main():
     p = sub.add_parser("serve", help="chạy trang demo")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
+    p = sub.add_parser("backup", help="sao lưu thư mục dữ liệu (an toàn khi máy chủ đang chạy) hoặc kiểm tra một bản sao lưu")
+    p.add_argument("--dest", help="thư mục đích đã tồn tại, ngoài data/ và ngoài mã nguồn (nên là ổ ngoài)")
+    p.add_argument("--include-env", action="store_true", help="chép thêm file .env (chứa bí mật) vào env/.env")
+    p.add_argument("--keep", type=int, help="giữ N bản mới nhất do công cụ này tạo trong đích, xoá bản cũ hơn (mặc định: không xoá)")
+    p.add_argument("--force", action="store_true", help="vẫn sao lưu khi còn job đang xếp hàng hoặc đang chạy (không nên)")
+    p.add_argument("--verify", metavar="DIR", help="kiểm tra hash và integrity_check của một bản sao lưu rồi thoát")
     p = sub.add_parser("admin", help="tiện ích quản trị an toàn")
     admin_sub = p.add_subparsers(dest="admin_cmd", required=True)
     admin_sub.add_parser("hash-password", help="tạo hash argon2id, không ghi mật khẩu vào argv")
@@ -92,7 +98,24 @@ def main():
 
     cfg = load_config()
 
-    if args.cmd == "doctor":
+    if args.cmd == "backup":
+        import sys
+
+        from . import backup
+        from .config import ROOT, data_dir
+
+        try:
+            if args.verify:
+                ok, lines = backup.verify_backup(args.verify)
+                print("\n".join(lines))
+                sys.exit(0 if ok else 1)
+            if not args.dest:
+                ap.error("cần --dest (hoặc --verify DIR)")
+            backup.create_backup(data_dir(cfg), args.dest, env_path=ROOT / ".env" if args.include_env else None, keep=args.keep, force=args.force)
+        except backup.BackupError as exc:
+            print(f"[backup] LỖI: {exc}", file=sys.stderr)
+            sys.exit(1)
+    elif args.cmd == "doctor":
         from . import doctor
 
         doctor.main(cfg, gpu_test=args.gpu_test, egress=args.egress)

@@ -187,10 +187,11 @@ Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ 
 
 | Đường dẫn | Việc |
 |---|---|
-| `backend/src/vskr/cli.py` | lệnh `vskr`: ingest, asr, frames, slides, slide_ocr, slide_classify, code_text, chapters, ocr, vlm, index, doc, ask, serve, doctor, admin |
+| `backend/src/vskr/cli.py` | lệnh `vskr`: ingest, asr, frames, slides, slide_ocr, slide_classify, code_text, chapters, ocr, vlm, index, doc, ask, serve, doctor, admin, backup |
 | `backend/src/vskr/config.py`, `util.py` | đọc cấu hình (`models.yaml`, `.env`, biến `VSKR__*`); hàm dùng chung |
 | `backend/src/vskr/service.py`, `qa.py` | giữ chỉ mục và bộ tìm kiếm; dựng prompt, gọi Ollama, tách trích dẫn |
 | `backend/src/vskr/evaluation.py`, `doctor.py` | chấm Recall@5, MRR; kiểm tra môi trường |
+| `backend/src/vskr/backup.py` | `vskr backup`: sao lưu `data/` khi máy chủ đang chạy (SQLite bằng API sao lưu, `.partial` rồi đổi tên, nối cứng file không đổi, `MANIFEST.sha256`), `--verify`; ghi `data/backup_state.json` cho `vskr doctor` |
 | `backend/src/vskr/pipeline/` | ingest, safe_ytdlp, url_safety, frames, slide_change, slide_ocr, slide_merge, slide_classify, code_text (dò, gộp, phân loại trạng thái slide và chép màn hình code: thử nghiệm; ingest tự chạy khi `code_text.ingest: true`, hoặc chạy tay), chapters (chia chương bằng lời giảng + chữ slide qua Ollama hoặc Gemini, và mốc TextTiling: thử nghiệm, chỉ chạy tay bằng `vskr chapters`, chưa nối vào ingest; kết quả hiện ở tab Chương của khung video qua `GET /api/videos/{id}/outline`), asr, screen_terms (thuật ngữ trên màn hình làm hotwords cho ASR, `asr.screen_hotwords`, mặc định bật), ocr, vlm, steps, documents |
 | `backend/src/vskr/retrieval/` | chunker, screen_filter, embedder, bm25, fusion, knowledge_graph, index, retriever, reranker (xếp hạng lại, bật với cấu hình fast8) |
 | `backend/src/vskr/access/` | auth, accounts, visibility, audit |

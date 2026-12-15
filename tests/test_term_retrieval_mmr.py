@@ -59,11 +59,11 @@ class TestExtractMMR(unittest.TestCase):
         speech = "Đoạn này giảng viên tạo bảng mới rồi kiểm tra lại trong hệ thống " * 4
         long_ocr = " ".join(
             ["Menu File Object Tools Help Dashboard Properties SQL Statistics Dependencies"] * 6
-            + ["create table wecommit_test id int tablespace wecommit_data select from pg_tables"]
+            + ["create table vidu_test id int tablespace vidu_data select from pg_tables"]
             + ["Schema Public Trigger Functions Views Tablespaces pg_default pg_global"] * 6
         )
         self.assertGreater(len(long_ocr.split()), 100)
-        text = f"{speech}\n[Trên màn hình] {long_ocr} | TRANQUOCHUY.WECOMMIT"
+        text = f"{speech}\n[Trên màn hình] {long_ocr} | GIANGVIENA.VIDU"
         q_terms = set(tokenize("Câu lệnh CREATE TABLE thêm tablespace nào?"))
         weights = {"create": 4.0, "table": 3.5, "tablespace": 5.0}
 
@@ -71,10 +71,10 @@ class TestExtractMMR(unittest.TestCase):
         mmr_body, shortened = qa._extract_relevant(text, q_terms, weights, 420, mmr=True)
 
         self.assertTrue(shortened)
-        self.assertNotIn("wecommit_data", old_body)
-        self.assertIn("TRANQUOCHUY.WECOMMIT", old_body)
-        self.assertIn("wecommit_data", mmr_body)
-        self.assertIn("create table wecommit_test", mmr_body)
+        self.assertNotIn("vidu_data", old_body)
+        self.assertIn("GIANGVIENA.VIDU", old_body)
+        self.assertIn("vidu_data", mmr_body)
+        self.assertIn("create table vidu_test", mmr_body)
 
     def test_mmr_with_zero_relevance_still_prefers_diverse_pieces(self):
         p1 = " ".join(["mẫu nội dung một nói về bảng dữ liệu hệ thống"] * 3)

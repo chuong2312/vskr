@@ -93,7 +93,7 @@ flowchart LR
 | 8 · OCR slide | EasyOCR trên ảnh đại diện từng trạng thái, gộp bước dựng dần | `slide_text.<cách dò>.json`, `slide_groups.<cách dò>.json` |
 | 9 · Phân loại màn hình | Qwen2.5-VL: slide, code, terminal hay khác | `slide_kinds.<cách dò>.json` |
 | 10 · Chép chữ code | Qwen2.5-VL chép nguyên văn nhóm code/terminal | `code_text.<cách dò>.json` |
-| 11 · Lập chỉ mục | chia đoạn (theo cảnh + cửa sổ 50 giây; thử nghiệm: theo slide khi `chunk.mode: slide`), lọc chữ rác OCR, câu ngữ cảnh (Ollama, `chunk.contextual`), embedding bge-m3, BM25, đồ thị (Ollama trích quan hệ) | `data/index/chunks.json`, `vectors.npy`, `knowledge_graph.json`, `index_info.json` |
+| 11 · Lập chỉ mục | chia đoạn (theo cảnh + cửa sổ 50 giây; thử nghiệm: theo slide khi `chunk.mode: slide`), lọc chữ rác OCR, câu ngữ cảnh (Ollama, `chunk.contextual`), embedding bge-m3, BM25, đồ thị (Ollama trích quan hệ) | `data/index/chunks.json`, `vectors.npy`, `knowledge_graph.json`, `index_info.json` (+ `vector_cache.npz` khi `embedding.cache: true`: nhúng lại chỉ đoạn mới, khoá sha256 của chữ đoạn) |
 | 12 · Nạp lại | service mới thay service cũ | (trong RAM) |
 
 - OCR và VLM chạy trong tiến trình con bằng Python của `.venv-vlm`. Bước 4–10 nếu lỗi thì job chỉ ghi cảnh báo và vẫn lập chỉ mục từ lời giảng.

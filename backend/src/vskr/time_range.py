@@ -483,3 +483,19 @@ def too_long_message(start, end, n_windows, max_windows, guest=False):
     return (f"Khoảng thời gian bạn hỏi dài khoảng {round(asked_min)} phút, quá dài để đọc hết và tóm tắt. "
             f"Hãy hỏi một khoảng ngắn hơn (tối đa khoảng {max_min} phút, tuỳ độ dày nội dung), "
             f"ví dụ chia khoảng này thành vài phần rồi hỏi từng phần.")
+
+
+def overview_too_long_message(start, end, n_windows, max_windows, guest=False):
+    """Câu nhắc cho câu tổng quan ("tóm tắt video này") khi cả video cần quá ``max_windows`` phần.
+
+    Người học không hỏi khoảng nào nên câu nhắc nói video quá dài để tóm tắt một lần và gợi ý hỏi theo khoảng
+    (kèm ví dụ theo ước lượng phút tối đa), khách thêm gợi ý đăng nhập.
+    """
+    video_min = max(1, round((end - start) / 60))
+    max_min = max(1, int((end - start) / 60 * max_windows / n_windows))
+    example = f"Tóm tắt từ 0:00 đến {max_min}:00"
+    message = (f"Video này dài khoảng {video_min} phút, quá dài để tóm tắt một lần. Hãy hỏi theo từng khoảng "
+               f"(tối đa khoảng {max_min} phút, tuỳ độ dày nội dung), ví dụ \"{example}\".")
+    if guest:
+        message += " Hoặc đăng nhập để tóm tắt được khoảng dài hơn."
+    return message

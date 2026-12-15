@@ -38,6 +38,7 @@ class PublicAskRequest(BaseModel):
     project_id: str | None = Field(default=None, max_length=64)
     time_from: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     time_to: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    intent: Literal["overview"] | None = None  # nút "Tóm tắt video"; giá trị khác bị từ chối (422)
 
 
 class CreateConversationRequest(BaseModel):
@@ -643,7 +644,7 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
         else:
             allowed_sources = None
         result = handlers.ask.ask(
-            handlers.ask.AskRequest(question=question), use_request_mode=False, mode_override="hybrid",
+            handlers.ask.AskRequest(question=question, intent=payload.intent), use_request_mode=False, mode_override="hybrid",
             owner_id=owner_id, shared_only=shared_only, allowed_sources=allowed_sources,
             project_id=None,
             time_video_id=source_id if scope_type == "source" and source_type == "video" else None,

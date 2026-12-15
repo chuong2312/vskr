@@ -4,7 +4,7 @@ Câu hỏi chỉ nhắc tới ngữ cảnh cũ ("ý trên là gì?") bị từ c
 """
 import logging
 import re
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -26,6 +26,7 @@ class AskRequest(BaseModel):
     video_id: Optional[str] = Field(default=None, max_length=256)
     time_from: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     time_to: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    intent: Optional[Literal["overview"]] = None  # nút "Tóm tắt video": coi là câu tổng quan; giá trị khác bị từ chối (422)
     deep: bool = False  # "Hỏi sâu": chuyển lên Gemini (chỉ luồng quản trị, vai trò trong gemini.deep_roles)
 
 
@@ -60,7 +61,7 @@ def _is_contextless_followup(question: str) -> bool:
 def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=False, owner_id=None,
         shared_only=False, allowed_sources=None, project_id=None, time_video_id=None, time_from=None, time_to=None,
         guest=False):
-    """Trả lời một câu hỏi bằng service dùng chung.
+    """Trả lời một câu hỏi bằng service dùng chung (``req.intent`` chuyển cho ``Service.ask``).
 
     Từ chối sớm câu hỏi chỉ nhắc tới ngữ cảnh cũ. Người học và khách không được chọn chế độ
     (``use_request_mode=False``). Khi ``use_request_mode=True`` (luồng quản trị), hàm kiểm tra thêm
@@ -126,7 +127,8 @@ def ask(req: AskRequest, *, mode_override=None, use_request_mode=True, admin=Fal
                                owner_id=owner_id, shared_only=shared_only, allowed_sources=call_allowed_sources,
                                project_id=project_id, admin=admin,
                                time_video_id=call_time_video_id, time_from=call_time_from, time_to=call_time_to,
-                               guest=guest, deep=bool(req.deep) if use_request_mode else False)
+                               guest=guest, deep=bool(req.deep) if use_request_mode else False,
+                               intent=req.intent)
         finally:
             _release_service(service)
     except HTTPException:

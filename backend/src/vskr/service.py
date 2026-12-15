@@ -4,14 +4,19 @@ Server dùng chung một ``Service`` đã nạp sẵn trong RAM (xem ``api.handl
 ``vskr ask`` tạo một bản riêng và không áp phân quyền.
 """
 import logging
+import threading
 import time
+from collections import OrderedDict
 
 from .config import data_dir
 from .retrieval import index as index_mod
 from .retrieval.embedder import Embedder
 from .retrieval.hyde import generate_passage
+from . import qa as qa_module
 from . import time_range
 from .qa import answer_question, build_time_note
+from .retrieval import question_intent
+from .retrieval.question_intent import OverviewGate, is_overview_question
 from .retrieval.retriever import Retriever
 from .retrieval.time_query import code_screen_ranges, parse_time_query
 from .util import fmt_time, source_link
@@ -57,6 +62,11 @@ class Service:
             if missing:
                 raise RuntimeError(f"retrieval.hyde: true cần thêm {', '.join(missing)} trong models.yaml")
         self.embedder = Embedder(cfg["embedding"])
+        self._overview_gate = None  # nhúng các câu mẫu tổng quan một lần (``_get_overview_gate``)
+        self._overview_gate_build_lock = threading.Lock()  # chỉ giữ lúc dựng cổng (~5 giây), tách khỏi khoá LRU
+        self._overview_gate_failed_at = 0.0
+        self._overview_gate_lock = threading.Lock()  # chỉ bảo vệ LRU ``_overview_cache``
+        self._overview_cache = OrderedDict()  # LRU: câu hỏi đã chuẩn hoá -> LLM phân loại là tổng quan hay không
         self.retriever = Retriever(self.index, self.embedder, cfg["retrieval"])
         # Bộ đệm bản tóm tắt của chế độ map_reduce (xem time_range); chỉ được ghi sau khi đã lọc quyền xem.
         cache_size = cfg["retrieval"]["time_summary_cache_size"]
@@ -112,6 +122,101 @@ class Service:
                 end = None
         return start, end, parsed.rest if parsed is not None else question
 
+    def _get_overview_gate(self):
+        """Cổng cosine đã dựng, hoặc ``None`` nếu dựng lỗi (lỗi được nhớ ``retrieval.overview_gate_retry_s`` giây rồi mới thử lại).
+
+        Dựng dưới khoá riêng để câu hỏi trúng LRU không phải chờ; lỗi chỉ ghi cảnh báo, người gọi coi như không qua được cổng.
+        """
+        with self._overview_gate_build_lock:
+            if self._overview_gate is not None:
+                return self._overview_gate
+            retry_s = float(self.cfg["retrieval"]["overview_gate_retry_s"])
+            if self._overview_gate_failed_at and time.time() - self._overview_gate_failed_at < retry_s:
+                return None
+            try:
+                self._overview_gate = OverviewGate(self.embedder)
+            except Exception as exc:  # embedder lỗi: không được làm hỏng câu hỏi
+                self._overview_gate_failed_at = time.time()
+                logging.warning("Dựng cổng nhận diện câu tổng quan lỗi, dùng tìm kiếm thường: %s", exc)
+                return None
+            return self._overview_gate
+
+    def start_overview_warmup(self):
+        """Khởi luồng nền dựng sẵn cổng khi ``retrieval.overview_route`` bật, để câu hỏi đầu tiên khỏi chờ. Trả luồng hoặc ``None``."""
+        if not self.cfg["retrieval"].get("overview_route", False):
+            return None
+        thread = threading.Thread(target=self._get_overview_gate, name="overview-gate-warmup", daemon=True)
+        thread.start()
+        return thread
+
+    def _check_overview(self, question, llm_lock, lock_timeout):
+        """``(là câu tổng quan?, nhãn)``; nhãn ghi vào ``timing.route_check``.
+
+        Ba lớp: luật không dấu (``rule``, không tốn gì); cổng cosine (``router_gate_skip`` khi dưới
+        ``retrieval.overview_route_gate``); rồi LLM phân loại một từ (``llm_yes``/``llm_no``). LLM lỗi, hết giờ chờ khoá GPU
+        hoặc trả lời khó hiểu thì ``llm_error`` và coi như KHÔNG phải câu tổng quan (rơi về đường tìm kiếm thường).
+        Quyết định của LLM được nhớ trong LRU ``retrieval.overview_cache_size`` theo câu hỏi chuẩn hoá.
+        """
+        if is_overview_question(question):
+            return True, "rule"
+        rcfg = self.cfg["retrieval"]
+        key = question_intent.fold(question)
+        with self._overview_gate_lock:  # trúng LRU thì xong, không đụng tới việc dựng cổng
+            if key in self._overview_cache:
+                self._overview_cache.move_to_end(key)
+                decision = self._overview_cache[key]
+                return decision, "llm_yes" if decision else "llm_no"
+        gate = self._get_overview_gate()
+        if gate is None:
+            return False, "llm_error"
+        if gate.similarity(question) < float(rcfg["overview_route_gate"]):
+            return False, "router_gate_skip"
+        # Lấy khoá GPU như lời gọi trả lời (nhả trước khi tìm, nên không giữ lồng với lần lấy khoá trả lời).
+        if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
+            logging.warning("Phân loại câu tổng quan bỏ qua vì khe GPU đang bận")
+            return False, "llm_error"
+        try:
+            lcfg = {**self.cfg["llm"], "temperature": 0, "num_predict": int(rcfg["overview_classifier_num_predict"])}
+            answer = qa_module.call_ollama(lcfg, question_intent.classifier_messages(question))
+        except Exception as exc:  # Ollama tắt, hết giờ, lỗi HTTP: không được làm hỏng câu hỏi
+            logging.warning("Phân loại câu tổng quan lỗi, dùng tìm kiếm thường: %s", exc)
+            return False, "llm_error"
+        finally:
+            if llm_lock is not None:
+                llm_lock.release()
+        decision = question_intent.parse_classifier_answer(answer)
+        if decision is None:
+            return False, "llm_error"
+        with self._overview_gate_lock:
+            self._overview_cache[key] = decision
+            while len(self._overview_cache) > int(rcfg["overview_cache_size"]):
+                self._overview_cache.popitem(last=False)
+        return decision, "llm_yes" if decision else "llm_no"
+
+    def _overview_window(self, question, video_id):
+        """``(0, độ dài video, câu hỏi)`` cho câu tổng quan trên một video, ngược lại ``None``.
+
+        Độ dài lấy như ``_time_window``: mốc kết thúc lớn nhất của các đoạn video đó (video không có đoạn thì ``None``).
+        """
+        if not video_id or video_id not in self.meta:
+            return None
+        video_end = max((c["end"] for c in self.index.chunks if c.get("video_id") == video_id), default=0)
+        if video_end <= 0:
+            return None
+        return 0.0, float(video_end), question
+
+    def _overview_need_video(self, mode, t0, route_timing=None):
+        """Kết quả khi câu tổng quan hỏi trên cả thư viện: không gọi LLM, nhắc người học chọn một video."""
+        return {
+            "answer": "Câu hỏi tóm tắt cần một video cụ thể. Hãy chọn một video rồi hỏi lại để tôi tóm tắt đúng nội dung "
+                      "video đó.",
+            "found": False, "cited": False, "no_sources": False, "notice": True, "sources": [],
+            "matched_concepts": [], "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
+            "time_window": None,
+            "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "calls": 0, "route": "overview",
+                       **(route_timing or {})},
+        }
+
     def _plan_range(self, video_id, start, end, allowed_sources):
         """Các phần (``time_range.Window``) cần tóm tắt cho khoảng ``[start, end]``, hoặc ``None`` để dùng cách ``sample``.
 
@@ -143,15 +248,20 @@ class Service:
             limit = min(limit, int(self.cfg["limits"]["guest"]["time_max_windows"]))
         return limit
 
-    def _range_too_long(self, window, n_windows, mode, t0, guest=False):
-        """Kết quả khi khoảng cần quá số phần cho phép: không gọi LLM, chỉ nhắc người học thu hẹp khoảng."""
+    def _range_too_long(self, window, n_windows, mode, t0, guest=False, overview=False, route_timing=None):
+        """Kết quả khi khoảng cần quá số phần cho phép: không gọi LLM, chỉ nhắc người học thu hẹp khoảng.
+
+        ``overview``: khoảng là cả video do câu tổng quan (không phải khoảng người học hỏi), dùng câu nhắc riêng.
+        """
         start, end, _ = window
+        message = time_range.overview_too_long_message if overview else time_range.too_long_message
         return {
-            "answer": time_range.too_long_message(start, end, n_windows, self._max_windows(guest), guest=guest),
+            "answer": message(start, end, n_windows, self._max_windows(guest), guest=guest),
             "found": False, "cited": False, "no_sources": False, "notice": True, "sources": [],
             "matched_concepts": [], "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": {"start": start, "end": end},
-            "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "windows": n_windows, "calls": 0},
+            "timing": {"retrieve_s": round(time.time() - t0, 3), "llm_s": 0.0, "windows": n_windows, "calls": 0,
+                       **({"route": "overview"} if overview else {}), **(route_timing or {})},
         }
 
     def _range_llm_cfg(self):
@@ -260,7 +370,8 @@ class Service:
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
-            time_video_id=None, time_from=None, time_to=None, guest=False, hyde=None, deep=False):
+            time_video_id=None, time_from=None, time_to=None, guest=False, hyde=None, deep=False,
+            intent=None):
         """Tìm nguồn rồi gọi LLM trả lời, chỉ trên những nguồn người hỏi được phép xem.
 
         Nguồn được lọc theo quyền xem (``owner_id``, ``shared_only``, ``admin``) và theo ``project_id``
@@ -280,6 +391,15 @@ class Service:
         không gọi LLM mà trả câu nhắc thu hẹp khoảng (``notice`` là ``True``). ``guest``: người hỏi là khách, số phần
         tối đa lấy thêm ``limits.guest.time_max_windows`` (``_max_windows``).
 
+        ``retrieval.overview_route`` (mặc định tắt): câu tổng quan ("tóm tắt video này", ``question_intent``) không có
+        mốc thời gian được định tuyến sang đường tóm tắt. Có ``time_video_id`` thì coi cả video là khoảng ``[0, độ dài]``
+        và đi đường theo khoảng ở trên (``timing.route`` là ``overview``); không chọn video thì không gọi LLM, trả câu
+        nhắc chọn một video (``notice`` là ``True``).
+
+        ``intent="overview"`` (nút "Tóm tắt video") coi câu hỏi là tổng quan mà không cần nhận diện (vẫn cần cờ
+        ``retrieval.overview_route``); câu gõ tay được nhận diện bằng luật, cổng cosine rồi LLM phân loại (``_check_overview``).
+        ``timing.route_check`` ghi lớp nào quyết định: ``intent``, ``rule``, ``router_gate_skip``, ``llm_yes``, ``llm_no``, ``llm_error``.
+
         ``hyde`` bật/tắt HyDE cho riêng lời gọi này (``None`` theo ``retrieval.hyde``). HyDE chỉ chạy với câu hỏi
         thường (không có mốc thời gian) ở chế độ ``hybrid``: lời gọi Ollama sinh đoạn giả định chạy dưới ``llm_lock``
         (lấy rồi nhả trước khi tìm, không giữ lồng với lần lấy khoá trả lời) và đoạn giả định không nằm trong kết quả.
@@ -293,6 +413,7 @@ class Service:
         retriever = self.retriever
         if retriever is None:
             retriever = Retriever(self.index, self.embedder, self.cfg["retrieval"])
+        caller_allowed = None if allowed_sources is None else set(allowed_sources)  # trước khi lọc quyền xem
         visible_sources = set()
         for chunk in self.index.chunks:
             source_id = chunk.get("video_id") or chunk.get("document_id")
@@ -312,6 +433,28 @@ class Service:
         else:
             allowed_sources = set(allowed_sources) & visible_sources
         window = self._time_window(question, time_video_id, time_from, time_to)
+        overview = False
+        route_timing = {}
+        # Chọn đúng một nguồn không phải video (tài liệu) thì luôn tìm kiếm thường: khỏi tốn một lần phân loại vô ích.
+        single_other = not time_video_id and project_id is None and caller_allowed is not None and len(caller_allowed) == 1
+        is_overview = False
+        if (window is None and self.cfg["retrieval"].get("overview_route", False)
+                and time_from is None and not single_other):
+            t_check = time.time()
+            if intent == "overview":
+                is_overview, label = True, "intent"  # người học bấm nút "Tóm tắt video": không cần nhận diện
+            else:
+                is_overview, label = self._check_overview(question, llm_lock, lock_timeout)
+            route_timing = {"route_check": label, "route_check_s": round(time.time() - t_check, 3)}
+        if is_overview:
+            # Câu tổng quan không có mốc thời gian: coi cả video là một khoảng, đi đường theo khoảng sẵn có.
+            if time_video_id:
+                window = self._overview_window(question, time_video_id)
+                overview = window is not None
+            elif project_id is not None or caller_allowed is None or len(caller_allowed) != 1:
+                # Hỏi trên cả thư viện hoặc cả dự án (không chọn đúng một nguồn): cần chọn một video.
+                return self._overview_need_video(mode, t0, route_timing)
+            # Chọn đúng một tài liệu: giữ tìm kiếm thường.
         note = None
         answer_lcfg = self.cfg["llm"]
         plan = None
@@ -332,7 +475,8 @@ class Service:
                                             int(self.cfg["retrieval"]["time_max_code_ranges"]))
             plan = self._plan_range(time_video_id, start, end, allowed_sources)
             if plan is not None and len(plan) > self._max_windows(guest):
-                return self._range_too_long(window, len(plan), mode, t0, guest=guest)
+                return self._range_too_long(window, len(plan), mode, t0, guest=guest, overview=overview,
+                                       route_timing=route_timing)
             if plan is not None and len(plan) == 1:
                 # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
                 complete_note = build_time_note(start, end, ranges, complete=True)
@@ -450,7 +594,8 @@ class Service:
             "matched_concepts": sorted({term for hit in hits for term in hit.get("matched_concepts", [])}),
             "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
-            "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing},
+            "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing,
+                       **({"route": "overview"} if overview else {}), **route_timing},
             "answered_by": answered_by,
         }
         if gemini_info is not None:

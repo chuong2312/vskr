@@ -110,6 +110,7 @@ def _init_service(*, force=False):
 
             replacement = Service(load_config())
             _replace_service(replacement)
+            replacement.start_overview_warmup()  # dựng sẵn cổng câu tổng quan ở luồng nền nếu cờ bật
             state["failed_at"] = 0.0
         except Exception as e:  # chưa có chỉ mục, thiếu thư viện...
             logging.exception("Could not initialize VSKR service")

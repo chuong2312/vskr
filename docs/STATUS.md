@@ -1,7 +1,29 @@
-# Trạng thái dự án (cập nhật 2026-12-14)
+# Trạng thái dự án (cập nhật 2026-12-16)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-14, phiên chiều): làm lại giao diện theo bản demo xanh trời–trắng và chặt quy tắc riêng tư (chủ dự án duyệt kế hoạch: "Bạn cứ làm giống với bản demo là được").** Kế hoạch gồm A1–A4 (giao diện) và B1–B5 (quyền xem, duyệt). Mỗi PR có một agent độc lập review; tác giả không tự review.
+**Việc hiện tại (2026-12-15 → 2026-12-16): đã gộp xong loạt PR #92–#101 vào `main` (`b658988`); chuyển sang danh sách việc tồn đọng T2–T8.**
+- **Đã gộp (2026-12-14 → 2026-12-15):**
+  - `#92`–`#95`: hoàn tất gói giao diện xanh trời–trắng và kiểm duyệt/thư viện (xem mục "Việc trước (2026-12-14, phiên chiều)" bên dưới).
+  - `#96`: yt-dlp dùng `node`/`deno` (`ingest.js_runtimes: [deno, node]`, `remote_components = []`), giải thích tiếng Việt khi YouTube chặn tải; PWA v38/r21.
+  - `#97`: thay dữ liệu giống thật trong test bằng dữ liệu giả.
+  - `#98`: lệnh `vskr backup` (`--verify`, `--keep`, `--include-env`, `--force`) sao lưu an toàn khi máy chủ đang chạy; `vskr doctor` hiện lần sao lưu cuối (lệnh mới, không tự chạy).
+  - `#99`: cache vector nhúng theo nội dung (`vector_cache.npz`), thêm video chỉ nhúng đoạn mới — đo trên bản sao: `364,7 s → 5,6 s`. Cờ `embedding.cache: false` (mặc định tắt).
+  - `#100`: khoá GPU có ưu tiên (`PriorityGpuLock`, `api/handlers/gpu_lock.py`), câu hỏi xếp trước bước job; chạy ngay với `limits.ask_gpu_wait_s: 10`, `limits.gpu_interactive_burst: 5`; `/api/admin/status` thêm `gpu_waiting: {interactive, batch}`.
+  - `#101`: định tuyến câu hỏi tổng quan sang đường tóm tắt cả video (chuỗi `intent: "overview"` → luật không dấu → cổng cosine `0.52` → LLM một từ `TONGQUAN`/`CUTHE`). Cờ `retrieval.overview_route: false` (mặc định tắt).
+    - Nhận diện trên bộ held-out 86 câu (đã dùng **3 lần**, không đưa cho người chỉnh code): 36/38 câu tổng quan 1 video, 7/8 câu thư viện, 1/40 câu cụ thể bị nhận nhầm; trên 229 câu bộ chính nhận nhầm 1 câu.
+    - Chất lượng trả lời (chấm mù Opus và Sonnet trên 3 video, 51 lượt mỗi bên): cờ tắt 0/51 đạt tốt (27 từ chối) → cờ bật 39–41/51 đạt tốt (0 từ chối), nêu ý phải nhắc 36% → 92%, điểm TB 2,2 → 4,0.
+    - Dữ liệu đo (câu hỏi, dàn ý `ref-*.md`, held-out, script đo và kết quả chấm) lưu ngoài repo ở `~/vskr-handoff/eval-2026-12-15/`.
+- **Danh sách việc tiếp theo (theo thứ tự ưu tiên):**
+  - **T1 (hoàn tất ở PR tài liệu này):** cập nhật `docs/STATUS.md` và thêm 3 quyết định (#99, #100, #101) vào `docs/DECISIONS.md`.
+  - **T2 (chủ dự án tự quyết):** cân nhắc bật `embedding.cache: true`, `retrieval.overview_route: true` và `retrieval.time_summary_disk_cache: true` trong `configs/models.yaml` rồi tự khởi động lại `vskr serve`.
+  - **T3 (4c, quan trọng nhất):** tóm tắt sẵn cả video lúc nạp (`vskr summarize --video <id>`, nối cuối job ingest dưới `_gpu_model_lock` lớp batch sau cờ `retrieval.overview_precompute: false`; kiểm tra tính ổn định của `chunk_id` qua các lần dựng chỉ mục trước khi làm; cho đường tổng quan vượt `time_max_windows` khi mọi phần đã trúng cache đĩa để video PostgreSQL 99 phút — 64 phần > 40 — tóm tắt được và lần hỏi đầu < ~20 s; giữ giới hạn `limits.guest.time_max_windows` trừ khi chủ dự án duyệt nới). Đo lại bằng `run/run_measure.py` trên bản sao dữ liệu (3 lượt, chấm mù 2 agent độc lập với `ref-*.md`) và ghi thời gian ingest tăng thêm.
+  - **T4 (4d):** nút "Tóm tắt video" ở khung video người học và gắn `intent: "overview"` cho 3 gợi ý chào mừng (`web/user/index.html:122`) khi đang chọn đúng 1 video; ẩn nút khi tắt cờ; tăng đồng bộ phiên bản PWA (`v38 → v39`, `chat-shell-r21 → r22` ở `sw.js`, `index.html`, `tests/web/test_user_bundle.py`).
+  - **T5 (5d):** hiện `gpu_waiting` trên trang admin (`web/admin/admin.js`); đổi 503 ở trang người học sang trạng thái "Đang chờ máy xử lý video…" và tự thử lại 1 lần theo `Retry-After`; đo trên server tạm cổng 8001 (bản sao dữ liệu + 1 video thử) để chọn `limits.ask_gpu_wait_s` (10 / 30 / 60 s).
+  - **T6 (5c):** bước ASR nhường khoá GPU giữa các đoạn 900 s khi có câu hỏi đang chờ — **phải đo VRAM trước** (`large-v3-turbo` fp16 + `qwen3.5:9b` trên 8 GB VRAM) và đo thời gian nạp lại Whisper nếu phải giải phóng; chỉ làm sau khi có số đo. (T6b để sau: chạy ASR trong tiến trình con qua `pipeline.steps.run_step`.)
+  - **T7:** giảm lỗi bịa trong tóm tắt clip ngắn (`upload-00c2aee8ca28`, 89 s, đi đường 1 phần nguyên văn: ~10/15 bản tóm tắt tự thêm lý do video hẹn nói ở phần 2). Phải đo đồng thời tỷ lệ bịa và tỷ lệ từ chối (5 câu × 3 lượt, chấm mù; tránh lặp lại việc làm tăng từ chối ở DECISIONS 2026-12-07).
+  - **T8 (tuỳ chọn):** cải thiện nhận diện câu tổng quan (còn sót câu không dấu viết tắt như "tom tat bai postgre 1h30 nay dum", "vid nay day j z ae"; nhận nhầm "tổng quan về tablespace là gì"). Chỉ chỉnh khi đã soạn **bộ held-out mới** do agent độc lập viết (bộ 86 câu cũ đã dùng 3 lần).
+
+**Việc trước (2026-12-14, phiên chiều): làm lại giao diện theo bản demo xanh trời–trắng và chặt quy tắc riêng tư (chủ dự án duyệt kế hoạch: "Bạn cứ làm giống với bản demo là được").** Kế hoạch gồm A1–A4 (giao diện) và B1–B5 (quyền xem, duyệt). Mỗi PR có một agent độc lập review; tác giả không tự review.
 - Đã gộp:
   - #82 (B1): admin mở được video và mục tài liệu chưa công khai; mỗi lần mở ghi `content.view` vào nhật ký, một lần trong `audit.view_window_s` giây.
   - #83 (B2): `/api/my/jobs` lọc trước khi cắt; dọn job xong sau `jobs.keep_done_days` ngày.
@@ -11,20 +33,19 @@
   - #87 + #89 (B3): trả lại hoặc gỡ công khai nội dung có chủ phải ghi lý do (`review_note`); chỉ chủ và admin thấy lý do; audit có `has_note`.
   - #90 (A4): trang "Học liệu" của admin thành trang kiểm duyệt (bộ lọc theo trạng thái, hàng chờ, khung xem xét, ô lý do), số chờ duyệt ở menu. `/api/admin/content` thêm thời lượng, nguồn, loại file và `submitted_at`; chủ gửi duyệt thì ghi `submitted_at`. Bản sửa theo review độc lập đã vào trước khi gộp.
   - #91 (B4): hộp Thư viện của người học hiện trạng thái duyệt, lý do admin trả lại, nút gửi duyệt. "Thư viện chung" không lọc theo dự án.
-- Chờ gộp, theo đúng thứ tự (ba PR nối nhau vì cùng sửa số phiên bản PWA):
-  1. #92: bản sửa theo review của #91 (giữ đúng tab khi tải chồng và khi gửi duyệt xong; khách được mời đăng nhập; PWA v35/r18).
-  2. #94 (B5, chủ dự án: "làm cho nó giống với demo đi"):
-     - route `GET /api/videos/{id}/outline` (quyền như file video);
-     - ba tab Chương / Lời giảng / Chữ trên màn hình ở khung video;
-     - "Chương tự động" ở trang kiểm duyệt của admin;
-     - bật lại ô chọn "Dự án" (ẩn từ fe21c07, 2026-11-16);
-     - PWA v36/r19.
-     Chữ màn hình lấy đúng phần chữ mà chỉ mục dùng (`index.screen_sources`). Tab Chương còn trống cho tới khi chạy `vskr chapters --video <id> --llm ollama` (chưa video nào có `chapters.json`).
-  3. #95: trang Thư viện theo bản demo Library (lưới thẻ, ô tìm không dấu, bộ lọc Video/Tài liệu, thẻ nội dung đang xử lý, khung "Ai xem được"). `/api/catalog` thêm `chapter_count` và `file_type`. PWA v37/r20.
-  Cả ba đã qua review độc lập.
+  - #92: bản sửa theo review của #91 (giữ đúng tab khi tải chồng và khi gửi duyệt xong; khách được mời đăng nhập; PWA v35/r18).
+  - #93: cập nhật `docs/STATUS.md` cho B5 (#94) và trang Thư viện (#95).
+  - #94 (B5, chủ dự án: "làm cho nó giống với demo đi"):
+    - route `GET /api/videos/{id}/outline` (quyền như file video);
+    - ba tab Chương / Lời giảng / Chữ trên màn hình ở khung video;
+    - "Chương tự động" ở trang kiểm duyệt của admin;
+    - bật lại ô chọn "Dự án" (ẩn từ fe21c07, 2026-11-16);
+    - PWA v36/r19.
+    Chữ màn hình lấy đúng phần chữ mà chỉ mục dùng (`index.screen_sources`). Tab Chương còn trống cho tới khi chạy `vskr chapters --video <id> --llm ollama` (chưa video nào có `chapters.json`).
+  - #95: trang Thư viện theo bản demo Library (lưới thẻ, ô tìm không dấu, bộ lọc Video/Tài liệu, thẻ nội dung đang xử lý, khung "Ai xem được"). `/api/catalog` thêm `chapter_count` và `file_type`. PWA v37/r20.
 - Còn tồn, ngoài phạm vi: các nút tab trong `role="tablist"` ở hộp Thêm nội dung và hộp chọn nguồn chưa có `role="tab"` và chưa đi được bằng phím mũi tên (tab của Thư viện và khung video đã đổi sang nút bật/tắt `aria-pressed`).
 - Viền ô nhập giữ màu demo (#d6e8f5), độ tương phản dưới 3:1 (chủ dự án chọn làm giống demo).
-- Chờ chủ dự án trả lời: email tác giả hiện trong commit của repo công khai.
+- Email tác giả trong commit: `.git/config` của repo đã chuyển sang địa chỉ noreply; còn chờ chủ dự án bật chặn lộ email trên GitHub (xem mục "Đang chờ chủ dự án").
 - Lưu ý quy trình: ba lần bản sửa theo review được đẩy lên sau khi PR đã gộp (#86 → #88, #87 → #89, #91 → #92). Từ nay trong mô tả PR ghi rõ "đang chờ review độc lập" cho tới khi bản sửa đã đẩy.
 
 **Việc trước (2026-12-14, phiên sáng): ROADMAP bước 6, nối Gemini (chủ dự án duyệt 2026-12-14 "làm hết": kết nối Gemini → bộ chọn đường local/Gemini → chia chương; chỉ gửi nội dung công khai).**
@@ -245,9 +266,18 @@ Câu trả lời (đếm tự động, chưa phải điểm chấm): 35/36 câu 
 Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hình vẽ).
 
 ## Đang chờ chủ dự án
-- Gộp PR #73 (reranker thử nạp lại, nạp sẵn, trạng thái admin); sau khi gộp cần khởi động lại `vskr serve`. Chọn có thử viết lại/tách câu hỏi trước khi tìm hay không (mục "Câu có đáp án bị từ chối"). Các nhánh gốc ở máy và worktree `.agents/worktrees/` dọn sau khi gộp (xoá cần chủ dự án duyệt)
-- Trả lời một câu: cho phép agent tự gộp PR (chỉ khi agent khác đã review độc lập và test qua; không gộp thay đổi cách trả lời khi chưa đo) và tự cài gói nhỏ vào `.venv-vlm` (trước mắt `einops` để đo SenOCR-Vi; không đụng `.venv`)? Nhắn "cho phép gộp và cài"
-- Đã xử lý 2026-12-08 (chủ dự án yêu cầu agent tự làm mọi việc làm được; DECISIONS 2026-12-08): kiểm 5 câu mẫu được thay bằng chấm mù lại toàn bộ 36 câu bằng agent thứ hai khác model; ba bộ câu hỏi nháp dùng bản đã kiểm; bỏ kiểm nhãn bộ dò slide và kiểm mẫu bản chấm chọn model, câu theo khoảng; #65, #66, #67 đã gộp
+- **Bật cờ mới (T2, chủ dự án tự chỉnh `configs/models.yaml` rồi tự khởi động lại `vskr serve`, không tự bật):**
+  - `embedding.cache: true` (lần dựng chỉ mục đầu vẫn tốn đủ thời gian để đổ đầy cache; từ lần sau thêm video chỉ nhúng đoạn mới);
+  - `retrieval.overview_route: true` (lúc khởi động server dựng cổng cosine ở luồng nền ~5 s; câu tổng quan đầu tiên trên một video mất 40–100 s);
+  - `retrieval.time_summary_disk_cache: true` (nên bật cùng `overview_route` để giữ bản tóm tắt từng phần qua các lần khởi động lại).
+  - Lưu ý kéo `origin/main` vào `~/vskr` khi tắt server trước khi thử các cờ mới (tại 2026-12-16, bản máy đang ở #95, chậm sau `origin/main`).
+- **Cài đặt, vận hành và dọn dẹp (cần chủ dự án quyết hoặc tự làm từng mục):**
+  - Cập nhật `yt-dlp` lên 2026.12.12 và `yt-dlp-ejs` 0.9.0 (bộ giải thử thách JS 0.8.0 lỗi với player mới của YouTube).
+  - Chạy sao lưu lần đầu: `vskr backup --dest <ổ/thư mục>` (sao lưu ra ngoài máy có mã hoá bằng `restic` cần duyệt cài thêm).
+  - GitHub: bật tuỳ chọn "Block command line pushes that expose my email".
+  - Dọn các worktree đã gộp (`.claude/worktrees/agent-*` của `#97–#101`, `.agents/worktrees/` cũ và các nhánh đã gộp trên GitHub — xoá cần chủ dự án duyệt).
+  - Các việc cũ còn treo (chỉ đụng tới khi chủ dự án yêu cầu): đo verify đang dừng ở 58/120, export claude.ai, mốc chương chuẩn (`data/eval/chapters-gold.jsonl`), kiểm video `user-4a6f11cb6615`.
+- Đã xử lý trước đó: #73 và loạt #92–#101 đã gộp; quyết định 2026-12-08 (DECISIONS 2026-12-08) đã thay bước kiểm 5 mẫu bằng chấm mù toàn bộ bởi agent thứ hai khác model, dùng bản đã kiểm cho 3 bộ câu hỏi nháp và bỏ kiểm nhãn bộ dò slide.
 
 ## Việc tiếp theo (theo thứ tự)
 1. Đưa kết quả chấm 36 câu vào báo cáo; tổng hợp bằng `scripts/eval/summarize_answer_eval.py`. Câu trả lời được chấm là bản `extract` trong `data/eval/drafts/answers-compare.jsonl` (không phải `answers-review.md`, bản 11-22). Hai agent khác model chấm mù độc lập: Opus (2026-12-05, `answer-reviews-ai-2026-12-05.jsonl`) và Sonnet (2026-12-08, `answer-reviews-ai-sonnet-2026-12-08.jsonl`). **Đúng: 25 và 26/36, đồng ý 35/36 câu (kappa 0,93)**, lệch duy nhất pg-m3. Dựa vào nguồn: 27 và 27/36 nhưng chỉ đồng ý 28/36 (kappa 0,41); trích dẫn đúng: 30 và 28/36, đồng ý 28/36 (kappa 0,29). Hai tiêu chí sau chỉ là ước lượng vì file chỉ lưu 400 ký tự đầu mỗi nguồn. Trang `sample-check-36-2026-12-08.md` ghép điểm với nhầm bộ câu trả lời (lấy từ `answers-review.md`), không dùng

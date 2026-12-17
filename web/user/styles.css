@@ -859,8 +859,10 @@ body.sidebar-collapsed .signed-in-account .icon-button { margin:0; }
 
 /* Bảng video bên phải. */
 .lecture-card .player { border-radius:14px; background:#0b2540; }
-.ask-segment-button { width:100%; min-height:44px; margin-top:16px; border:1.5px solid var(--brand); border-radius:12px; background:var(--surface); color:var(--brand); font-weight:650; }
-.ask-segment-button:hover { background:var(--soft); }
+.video-panel-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+.ask-segment-button { flex:1 1 170px; width:100%; min-height:44px; margin-top:0; border:1.5px solid var(--brand); border-radius:12px; background:var(--surface); color:var(--brand); font-weight:650; }
+.ask-segment-button:hover:not(:disabled) { background:var(--soft); }
+.ask-segment-button:disabled { opacity:.55; cursor:not-allowed; }
 @media (min-width:900px) {
   .lecture-card { top:0; padding:0 20px 20px; border-left:1px solid var(--line); }
   .lecture-title-row { padding:18px 0 14px; }

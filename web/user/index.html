@@ -9,7 +9,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/shared/fonts.css">
   <link rel="stylesheet" href="/shared/tokens.css">
-  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r21">
+  <link rel="stylesheet" href="/user/assets/styles.css?v=chat-shell-r22">
   <title>VSKR — Hỏi đáp bài giảng</title>
 </head>
 <body>
@@ -154,7 +154,10 @@
               <p id="outline-status" class="outline-status" role="status" aria-live="polite"></p>
               <ol id="outline-list" class="outline-list" aria-label="Chương"></ol>
             </section>
-            <button id="ask-current-segment" class="small-button ask-segment-button" type="button">Hỏi về đoạn đang xem</button>
+            <div class="video-panel-actions">
+              <button id="ask-current-segment" class="small-button ask-segment-button" type="button">Hỏi về đoạn đang xem</button>
+              <button id="summarize-video" class="small-button ask-segment-button" type="button" hidden>Tóm tắt video</button>
+            </div>
           </div>
         </section>
 
@@ -338,6 +341,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="/user/assets/app.js?v=chat-shell-r21"></script>
+  <script type="module" src="/user/assets/app.js?v=chat-shell-r22"></script>
 </body>
 </html>

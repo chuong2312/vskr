@@ -320,6 +320,13 @@ gemini:
   num_ctx: 32768               # ngân sách nguồn gửi Gemini (token, ước 2 ký tự/token như qa.context_char_budget)
   escalate_on_refusal_roles: [admin]
   deep_roles: [admin]
+  # Tổng hợp tóm tắt cả video qua Gemini (mặc định tắt): chỉ áp cho câu tổng quan trên một video công khai
+  # (visibility.shareable_outside), dùng câu hỏi chuẩn cố định (không gửi chữ người hỏi gõ ra ngoài máy) nên mọi
+  # lần hỏi tổng quan cùng một video trúng chung một bản cache đĩa ở <data_dir>/gemini/cache.
+  overview: false
+  overview_roles: [admin, user, guest]
+  overview_max_sources: 24             # gom toàn bộ đoạn của video thành tối đa chừng này phần liền nhau theo thứ tự thời gian
+  overview_max_output_tokens: 4096     # trần token trả lời riêng cho tóm tắt cả video (tính cả phần suy nghĩ thinking_level: low)
 
 # Chia chương video (thử nghiệm, chạy tay bằng `vskr chapters`, chưa nối vào ingest): lời giảng + chữ slide có mốc
 # thời gian đưa cho LLM, LLM trả các mốc bắt đầu chương (Chapter-Llama, Ventura và cộng sự, CVPR 2025).

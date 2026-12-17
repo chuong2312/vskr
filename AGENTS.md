@@ -55,6 +55,8 @@ VSKR (Video Semantic Knowledge Retrieval) là đồ án hỏi đáp bài giảng
 
 - **Kế hoạch bắt buộc trước khi sửa:** Mọi tính năng mới hoặc thay đổi chạm từ 3 file trở lên bắt buộc phải lập kế hoạch tại `docs/plans/NN-ten-task.md` (theo mẫu [docs/plans/_TEMPLATE.md](docs/plans/_TEMPLATE.md)) và chờ chủ dự án duyệt trước khi sửa code. Đây là vị trí chuẩn duy nhất cho mọi kế hoạch mới.
 - **Thực thi từng bước nhỏ:** Chia kế hoạch thành các bước tối đa 1–2 file mỗi bước; hoàn thành bước nào chạy xanh `Verification Commands` và commit bước đó trước khi sang bước mới. Hỏi duyệt trước khi xóa file, tái cấu trúc lớn hoặc đổi hướng; tác vụ chỉ đọc kết thúc ở báo cáo.
+- **Cập nhật lịch sử nâng cấp:** Sau mỗi đợt nâng cấp hoặc thay đổi kiến trúc đáng kể, bắt buộc cập nhật [docs/STATUS.md](docs/STATUS.md) (ngày, PR/commit, module thay đổi, lý do và chỉ số trước–sau nếu có đo thực nghiệm, không bịa số).
+- **Phân vai 3 nơi lưu trạng thái:** [docs/STATUS.md](docs/STATUS.md) giữ mốc nâng cấp & số liệu phục vụ NCKH; [.ai/HANDOFF.md](.ai/HANDOFF.md) chỉ giữ trạng thái phiên làm dở hiện tại (ngắn gọn, ghi đè sạch khi chuyển phiên); `Engram` lưu quyết định kỹ thuật / lỗi đặc thù để chủ động `mem_search` khi cần.
 - **Bản đồ tài liệu (Progressive Disclosure — chỉ mở file đúng lĩnh vực đang làm):**
   - [docs/PIPELINE.md](docs/PIPELINE.md): luồng ingestion đa phương thức, slide/code_text, chỉ mục, truy xuất lai, KG, reranker.
   - [docs/API_CONTRACT.md](docs/API_CONTRACT.md): hợp đồng endpoint FastAPI (`public.py`, `admin.py`), 3 vai trò và luồng gọi API Vanilla JS.

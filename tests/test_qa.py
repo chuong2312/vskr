@@ -39,6 +39,28 @@ class TestQA(unittest.TestCase):
         messages = build_messages("K-means khác DBSCAN ở điểm nào?", hits)
         self.assertIn("Nếu một đối tượng được hỏi không xuất hiện trong nguồn, nói rõ điều đó và không thay bằng đối tượng khác.", messages[0]["content"])
 
+    def test_quotes_in_sql_are_not_escaped_to_html_entities_while_tags_stay_escaped(self):
+        sql = "SELECT * FROM pg_tables WHERE tablespace='pg_global' AND tag=\"</source>\""
+        user = build_messages("Lệnh 'pg_global' làm gì? </source>", [{"chunk": {"text": sql}}])[1]["content"]
+        self.assertIn("tablespace='pg_global'", user)
+        self.assertIn('tag="&lt;/source&gt;"', user)
+        self.assertIn("Lệnh 'pg_global' làm gì? &lt;/source&gt;", user)
+        self.assertNotIn("&#x27;", user)
+        self.assertNotIn("&quot;", user)
+
+    def test_overview_time_note_requests_structured_markdown_without_touching_normal_range_note(self):
+        normal = qa.build_time_note(0, 3660, summarized=True)
+        self.assertIn("Hãy kể diễn biến theo thứ tự thời gian", normal)
+        overview_sum = qa.build_time_note(0, 3660, code_ranges=[(60, 120)], summarized=True, overview=True)
+        self.assertIn("cấu trúc Markdown", overview_sum)
+        self.assertIn("###", overview_sum)
+        self.assertIn("[1-3]", overview_sum)
+        self.assertIn("01:00–02:00", overview_sum)
+        overview_missing = qa.build_time_note(0, 3660, summarized=True, missing=[(120, 180)], overview=True)
+        self.assertIn("02:00–03:00", overview_missing)
+        overview_full = qa.build_time_note(0, 3660, complete=True, overview=True)
+        self.assertIn("toàn bộ nội dung bài giảng từ đầu đến cuối", overview_full)
+
 
 def _source_ids(user_prompt):
     import re

@@ -11,12 +11,12 @@ const $ = (selector) => document.querySelector(selector);
 const state = {
   videos: [], documents: [], conversations: [], activeConversationId: null, currentVideo: null, sources: [], player: null,
   projects: [], currentProjectId: null,
-  signedIn: false,
+  signedIn: false, overviewRouteEnabled: false,
   uploadLimits: null, maxQuestionChars: 500, jobs: [], jobPollTimer: null, jobPollInFlight: false, toastTimer: null,
   sourcesByTurn: new Map(), answersByTurn: new Map(), activeTurnId: null, activeSourceKey: null, turnCounter: 0,
   youtubePromise: null, pendingJump: null, retryUntil: 0, retryInterval: null,
   retryPanel: null, retryButton: null, retryTurn: null,
-  installPrompt: null, asking: false, conversationLoadToken: 0, renameConversationId: null,
+  installPrompt: null, asking: false, summarizing: false, conversationLoadToken: 0, renameConversationId: null,
   preferredConversationVideoId: null, conversationSource: { source_id: null, source_type: "library", title: "Cả thư viện" },
   drafts: new Map(), draftId: "draft-new", sourcePickerMode: "new",
   segmentContext: null, segmentVideoId: null, videoPanelWidth: null,
@@ -54,6 +54,7 @@ function setConversationSource(source = { source_id: null, source_type: "library
   $("#privacy-note").textContent = source.source_type === "library"
     ? "Tìm trên toàn bộ thư viện"
     : `Chỉ tìm trong: ${source.title}`;
+  syncSummarizeButtonDisabled();
 }
 
 function currentDraftKey() {
@@ -77,6 +78,32 @@ function setSourceDeleted(deleted) {
   $("#source-deleted-banner").hidden = !deleted;
   $("#question-input").disabled = deleted;
   $("#ask-button").disabled = deleted;
+  syncSummarizeButtonDisabled();
+}
+
+function isConversationBusy() {
+  return Boolean(state.asking || state.summarizing);
+}
+
+function clearPendingSegmentContext() {
+  if (state.segmentContext === null) return;
+  const prefix = `Tại ${formatTime(state.segmentContext)}: `;
+  if (typeof questionInput !== "undefined" && questionInput && questionInput.value === prefix) {
+    questionInput.value = "";
+    updateQuestionInput();
+  }
+  state.segmentContext = null;
+  state.segmentVideoId = null;
+}
+
+function syncSummarizeButtonDisabled() {
+  const summarizeButton = $("#summarize-video");
+  if (!summarizeButton) return;
+  const sameDeletedSource = !$("#source-deleted-banner").hidden
+    && state.currentVideo?.video_id
+    && state.conversationSource.source_type === "video"
+    && state.conversationSource.source_id === state.currentVideo.video_id;
+  summarizeButton.disabled = Boolean(isConversationBusy() || sameDeletedSource);
 }
 
 function make(tag, className, text) {
@@ -567,7 +594,7 @@ function clearRetry() {
 }
 
 /** Khi server báo quá tải (429/503): hiện đếm ngược theo Retry-After và nút gửi lại câu hỏi. */
-function waitBeforeRetry(seconds, question, message, turn) {
+function waitBeforeRetry(seconds, question, message, turn, { intent = null, preserveComposer = false } = {}) {
   clearRetry();
   const body = turn.querySelector(".turn-content");
   const status = make("p", "request-status error");
@@ -586,16 +613,22 @@ function waitBeforeRetry(seconds, question, message, turn) {
   state.retryButton = button;
   state.retryTurn = turn;
   button.addEventListener("click", () => {
-    questionInput.value = question;
-    updateQuestionInput();
-    submitQuestion(question, { retryTurn: turn });
+    if (!preserveComposer) {
+      questionInput.value = question;
+      updateQuestionInput();
+    }
+    submitQuestion(question, {
+      retryTurn: turn,
+      ...(intent ? { intent } : {}),
+      ...(preserveComposer ? { preserveComposer: true } : {}),
+    });
   });
   const update = () => {
     const left = Math.max(0, Math.ceil((state.retryUntil - Date.now()) / 1000));
     countdown.textContent = left
       ? `Bạn có thể gửi lại sau ${left} giây.`
       : "Đã có thể thử lại.";
-    button.disabled = left > 0 || state.asking;
+    button.disabled = left > 0 || isConversationBusy();
     if (!left && state.retryInterval) {
       clearInterval(state.retryInterval);
       state.retryInterval = null;
@@ -729,6 +762,7 @@ function setupPlayer(video) {
 /** Chọn một bài giảng: hiện thẻ bài giảng và dựng trình phát. */
 function selectVideo(video, { open = true } = {}) {
   state.currentVideo = video;
+  syncSummarizeButtonDisabled();
   $("#welcome").hidden = open;
   $("#lecture-card").hidden = !open;
   $("#lecture-card").classList.remove("video-expanded");
@@ -1300,7 +1334,8 @@ function renderResult(result, root, turnId, { scroll = true, scope = state.conve
   regenerate.addEventListener("click", () => {
     const userTurn = root.closest(".assistant-turn")?.previousElementSibling;
     const question = userTurn?.dataset.question;
-    if (question) submitQuestion(question, { retryTurn: root.closest(".assistant-turn") });
+    const intent = userTurn?.dataset.intent || null;
+    if (question) submitQuestion(question, { retryTurn: root.closest(".assistant-turn"), ...(intent ? { intent } : {}) });
   });
   actions.append(copy, regenerate);
   if (state.signedIn && result.turn_id) actions.append(...feedbackButtons(result.turn_id, result.rating || 0));
@@ -1424,7 +1459,7 @@ function scrollThreadToEnd({ smooth = false, onlyIfNearEnd = false } = {}) {
 }
 
 /** Thêm một lượt (câu hỏi hoặc câu trả lời) vào khung hội thoại và trả về phần tử của lượt đó. */
-function addTurn(role, content, pending = false, { scroll = true, forceScroll = false } = {}) {
+function addTurn(role, content, pending = false, { scroll = true, forceScroll = false, intent = null } = {}) {
   const row = make("div", role === "user" ? "user-turn" : "assistant-turn");
   const turnId = `turn-${++state.turnCounter}`;
   row.id = turnId;
@@ -1432,6 +1467,7 @@ function addTurn(role, content, pending = false, { scroll = true, forceScroll = 
   const body = make("div", role === "user" ? "turn-content turn-bubble" : "turn-content", content);
   if (role === "user") {
     row.dataset.question = content;
+    if (intent) row.dataset.intent = intent;
     const actions = make("div", "question-actions");
     const edit = make("button", "answer-action", "Sửa");
     edit.type = "button";
@@ -1461,7 +1497,7 @@ function addTurn(role, content, pending = false, { scroll = true, forceScroll = 
         textarea.focus();
         return;
       }
-      if (state.asking) {
+      if (isConversationBusy()) {
         setStatus("Đợi câu trả lời hiện tại xong rồi gửi lại câu hỏi.", "error");
         return;
       }
@@ -1496,16 +1532,20 @@ function setTurnStatus(turn, message, kind = "") {
 
 /** Gửi câu hỏi: hiện lượt chờ, gọi API hỏi đáp, hiển thị kết quả và nhớ id cuộc trò chuyện; quá tải thì chờ rồi cho gửi lại. */
 async function submitQuestion(question = $("#question-input").value.trim(), options = {}) {
-  if (!question || state.asking || $("#source-deleted-banner").hidden === false) return;
+  if (!question || state.asking || (state.summarizing && !options.fromSummarize) || $("#source-deleted-banner").hidden === false) return;
+  const intent = options.intent === "overview" ? "overview" : null;
+  const preserveComposer = Boolean(options.preserveComposer);
   // Câu gõ trong khung chat được xoá ngay khi gửi; nếu gửi lỗi thì điền lại để người dùng gửi lại.
   const composerText = $("#question-input").value;
-  const fromComposer = !options.retryTurn && question === composerText.trim();
+  const fromComposer = !preserveComposer && !options.retryTurn && question === composerText.trim();
   if (fromComposer) {
     $("#question-input").value = "";
     updateQuestionInput();
   }
   const previousDraftKey = currentDraftKey();
   const retryTurn = options.retryTurn || null;
+  // Bấm gợi ý tổng quan hoặc nút "Tóm tắt video" thì bỏ mốc đơn đang treo của "Hỏi về đoạn đang xem".
+  if (intent) clearPendingSegmentContext();
   // Mốc của "Hỏi về đoạn đang xem" gửi kèm dạng số giây (time_from) để server lấy đúng đoạn quanh mốc; chữ
   // "Tại mm:ss: " vẫn nằm trong câu hỏi cho lịch sử dễ đọc. Chỉ gửi khi nguồn đang hỏi đúng là video đã bấm nút,
   // để mốc của video đang phát không bị áp lên một nguồn khác.
@@ -1526,7 +1566,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
     turn.querySelector(".turn-content").replaceChildren();
   } else {
     $("#welcome").hidden = true;
-    addTurn("user", question, false, { scroll: false });
+    addTurn("user", question, false, { scroll: false, intent });
     turn = addTurn("assistant", "", true, { scroll: false });
     scrollThreadToEnd();
   }
@@ -1536,6 +1576,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
   state.asking = true;
   $("#ask-button").disabled = true;
   $("#new-thread").disabled = true;
+  syncSummarizeButtonDisabled();
   setStatus("");
   try {
     const result = await request("/api/ask", {
@@ -1548,6 +1589,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
         source_type: state.conversationSource.source_type,
         project_id: state.currentProjectId,
         ...(sendSegmentTime ? { time_from: Math.floor(segmentTime) } : {}),
+        ...(intent ? { intent } : {}),
       }),
     });
     if (result.conversation_id) {
@@ -1559,7 +1601,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
       loadConversations();
     }
     // Câu từ khung chat đã được xoá lúc gửi; không xoá nữa để giữ câu người dùng đang gõ tiếp.
-    if (!fromComposer) {
+    if (!fromComposer && !preserveComposer) {
       $("#question-input").value = "";
       updateQuestionInput();
     }
@@ -1593,9 +1635,9 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
     if (!navigator.onLine) {
       setTurnStatus(turn, "Bạn đang ngoại tuyến. Kết nối lại internet rồi thử gửi lại câu hỏi.", "error");
     } else if (error instanceof ApiError && error.status === 429) {
-      waitBeforeRetry(error.retryAfter || 60, question, "Bạn đã gửi nhiều câu hỏi trong thời gian ngắn.", turn);
+      waitBeforeRetry(error.retryAfter || 60, question, "Bạn đã gửi nhiều câu hỏi trong thời gian ngắn.", turn, { intent, preserveComposer });
     } else if (error instanceof ApiError && error.status === 503) {
-      waitBeforeRetry(error.retryAfter || 10, question, error.message || "Hệ thống đang xử lý nhiều câu hỏi cùng lúc, bạn thử lại sau vài giây.", turn);
+      waitBeforeRetry(error.retryAfter || 10, question, error.message || "Hệ thống đang xử lý nhiều câu hỏi cùng lúc, bạn thử lại sau vài giây.", turn, { intent, preserveComposer });
     } else if (error instanceof ApiError && error.status >= 500) {
       setTurnStatus(turn, "Hiện chưa thể trả lời câu hỏi. Vui lòng thử lại sau.", "error");
     } else if (error instanceof ApiError) {
@@ -1608,6 +1650,7 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
     state.asking = false;
     updateQuestionInput();
     $("#new-thread").disabled = false;
+    syncSummarizeButtonDisabled();
     if (state.retryButton) state.retryButton.disabled = state.retryUntil > Date.now();
   }
 }
@@ -1669,6 +1712,7 @@ function setAccountView(session, { preserveCurrentThread = false } = {}) {
   state.signedIn = signedIn;
   state.uploadLimits = session?.limits || null;
   applyQuestionLimit(session?.limits?.max_question_chars);
+  applyOverviewFeature(session?.features?.overview_route);
   updateProjectLabel();
   if (lostSession) {
     state.videos = [];
@@ -1709,6 +1753,7 @@ function setAccountView(session, { preserveCurrentThread = false } = {}) {
     updateConversationUrl(null, { replace: true });
     renderConversations();
     if (lostSession && !preserveCurrentThread) {
+      setSourceDeleted(false);
       state.sources = [];
       state.sourcesByTurn.clear();
       state.answersByTurn.clear();
@@ -1753,7 +1798,7 @@ function updateConversationUrl(conversationId, { replace = false } = {}) {
 }
 
 function openRenameDialog(conversation) {
-  if (state.asking) return setStatus("Đợi câu trả lời xong rồi hãy đổi tên cuộc trò chuyện.", "error");
+  if (isConversationBusy()) return setStatus("Đợi câu trả lời xong rồi hãy đổi tên cuộc trò chuyện.", "error");
   state.renameConversationId = conversation.conversation_id;
   $("#rename-conversation-title").value = conversation.title || "";
   $("#rename-conversation-status").textContent = "";
@@ -1813,7 +1858,7 @@ function renderConversations() {
       remove.setAttribute("aria-label", `Xóa cuộc trò chuyện: ${conversation.title}`);
       remove.title = "Xóa cuộc trò chuyện";
       remove.addEventListener("click", async () => {
-        if (state.asking) return setStatus("Đợi câu trả lời xong rồi hãy xóa cuộc trò chuyện.", "error");
+        if (isConversationBusy()) return setStatus("Đợi câu trả lời xong rồi hãy xóa cuộc trò chuyện.", "error");
         if (!window.confirm(`Xóa cuộc trò chuyện “${conversation.title}”?`)) return;
         try {
           await request(`/api/conversations/${encodeURIComponent(conversation.conversation_id)}`, { method: "DELETE" });
@@ -1875,7 +1920,7 @@ async function loadConversations() {
 
 /** Mở một cuộc trò chuyện đã lưu: tải các lượt hỏi đáp và hiển thị lại. */
 async function openConversation(conversationId, { updateUrl = true } = {}) {
-  if (state.asking) {
+  if (isConversationBusy()) {
     setStatus("Đợi câu trả lời xong rồi hãy chuyển cuộc trò chuyện.", "error");
     closeDrawer();
     return;
@@ -1940,7 +1985,7 @@ async function openConversation(conversationId, { updateUrl = true } = {}) {
 }
 
 function resetConversationView({ updateUrl = true, replaceUrl = false, focus = true } = {}) {
-  if (state.asking) {
+  if (isConversationBusy()) {
     setStatus("Đợi câu trả lời xong rồi hãy bắt đầu cuộc trò chuyện mới.", "error");
     return;
   }
@@ -2024,8 +2069,9 @@ function chooseConversationSource(source) {
 }
 
 /** Bắt đầu cuộc trò chuyện mới gắn với một nguồn: một video, một tài liệu hoặc cả thư viện. */
-async function beginConversationWithSource(source) {
-  saveCurrentDraft();
+async function beginConversationWithSource(source, { keepCurrentVideo = false, preserveComposer = false, focus = true } = {}) {
+  const preservedInput = preserveComposer ? questionInput.value : null;
+  if (!preserveComposer) saveCurrentDraft();
   const normalized = {
     source_id: source.source_type === "library" ? null : source.source_id,
     source_type: source.source_type,
@@ -2049,7 +2095,7 @@ async function beginConversationWithSource(source) {
       await loadConversations();
     } catch (error) {
       setStatus(error.message || "Không tạo được cuộc trò chuyện.", "error");
-      return;
+      return false;
     }
   } else {
     state.activeConversationId = null;
@@ -2069,21 +2115,31 @@ async function beginConversationWithSource(source) {
   $("#conversation-heading").textContent = "Cuộc trò chuyện mới";
   $("#conversation").replaceChildren();
   $("#welcome").hidden = false;
-  restoreDraft(state.draftId);
+  if (preserveComposer) {
+    questionInput.value = preservedInput ?? "";
+    updateQuestionInput();
+  } else {
+    restoreDraft(state.draftId);
+  }
   if (normalized.source_type === "video") {
-    const video = state.videos.find((item) => item.video_id === normalized.source_id);
-    if (video) selectVideo(video);
+    if (keepCurrentVideo && state.currentVideo?.video_id === normalized.source_id) {
+      $("#welcome").hidden = !$("#lecture-card").hidden;
+    } else {
+      const video = state.videos.find((item) => item.video_id === normalized.source_id);
+      if (video) selectVideo(video);
+    }
   } else {
     closeLecture();
   }
   renderTimeline();
   renderConversations();
   $("#conversation-source-dialog").close();
-  questionInput.focus();
+  if (focus) questionInput.focus();
+  return true;
 }
 
 function openConversationSourcePicker({ mode = "new" } = {}) {
-  if (state.asking) {
+  if (isConversationBusy()) {
     setStatus("Đợi câu trả lời xong rồi hãy bắt đầu cuộc trò chuyện mới.", "error");
     return;
   }
@@ -2141,11 +2197,16 @@ $("#question-form").addEventListener("submit", (event) => {
   $("#suggest-toggle").setAttribute("aria-expanded", "false");
   submitQuestion();
 });
+function welcomeSuggestionOptions() {
+  return state.conversationSource.source_type === "video" && Boolean(state.conversationSource.source_id)
+    ? { intent: "overview" }
+    : {};
+}
 document.querySelectorAll(".welcome-suggestions button").forEach((button) => {
   button.addEventListener("click", () => {
     questionInput.value = button.textContent;
     updateQuestionInput();
-    submitQuestion();
+    submitQuestion(button.textContent, welcomeSuggestionOptions());
   });
 });
 $("#new-conversation").addEventListener("click", () => startNewConversation());
@@ -2403,6 +2464,55 @@ $("#ask-current-segment").addEventListener("click", () => {
   updateQuestionInput();
   questionInput.focus();
 });
+/** Tóm tắt cả video đang mở ở khung video: gắn nguồn cuộc trò chuyện vào đúng video đó (nếu chưa) rồi gửi intent overview. */
+async function summarizeCurrentVideo() {
+  const video = state.currentVideo;
+  if (!video?.video_id || !state.overviewRouteEnabled || isConversationBusy()) return;
+  const sameSource = state.conversationSource.source_type === "video"
+    && state.conversationSource.source_id === video.video_id;
+  if (sameSource && !$("#source-deleted-banner").hidden) return;
+  state.summarizing = true;
+  $("#new-thread").disabled = true;
+  syncSummarizeButtonDisabled();
+  clearPendingSegmentContext();
+  updateQuestionInput();
+  try {
+    const videoSource = {
+      source_id: video.video_id,
+      source_type: "video",
+      title: video.title || "Bài giảng",
+    };
+    if (!sameSource) {
+      if (state.signedIn && state.activeConversationId) {
+        const switched = await beginConversationWithSource(videoSource, {
+          keepCurrentVideo: true,
+          preserveComposer: true,
+          focus: false,
+        });
+        if (!switched
+            || state.currentVideo?.video_id !== video.video_id
+            || state.conversationSource.source_type !== "video"
+            || state.conversationSource.source_id !== video.video_id) {
+          return;
+        }
+      } else {
+        setConversationSource(videoSource);
+        setSourceDeleted(false);
+      }
+    }
+    if (typeof compactPlayerQuery !== "undefined" && compactPlayerQuery.matches
+        && $("#lecture-card").classList.contains("video-expanded")) {
+      $("#expand-video").click();
+    }
+    await submitQuestion("Tóm tắt video này", { intent: "overview", preserveComposer: true, fromSummarize: true });
+  } finally {
+    state.summarizing = false;
+    $("#new-thread").disabled = state.asking;
+    syncSummarizeButtonDisabled();
+    updateQuestionInput();
+  }
+}
+$("#summarize-video").addEventListener("click", () => { summarizeCurrentVideo(); });
 
 const accountDialog = $("#account-dialog");
 let accountMode = "login";
@@ -2500,6 +2610,11 @@ $("#document-dialog").addEventListener("click", (event) => {
   if (event.target === $("#document-dialog")) $("#document-dialog").close();
 });
 const questionInput = $("#question-input");
+function applyOverviewFeature(enabled) {
+  if (typeof enabled === "boolean") state.overviewRouteEnabled = enabled;
+  const button = $("#summarize-video");
+  if (button) button.hidden = !state.overviewRouteEnabled;
+}
 function applyQuestionLimit(rawLimit) {
   const parsed = Number.parseInt(rawLimit, 10);
   if (Number.isFinite(parsed) && parsed > 0) {
@@ -2518,7 +2633,7 @@ function updateQuestionInput() {
   const count = questionInput.value.length;
   const maxChars = state.maxQuestionChars;
   $("#question-hint").textContent = `${count}/${maxChars} ký tự${count >= maxChars ? " · Đã đạt giới hạn" : ""}`;
-  $("#ask-button").disabled = !count || state.asking;
+  $("#ask-button").disabled = !count || isConversationBusy() || !$("#source-deleted-banner").hidden;
   const url = questionInput.value.match(/https?:\/\/[^\s<>"']+/i)?.[0].replace(/[),.!?]+$/, "");
   $("#pasted-link-card").hidden = !url;
   saveCurrentDraft();
@@ -2707,7 +2822,7 @@ document.addEventListener("click", (event) => {
   }
 });
 $("#new-thread").addEventListener("click", () => {
-  if (state.asking) return;
+  if (isConversationBusy()) return;
   startNewConversation();
 });
 $("#suggest-toggle").addEventListener("click", () => { const box = $("#suggestions"), open = box.hidden; box.hidden = !open; $("#suggest-toggle").setAttribute("aria-expanded", String(open)); });

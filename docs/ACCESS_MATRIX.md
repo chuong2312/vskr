@@ -44,8 +44,8 @@ từ việc ẩn nút hoặc đường dẫn trong giao diện.
 | `POST` | `/api/user/auth/register` | Public + rate limit | Người học tự tạo tài khoản và đăng nhập ngay, không cần admin duyệt hoặc mã mời. Mật khẩu được băm Argon2id; không trả hash/session token. |
 | `POST` | `/api/user/auth/login` | Public + rate limit | Thông báo lỗi chung, cookie HttpOnly và CSRF token riêng; không trả session token. |
 | `GET` | `/api/user/auth/config` | Public | Cho biết đăng ký người học đang mở; không có quy trình cấp mã mời. |
-| `GET` | `/api/user/me` | Public hoặc learner session | Trả tài khoản hiện tại hoặc `null`, CSRF token và hạn mức hiệu lực. |
-| `GET` | `/api/user/auth/me` | Learner session | Tên tài khoản và CSRF token; không trả session token. |
+| `GET` | `/api/user/me` | Public hoặc learner session | Trả tài khoản hiện tại hoặc `null`, CSRF token, hạn mức hiệu lực và cờ tính năng giao diện (`features.overview_route`). |
+| `GET` | `/api/user/auth/me` | Learner session | Tên tài khoản, CSRF token, hạn mức và cờ tính năng giao diện (`features.overview_route`); không trả session token. |
 | `POST` | `/api/user/auth/logout` | Learner session + CSRF | Thu hồi phiên server-side và xóa cookie. |
 | `GET` | `/api/my/jobs`, `/api/jobs/{job_id}` | Chủ job hoặc guest cookie | Chỉ trả tác vụ do danh tính hiện tại tạo; admin dùng `/api/admin/jobs`. |
 | `GET` | `/api/projects` | Guest hoặc learner session | Liệt kê project của owner hiện tại; GET không tạo project mặc định. Danh tính guest chỉ được lưu trong HttpOnly cookie, không trả owner ID. Cookie có max-age 30 ngày ở trình duyệt; server chưa thực thi hết hạn cho token đã bị sao chép và gửi lại. |

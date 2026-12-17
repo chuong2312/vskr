@@ -50,6 +50,41 @@ class TestPublicCatalog(unittest.TestCase):
         learner = public.user_me({"user_id": "u1", "username": "u1", "csrf_token": "token"})
         self.assertEqual(guest["limits"], {"max_upload_mb": 100, "max_duration_min": 15, "max_active_jobs": 1, "max_question_chars": 500})
         self.assertEqual(learner["limits"], {"max_upload_mb": 1024, "max_duration_min": 120, "max_active_jobs": 2, "max_question_chars": 500})
+        self.assertEqual(guest["features"], {"overview_route": False})
+        self.assertEqual(learner["features"], {"overview_route": False})
+
+    def test_ui_features_expose_overview_route_flag_to_guest_and_learner(self):
+        """Giao diện đọc ``features.overview_route`` từ ``/api/user/me`` để hiện hoặc ẩn nút 'Tóm tắt video'."""
+        with mock.patch.dict(os.environ, {"VSKR__RETRIEVAL__OVERVIEW_ROUTE": "true"}):
+            guest = public.user_me_contract(SimpleNamespace(cookies={}))
+            learner = public.user_me({"user_id": "u1", "username": "u1", "csrf_token": "token"})
+        self.assertEqual(guest["features"], {"overview_route": True})
+        self.assertEqual(learner["features"], {"overview_route": True})
+
+    def test_public_ask_forwards_overview_intent_and_rejects_unknown_intent(self):
+        """``POST /api/ask`` chuyển tiếp ``intent='overview'`` xuống ``handlers.ask.ask`` và từ chối giá trị lạ (422)."""
+        with tempfile.TemporaryDirectory() as temp_dir, \
+                mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": temp_dir, "VSKR_COOKIE_SECURE": "false"}), \
+                mock.patch("vskr.api.public.handlers.library.source_is_visible", return_value=True), \
+                mock.patch("vskr.api.public.handlers.ask.ask",
+                           return_value={"answer": "Bản tóm tắt", "found": True, "cited": False, "sources": []}) as ask:
+            with ASGITestClient(app, authenticated_learner=False) as client:
+                ok = client.post("/api/ask", json={
+                    "question": "Tóm tắt video này",
+                    "source_id": "v1",
+                    "source_type": "video",
+                    "intent": "overview",
+                })
+                bad = client.post("/api/ask", json={
+                    "question": "Tóm tắt video này",
+                    "source_id": "v1",
+                    "source_type": "video",
+                    "intent": "specific",
+                })
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(ask.call_args.args[0].intent, "overview")
+        self.assertEqual(ask.call_args.kwargs["time_video_id"], "v1")
+        self.assertEqual(bad.status_code, 422)
 
     def test_ingest_job_carries_role_specific_limits(self):
         queued_source = {}

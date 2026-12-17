@@ -235,23 +235,32 @@ def _display_limits(role):
     }
 
 
+def _ui_features():
+    """Cờ tính năng cho giao diện người học (ẩn nút khi cờ phía máy chủ đang tắt)."""
+    cfg = load_config()
+    return {
+        "overview_route": bool(cfg.get("retrieval", {}).get("overview_route", False)),
+    }
+
+
 @router.get("/api/user/auth/me")
 def user_me(user=Depends(accounts.require_user)):
-    """Thông tin người học đang đăng nhập, token CSRF và hạn mức hiển thị trên giao diện."""
+    """Thông tin người học đang đăng nhập, token CSRF, hạn mức và cờ tính năng hiển thị trên giao diện."""
     return {"user": {"id": user["user_id"], "email": user["username"],
                      "display_name": user["username"]},
             "user_id": user["user_id"], "username": user["username"],
             "csrf_token": user["csrf_token"],
-            "limits": _display_limits("user")}
+            "limits": _display_limits("user"),
+            "features": _ui_features()}
 
 
 @router.get("/api/user/me")
 def user_me_contract(request: Request):
-    """Như ``user_me`` nhưng không bắt đăng nhập: khách nhận ``user: null`` và hạn mức của khách."""
+    """Như ``user_me`` nhưng không bắt đăng nhập: khách nhận ``user: null``, hạn mức của khách và cờ tính năng."""
     token = request.cookies.get(accounts.COOKIE_NAME)
     user = accounts.get_session(token)
     if not user:
-        return {"user": None, "csrf_token": None, "limits": _display_limits("guest")}
+        return {"user": None, "csrf_token": None, "limits": _display_limits("guest"), "features": _ui_features()}
     return user_me(user)
 
 

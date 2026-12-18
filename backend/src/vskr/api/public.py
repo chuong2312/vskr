@@ -365,7 +365,10 @@ def public_catalog(scope: str | None = Query(default=None),
 async def public_ingest(request: Request, user=Depends(accounts.require_learner_or_guest)):
     """Nạp video từ URL hoặc file tải lên vào một project (người học/khách); trả 202 kèm ``job_id``.
 
-    Khách chỉ được nạp URL khi đã bật ``ingest.guest_url_ingest_enabled`` và xác nhận firewall.
+    Khách chỉ được nạp URL khi đã bật ``ingest.guest_url_ingest_enabled`` và xác nhận firewall. Người học nạp URL
+    cũng cần xác nhận firewall (OWASP SSRF: phòng thủ cả lớp ứng dụng lẫn lớp mạng; đăng ký tài khoản đang mở nên
+    người học không đáng tin hơn khách), trừ khi chủ dự án bật ``ingest.learner_url_ingest_without_firewall``
+    (chấp nhận rủi ro, SECURITY-REVIEW #7). Upload file không bị cổng này chặn.
     """
     _rate_limit_new_guest_identity(request, user, guest_write=True)
     owner_id = user.get("owner") or user.get("user_id")
@@ -385,6 +388,17 @@ async def public_ingest(request: Request, user=Depends(accounts.require_learner_
                     403,
                     "Khách chưa được phép ingest URL; cần bật guest_url_ingest_enabled "
                     "và xác nhận egress firewall trước.",
+                )
+            if (
+                not user.get("guest")
+                and not auth.egress_firewall_confirmed()
+                and not cfg.get("ingest", {}).get("learner_url_ingest_without_firewall", False)
+            ):
+                raise HTTPException(
+                    403,
+                    "Máy chủ chưa bật tường lửa chặn kết nối ra mạng nội bộ nên tạm chưa nhận link video. "
+                    "Bạn hãy tải tệp video lên thay thế. Quản trị viên cần bật tường lửa egress "
+                    "(scripts/ops/egress-firewall.sh, kiểm bằng vskr doctor --egress) để mở lại tính năng này.",
                 )
             try:
                 url = validate_learner_ingest_url(

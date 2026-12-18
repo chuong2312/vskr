@@ -175,6 +175,76 @@ class TestIngestApi(unittest.TestCase):
         self.assertEqual(admin_response.status_code, 403, admin_response.text)
         submit.assert_not_awaited()
 
+    def _learner_ingest(self, firewall_confirmed, without_firewall, url=True, guest=False, guest_enabled=False):
+        """Người học thật (đăng ký + CSRF) hoặc khách gửi ``/api/ingest`` bằng URL hoặc file; trả (response, mock)."""
+        submit = mock.AsyncMock(return_value={"job_id": "learner-url", "status": "queued"})
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.dict(os.environ, {
+            "VSKR__PATHS__DATA_DIR": temp_dir,
+            "VSKR_COOKIE_SECURE": "false",
+            "VSKR_EGRESS_FIREWALL_CONFIRMED": firewall_confirmed,
+        }):
+            config = load_config()
+            config["ingest"]["learner_url_ingest_without_firewall"] = without_firewall
+            config["ingest"]["guest_url_ingest_enabled"] = guest_enabled
+            with mock.patch.object(handlers.jobs, "start_ingest", new=submit), \
+                    mock.patch("vskr.api.public.load_config", return_value=config), \
+                    mock.patch("vskr.api.public.validate_learner_ingest_url", side_effect=lambda u, **_kw: u):
+                with accounts._registration_lock:
+                    accounts._registration_attempts.clear()
+                with accounts._guest_identity_lock:
+                    accounts._guest_identity_attempts.clear()
+                with ASGITestClient(api.app, authenticated_learner=False) as client:
+                    headers = {"Origin": "http://localhost"}
+                    if not guest:
+                        registration = client.post(
+                            "/api/user/auth/register",
+                            json={"username": "hoc-vien-url", "password": TEST_PASSWORD},
+                            headers=headers,
+                        )
+                        self.assertEqual(registration.status_code, 200, registration.text)
+                        headers["X-CSRF-Token"] = registration.json()["csrf_token"]
+                    project = client.post("/api/projects", json={"name": "Nạp URL"}, headers=headers)
+                    self.assertEqual(project.status_code, 200, project.text)
+                    data = {"project_id": project.json()["project_id"]}
+                    if url:
+                        response = client.post("/api/ingest", data={**data, "url": "https://youtube.com/watch?v=abc"},
+                                               headers=headers)
+                    else:
+                        response = client.post("/api/ingest", data=data, headers=headers,
+                                               files={"file": ("bai-giang.mp4", b"video", "video/mp4")})
+        return response, submit
+
+    def test_learner_url_ingest_needs_firewall_or_explicit_risk_acceptance(self):
+        self.assertFalse(load_config()["ingest"]["learner_url_ingest_without_firewall"])  # mặc định: chặn
+        cases = (
+            ("", False, 403),      # chưa xác nhận firewall, chưa chấp nhận rủi ro
+            ("true", False, 202),  # đã xác nhận firewall
+            ("", True, 202),       # chủ dự án chủ động chấp nhận rủi ro
+        )
+        for firewall_confirmed, without_firewall, expected_status in cases:
+            with self.subTest(firewall_confirmed=firewall_confirmed, without_firewall=without_firewall):
+                response, submit = self._learner_ingest(firewall_confirmed, without_firewall)
+                self.assertEqual(response.status_code, expected_status, response.text)
+                if expected_status == 403:
+                    detail = response.json()["detail"]
+                    self.assertIn("tải tệp video lên", detail)
+                    self.assertIn("scripts/ops/egress-firewall.sh", detail)
+                    self.assertIn("vskr doctor --egress", detail)
+                    submit.assert_not_awaited()
+                else:
+                    submit.assert_awaited_once()
+
+    def test_learner_upload_is_not_blocked_by_the_url_gate(self):
+        response, submit = self._learner_ingest("", False, url=False)
+        self.assertEqual(response.status_code, 202, response.text)
+        submit.assert_awaited_once()
+
+    def test_learner_risk_key_does_not_open_guest_url_ingest(self):
+        response, submit = self._learner_ingest("", True, guest=True, guest_enabled=True)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn("Khách chưa được phép ingest URL", response.json()["detail"])
+        submit.assert_not_awaited()
+
     def test_guest_url_ingest_requires_firewall_confirmation_and_explicit_enable(self):
         self.assertFalse(load_config()["ingest"]["guest_url_ingest_enabled"])
         config = {

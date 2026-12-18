@@ -81,7 +81,8 @@ def cookie_secure() -> bool:
 def egress_firewall_confirmed() -> bool:
     """Người vận hành đã xác nhận có firewall chặn kết nối ra mạng nội bộ chưa (``VSKR_EGRESS_FIREWALL_CONFIRMED``).
 
-    Chưa xác nhận thì khách không được nạp video từ URL.
+    Chưa xác nhận thì khách không được nạp video từ URL; người học cũng vậy, trừ khi bật
+    ``ingest.learner_url_ingest_without_firewall`` (chấp nhận rủi ro).
     """
     value = os.environ.get("VSKR_EGRESS_FIREWALL_CONFIRMED", "").strip().lower()
     return value in {"true", "1", "yes", "on"}
@@ -98,7 +99,8 @@ def warn_if_unconfigured(host: str | None = None) -> None:
         logging.warning("VSKR is bound to 0.0.0.0 with admin authentication unconfigured.")
     if not egress_firewall_confirmed():
         logging.warning(
-            "Egress firewall is not confirmed; guest URL ingest remains disabled. "
+            "Egress firewall is not confirmed; guest URL ingest remains disabled, and learner URL ingest too "
+            "unless ingest.learner_url_ingest_without_firewall is true. "
             "Configure VSKR_EGRESS_FIREWALL_CONFIRMED=true only after enforcing "
             "non-public IPv4 and IPv6 egress restrictions."
         )

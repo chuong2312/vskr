@@ -4,7 +4,7 @@ VSKR (Video Semantic Knowledge Retrieval) là đồ án hỏi đáp bài giảng
 
 ## 1. Tech Stack & Directory Map
 
-- **Môi trường:** Python `>=3.12` (đang chạy `3.12.16`) trên Linux WSL2 (không Docker), RTX 4060 Laptop 8 GB VRAM, FastAPI `0.162.0` + Uvicorn `0.54.0` + Pydantic `2.14.2`, SQLite cục bộ, Ollama `http://localhost:11434`, Vanilla HTML/CSS/JS (không build step, không `package.json`, Node `v24.19.0` cục bộ / Node `20` trên CI).
+- **Môi trường:** Python `>=3.12` (đang chạy `3.12.16`) trên Linux WSL2 (không Docker), RTX 4060 Laptop 8 GB VRAM, FastAPI `0.162.0` + Uvicorn `0.54.0` + Pydantic `2.14.3`, SQLite cục bộ, Ollama `http://localhost:11434`, Vanilla HTML/CSS/JS (không build step, không `package.json`, Node `v24.19.0` cục bộ / Node `20` trên CI).
 - **Venv tách biệt:** `.venv` dùng PyTorch CPU (`2.15.0+cpu`) cho API/embedder/reranker; `.venv-vlm` dùng PyTorch CUDA (`2.15.0`) cho EasyOCR (`1.7.2`), Qwen2.5-VL và slide/code_text. Kích hoạt ở repo chính: `source scripts/activate-venv.sh`.
 - **Cấu trúc thư mục chính:**
   - `backend/src/vskr/` — mã nguồn Python (`access/`, `api/`, `llm/`, `pipeline/`, `retrieval/`, `cli.py`, `config.py`, `service.py`, `qa.py`, `backup.py`, `doctor.py`, `evaluation.py`, `time_range.py`, `util.py`), khai báo tại `backend/pyproject.toml` (`vskr 0.1.0`) và `backend/requirements/*.txt`.

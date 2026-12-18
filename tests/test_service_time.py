@@ -379,7 +379,7 @@ class TestServicePersistentSummaryCache(unittest.TestCase):
         self.assertEqual(res2["timing"]["calls"], 1)
 
         # Đổi nội dung transcript (cùng độ dài để giữ nguyên ranh giới đoạn) rồi lập lại chỉ mục: khoá SHA-1 đổi nên gọi lại LLM.
-        self._write_video("pub", "lập trình mạng")
+        self._write_video("pub", "mạng máy tính")  # 13 ký tự như "cơ sở dữ liệu"
         index_mod.build(self.cfg, FakeEmbedder())
         service3 = self._new_service()
         map_calls_3 = []

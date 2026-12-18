@@ -17,6 +17,7 @@
 - `configs/models.yaml` — thêm các khóa cấu hình dưới `gemini`: `overview: false`, `overview_roles: [admin, user, guest]`, `overview_max_sources: 24`, `overview_max_output_tokens: 4096`.
 - `tests/test_qa.py` — kiểm thử giữ nguyên dấu `'`, `"` không sinh `&#x27;` nhưng vẫn chặn `</source>`, và kiểm thử `build_time_note(..., overview=True)`.
 - `tests/test_time_range.py` — kiểm thử `PROMPT_VERSION = 2`, escape `quote=False` trong map/merge, và `group_overview_hits`.
+- `tests/test_service_time.py` — (bổ sung 18-12-2026, chủ dự án duyệt) sửa dữ liệu giả của test bộ đệm đĩa: cụm từ đổi transcript phải cùng độ dài thật (13 ký tự) để giữ ranh giới cửa sổ khi prompt map dài hơn.
 - `tests/test_gemini_router.py` — kiểm thử cấu hình mặc định `gemini.overview: false` và `ask_gemini` kèm `note` / `max_output_tokens`.
 - `tests/test_service_overview.py` — kiểm thử tổng hợp tổng quan qua Gemini trên video công khai (kể cả video vượt `time_max_windows`), không gửi chữ riêng của người hỏi, chặn tuyệt đối video riêng tư/chưa duyệt và fallback về local khi Gemini lỗi/hết quota.
 - `docs/STATUS.md` — cập nhật mục nâng cấp sau khi hoàn tất và kiểm chứng.

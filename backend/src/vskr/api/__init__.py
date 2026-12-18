@@ -41,12 +41,14 @@ class UploadPayloadTooLarge(Exception):
 class UploadBodyLimitMiddleware:
     """Giới hạn dung lượng body multipart trước khi Starlette ghi file upload ra file tạm.
 
-    Giới hạn tuỳ đường dẫn và vai trò (khách hay người học), lấy từ ``limits`` trong models.yaml.
+    Giới hạn tuỳ đường dẫn và vai trò (khách hay người học), lấy từ ``limits`` trong models.yaml. Route không
+    phải upload dùng chung ``limits.max_json_body_bytes`` và không tra phiên.
     Route upload chỉ đọc form sau khi xác thực, nên request chưa xác thực bị từ chối trước khi body
     được đọc.
     """
 
     OVERHEAD_BYTES = 1024 * 1024
+    UPLOAD_PATHS = frozenset({"/api/ingest", "/api/documents", "/api/eval/questions/import"})
 
     def __init__(self, app, *, limits=None):
         self.app = app
@@ -64,11 +66,15 @@ class UploadBodyLimitMiddleware:
         path = scope.get("path", "")
         if self._test_limits is not None:
             return self._test_limits.get(path)
-        from ..access import accounts
         from ..config import load_config, role_limit
 
         cfg = load_config()
         limits = cfg.get("limits", {})
+        if path not in self.UPLOAD_PATHS:
+            # Route không phải upload: giới hạn chung, không tra phiên (tránh ghi SQLite và chặn event loop).
+            return int(limits["max_json_body_bytes"])
+        from ..access import accounts
+
         learner = bool(self._cookie(scope, accounts.COOKIE_NAME)
                        and accounts.get_session(self._cookie(scope, accounts.COOKIE_NAME)))
         role = limits.get("user" if learner else "guest", {})
@@ -77,9 +83,7 @@ class UploadBodyLimitMiddleware:
             return role_limit(role, cfg["ingest"], "max_upload_bytes") + overhead
         if path == "/api/documents":
             return int(role["max_document_bytes"]) + overhead
-        if path == "/api/eval/questions/import":
-            return int(limits["eval_import_bytes"]) + overhead
-        return None
+        return int(limits["eval_import_bytes"]) + overhead
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -106,22 +110,39 @@ class UploadBodyLimitMiddleware:
                 return
 
         received = 0
+        exceeded = False
+        replied = False
+
+        async def send_413_if_exceeded(message):
+            """Body vượt giới hạn mà route (vd. parse JSON của FastAPI) đã nuốt lỗi và trả 400: đổi thành 413."""
+            nonlocal replied
+            if not exceeded:
+                await send(message)
+            elif message["type"] == "http.response.start" and not replied:
+                replied = True
+                payload = '{"detail":"Request vượt giới hạn dung lượng cho phép."}'.encode()
+                await send({"type": "http.response.start", "status": 413,
+                            "headers": [(b"content-type", b"application/json"),
+                                        (b"content-length", str(len(payload)).encode())]})
+                await send({"type": "http.response.body", "body": payload})
 
         async def receive_with_limit():
             """Đếm số byte đã nhận; vượt giới hạn thì dừng ngay."""
-            nonlocal received
+            nonlocal received, exceeded
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > limit:
+                    exceeded = True
                     raise UploadPayloadTooLarge
             return message
 
         try:
-            await self.app(scope, receive_with_limit, send)
+            await self.app(scope, receive_with_limit, send_413_if_exceeded)
         except UploadPayloadTooLarge:
-            response = JSONResponse({"detail": "Request vượt giới hạn dung lượng cho phép."}, status_code=413)
-            await response(scope, receive, send)
+            if not replied:
+                response = JSONResponse({"detail": "Request vượt giới hạn dung lượng cho phép."}, status_code=413)
+                await response(scope, receive, send)
 
 
 class SecurityHeadersMiddleware:

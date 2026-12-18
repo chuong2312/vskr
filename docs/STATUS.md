@@ -1,7 +1,25 @@
-# Trạng thái dự án (cập nhật 2026-12-16)
+# Trạng thái dự án (cập nhật 2026-12-18)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-15 → 2026-12-16): đã gộp xong loạt PR #92–#101 vào `main` (`b658988`); chuyển sang danh sách việc tồn đọng T2–T8.**
+**Việc hiện tại (2026-12-18): rà soát toàn dự án và sửa các lỗi đã kiểm chứng.** Nhánh `fix/review-bugs-2026-12-18` (tách từ `main` `6eab410`), PR #104 chờ chủ dự án gộp; CI xanh. Ba worktree/nhánh agent đã xoá sau khi gộp bằng cherry-pick (chủ dự án duyệt). Kế hoạch: `docs/plans/03-review-bugfixes-2026-12-18.md`. Chủ dự án duyệt: "Chia agent ra mà tự làm tự test, làm mấy cái bạn phát hiện lỗi trước, rồi dừng lại."
+- Ba agent sửa song song trong ba worktree (`fix/index-reload`, `fix/ingest-private-login`, `fix/request-limits`), rồi gộp bằng cherry-pick. Mỗi lỗi có test hồi quy, đã thấy fail trên code cũ trước khi sửa.
+- **Đã sửa:**
+  - Nạp lại chỉ mục bị lỗi không còn báo thành công: job nạp chuyển sang lỗi; route xoá trả `reload_warning`; `POST /api/reload` trả 500 và audit ghi `error` (`api/handlers/runtime.py`, `jobs.py`, `library.py`, `api/admin.py`).
+  - Server khởi động thì tự khôi phục `index/` nếu tiến trình chết giữa hai lần thay thư mục chỉ mục (`jobs._recover_index_dir`, gọi trong `restore_jobs`).
+  - Nội dung của người học/khách ghi `private` kèm chủ ngay lần ghi `meta.json` đầu tiên (`pipeline/ingest.py`, `pipeline/documents.py`).
+  - Đăng nhập admin thiếu tên đăng nhập trả 422 thay vì 500.
+  - Giới hạn body 1 MiB cho mọi route không phải upload (khoá mới `limits.max_json_body_bytes`); middleware chỉ tra phiên cho ba route upload.
+  - DB tài khoản chỉ chạy khối tạo bảng/migration một lần (`PRAGMA user_version`); `last_seen` của phiên người học ghi tối đa 60 giây một lần.
+  - CI kiểm cú pháp đủ 7 file JS (trước đó chỉ `web/admin/admin.js`).
+- **Kiểm chứng:** bộ test đầy đủ `Ran 1160 tests ... OK` (`main` có 1129 test; thêm 31 test mới), 7 lệnh kiểm JS xanh. Chưa đo tốc độ trước–sau của thay đổi middleware/DB; chưa chạy thử trên server thật.
+- **Chưa làm (chờ chủ dự án):**
+  - Nâng `yt-dlp` 2026.12.12 + `yt-dlp-ejs` 0.9.0 + `av` 18.1.1 (cần duyệt cài thư viện).
+  - SECURITY-REVIEW #7 (người học nạp URL không qua cổng tường lửa): cần chủ dự án quyết.
+  - SECURITY-REVIEW #8, #9: chưa kiểm chứng tác động.
+  - Các mục dễ bảo trì của báo cáo rà soát (luật chủ sở hữu bị chép nhiều nơi, code chết, số mặc định cài cứng trong code, `Service.ask` quá dài).
+- **Lưu ý khi gộp:** nhánh thêm khoá `limits.max_json_body_bytes` vào `configs/models.yaml`. Repo chính đang có thay đổi chưa commit trong file này (cờ T2), nên cần cất hoặc commit trước khi kéo `main` mới. Nhánh `feat/structured-overview-gemini` cũng sửa đầu file STATUS này, nên gộp nhánh sau sẽ phải giải xung đột tay.
+
+**Việc trước (2026-12-15 → 2026-12-16): đã gộp xong loạt PR #92–#101 vào `main` (`b658988`); chuyển sang danh sách việc tồn đọng T2–T8.**
 - **Đã gộp (2026-12-14 → 2026-12-15):**
   - `#92`–`#95`: hoàn tất gói giao diện xanh trời–trắng và kiểm duyệt/thư viện (xem mục "Việc trước (2026-12-14, phiên chiều)" bên dưới).
   - `#96`: yt-dlp dùng `node`/`deno` (`ingest.js_runtimes: [deno, node]`, `remote_components = []`), giải thích tiếng Việt khi YouTube chặn tải; PWA v38/r21.

@@ -57,3 +57,8 @@ jobs:
         run: |
           node tests/web/test_admin_url_safety.cjs
           node --check web/admin/admin.js
+          node --check web/admin/url-safety.js
+          node --check web/user/app.js
+          node --check web/user/login.js
+          node --check web/user/sw.js
+          node --check web/shared/api.js

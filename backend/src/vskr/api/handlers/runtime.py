@@ -96,14 +96,16 @@ def _release_service(service):
 def _init_service(*, force=False):
     """Nạp chỉ mục và mô hình nhúng thành service dùng chung.
 
-    Gọi lại được: sau khi chạy ``vskr index``, nút tải lại chỉ mục trong trang admin nạp bản mới mà
-    không cần khởi động lại server. Lỗi được ghi vào ``state["error"]``; trong 30 giây sau một lần
-    lỗi sẽ không thử lại, trừ khi ``force``.
+    Gọi lại được: sau khi chạy ``vskr index``, route admin ``POST /api/reload`` nạp bản mới mà không cần
+    khởi động lại server (giao diện admin hiện chưa có nút cho route này). Lỗi được ghi vào
+    ``state["error"]``; trong 30 giây sau một lần lỗi sẽ không thử lại, trừ khi ``force``. Trả ``True`` khi
+    đã thay service mới, ``False`` khi không nạp được (service cũ nếu có vẫn chạy) hoặc đang trong 30 giây
+    chờ thử lại.
     """
     with _lock:
         if (not force and state["service"] is None and state.get("failed_at", 0)
                 and time.time() - state["failed_at"] < 30):
-            return
+            return False
         try:
             accounts.migrate_legacy_guest_owners()
             from ...service import Service
@@ -112,10 +114,12 @@ def _init_service(*, force=False):
             _replace_service(replacement)
             replacement.start_overview_warmup()  # dựng sẵn cổng câu tổng quan ở luồng nền nếu cờ bật
             state["failed_at"] = 0.0
+            return True
         except Exception as e:  # chưa có chỉ mục, thiếu thư viện...
             logging.exception("Could not initialize VSKR service")
             state["failed_at"] = time.time()
             state["error"] = f"{type(e).__name__}: {e}"
+            return False
 
 
 def status():
@@ -191,6 +195,8 @@ def admin_status():
 
 
 def reload_index():
-    """Nạp lại chỉ mục sau khi chạy lại ``vskr index`` (kể cả khi đổi chunk/embedding) mà không cần khởi động lại server."""
-    _init_service(force=True)
-    return admin_status()
+    """Nạp lại chỉ mục sau khi chạy lại ``vskr index`` (kể cả khi đổi chunk/embedding) mà không cần khởi động lại server.
+
+    Trả trạng thái admin kèm ``reload_ok`` (``False`` nếu không nạp được và vẫn dùng service cũ)."""
+    reload_ok = _init_service(force=True)
+    return {**admin_status(), "reload_ok": reload_ok}

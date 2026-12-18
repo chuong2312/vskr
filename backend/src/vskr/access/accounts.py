@@ -47,10 +47,121 @@ _guest_identity_attempts: OrderedDict[str, deque[float]] = OrderedDict()
 _guest_identity_lock = threading.Lock()
 _guest_owner_migration_lock = threading.Lock()
 _guest_owner_migrated_roots: set[str] = set()
+# Tăng số này khi đổi lược đồ trong _init_schema; DB có user_version thấp hơn sẽ chạy lại khối khởi tạo (idempotent).
+SCHEMA_VERSION = 1
+_schema_lock = threading.Lock()
+# Chỉ ghi last_seen của phiên người học khi đã trôi quá khoảng này (giống phiên admin).
+LAST_SEEN_WRITE_INTERVAL = auth.LAST_SEEN_WRITE_INTERVAL
 
 
 def _database_path() -> Path:
     return data_dir(load_config()) / "accounts.sqlite3"
+
+
+def _init_schema(connection) -> None:
+    """Tạo bảng, thêm cột còn thiếu và sửa dữ liệu cũ; chỉ chạy khi ``PRAGMA user_version`` < ``SCHEMA_VERSION``."""
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("""CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        password_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        disabled INTEGER NOT NULL DEFAULT 0
+    )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS user_sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        csrf_token TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL
+    )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS conversations (
+        conversation_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        source_id TEXT,
+        source_type TEXT NOT NULL DEFAULT 'library'
+    )""")
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(conversations)")}
+    if "source_id" not in columns:
+        connection.execute("ALTER TABLE conversations ADD COLUMN source_id TEXT")
+    if "source_type" not in columns:
+        connection.execute("ALTER TABLE conversations ADD COLUMN source_type TEXT NOT NULL DEFAULT 'library'")
+    if "project_id" not in columns:
+        connection.execute("ALTER TABLE conversations ADD COLUMN project_id TEXT")
+    if "scope_type" not in columns:
+        connection.execute("ALTER TABLE conversations ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'library'")
+    connection.execute("""UPDATE conversations
+                          SET scope_type = CASE
+                            WHEN source_id IS NULL OR source_type = 'library' THEN 'library'
+                            ELSE 'source'
+                          END
+                          WHERE scope_type IS NULL OR scope_type = ''
+                             OR (source_id IS NOT NULL AND source_type != 'library'
+                                 AND scope_type = 'library')""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS conversation_turns (
+        turn_id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        found INTEGER NOT NULL,
+        cited INTEGER NOT NULL,
+        sources_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    )""")
+    # Cờ "lời nhắc của hệ thống" (vd. khoảng quá dài) để mở lại hội thoại không thêm ghi chú "không tìm thấy".
+    # Cột nullable nên cơ sở dữ liệu cũ vẫn mở được; dòng cũ có NULL, đọc ra là False.
+    turn_columns = {row["name"] for row in connection.execute("PRAGMA table_info(conversation_turns)")}
+    if "notice" not in turn_columns:
+        connection.execute("ALTER TABLE conversation_turns ADD COLUMN notice INTEGER")
+    # Danh sách diễn biến từng phần (JSON) của câu hỏi theo khoảng thời gian; nullable để DB cũ vẫn mở được.
+    if "part_summaries_json" not in turn_columns:
+        connection.execute("ALTER TABLE conversation_turns ADD COLUMN part_summaries_json TEXT")
+    # Đánh giá 👍/👎 của người học cho từng lượt trả lời. Không lưu IP hay ghi chú; xoá theo lượt (và theo
+    # hội thoại) nhờ ON DELETE CASCADE. Mỗi lượt chỉ giữ lựa chọn cuối cùng.
+    connection.execute("""CREATE TABLE IF NOT EXISTS answer_feedback (
+        turn_id TEXT PRIMARY KEY REFERENCES conversation_turns(turn_id) ON DELETE CASCADE,
+        rating INTEGER NOT NULL CHECK (rating IN (-1, 1)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS projects (
+        project_id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS ingest_usage (
+        usage_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS guest_identities (
+        owner_id TEXT PRIMARY KEY,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL
+    )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at INTEGER NOT NULL
+    )""")
+    # Mốc bắt đầu kiểm hạn danh tính khách, ghi một lần. Token phát trước mốc chỉ được ân hạn (tới mốc + một
+    # hạn) khi DB đã có dữ liệu của khách cũ; DB cài mới không có token cũ nên không cần ân hạn.
+    if connection.execute("SELECT 1 FROM schema_migrations WHERE version = ?",
+                          (GUEST_IDENTITY_MIGRATION,)).fetchone() is None:
+        started = int(time.time())
+        legacy = connection.execute(
+            "SELECT 1 FROM projects WHERE owner_id LIKE 'g:%' UNION SELECT 1 FROM ingest_usage WHERE owner_id LIKE 'g:%' LIMIT 1"
+        ).fetchone()
+        connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                           (GUEST_IDENTITY_MIGRATION, started))
+        if legacy is not None:
+            connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                               (GUEST_GRACE_MIGRATION, started))
+    connection.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+    connection.commit()
 
 
 @contextmanager
@@ -60,107 +171,12 @@ def _connect():
     connection = sqlite3.connect(path, timeout=10)
     connection.row_factory = sqlite3.Row
     try:
-        connection.execute("PRAGMA journal_mode=WAL")
+        # Thiết lập theo từng kết nối nên chạy mỗi lần mở.
         connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("""CREATE TABLE IF NOT EXISTS users (
-            user_id TEXT PRIMARY KEY,
-            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            password_hash TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            disabled INTEGER NOT NULL DEFAULT 0
-        )""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS user_sessions (
-            token_hash TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-            csrf_token TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            last_seen INTEGER NOT NULL
-        )""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS conversations (
-            conversation_id TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-            title TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            source_id TEXT,
-            source_type TEXT NOT NULL DEFAULT 'library'
-        )""")
-        columns = {row["name"] for row in connection.execute("PRAGMA table_info(conversations)")}
-        if "source_id" not in columns:
-            connection.execute("ALTER TABLE conversations ADD COLUMN source_id TEXT")
-        if "source_type" not in columns:
-            connection.execute("ALTER TABLE conversations ADD COLUMN source_type TEXT NOT NULL DEFAULT 'library'")
-        if "project_id" not in columns:
-            connection.execute("ALTER TABLE conversations ADD COLUMN project_id TEXT")
-        if "scope_type" not in columns:
-            connection.execute("ALTER TABLE conversations ADD COLUMN scope_type TEXT NOT NULL DEFAULT 'library'")
-        connection.execute("""UPDATE conversations
-                              SET scope_type = CASE
-                                WHEN source_id IS NULL OR source_type = 'library' THEN 'library'
-                                ELSE 'source'
-                              END
-                              WHERE scope_type IS NULL OR scope_type = ''
-                                 OR (source_id IS NOT NULL AND source_type != 'library'
-                                     AND scope_type = 'library')""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS conversation_turns (
-            turn_id TEXT PRIMARY KEY,
-            conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
-            question TEXT NOT NULL,
-            answer TEXT NOT NULL,
-            found INTEGER NOT NULL,
-            cited INTEGER NOT NULL,
-            sources_json TEXT NOT NULL,
-            created_at INTEGER NOT NULL
-        )""")
-        # Cờ "lời nhắc của hệ thống" (vd. khoảng quá dài) để mở lại hội thoại không thêm ghi chú "không tìm thấy".
-        # Cột nullable nên cơ sở dữ liệu cũ vẫn mở được; dòng cũ có NULL, đọc ra là False.
-        turn_columns = {row["name"] for row in connection.execute("PRAGMA table_info(conversation_turns)")}
-        if "notice" not in turn_columns:
-            connection.execute("ALTER TABLE conversation_turns ADD COLUMN notice INTEGER")
-        # Danh sách diễn biến từng phần (JSON) của câu hỏi theo khoảng thời gian; nullable để DB cũ vẫn mở được.
-        if "part_summaries_json" not in turn_columns:
-            connection.execute("ALTER TABLE conversation_turns ADD COLUMN part_summaries_json TEXT")
-        # Đánh giá 👍/👎 của người học cho từng lượt trả lời. Không lưu IP hay ghi chú; xoá theo lượt (và theo
-        # hội thoại) nhờ ON DELETE CASCADE. Mỗi lượt chỉ giữ lựa chọn cuối cùng.
-        connection.execute("""CREATE TABLE IF NOT EXISTS answer_feedback (
-            turn_id TEXT PRIMARY KEY REFERENCES conversation_turns(turn_id) ON DELETE CASCADE,
-            rating INTEGER NOT NULL CHECK (rating IN (-1, 1)),
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-        )""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS projects (
-            project_id TEXT PRIMARY KEY,
-            owner_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            created_at INTEGER NOT NULL
-        )""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS ingest_usage (
-            usage_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            owner_id TEXT NOT NULL,
-            created_at INTEGER NOT NULL
-        )""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS guest_identities (
-            owner_id TEXT PRIMARY KEY,
-            first_seen INTEGER NOT NULL,
-            last_seen INTEGER NOT NULL
-        )""")
-        connection.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
-            version TEXT PRIMARY KEY,
-            applied_at INTEGER NOT NULL
-        )""")
-        # Mốc bắt đầu kiểm hạn danh tính khách, ghi một lần. Token phát trước mốc chỉ được ân hạn (tới mốc + một
-        # hạn) khi DB đã có dữ liệu của khách cũ; DB cài mới không có token cũ nên không cần ân hạn.
-        if connection.execute("SELECT 1 FROM schema_migrations WHERE version = ?",
-                              (GUEST_IDENTITY_MIGRATION,)).fetchone() is None:
-            started = int(time.time())
-            legacy = connection.execute(
-                "SELECT 1 FROM projects WHERE owner_id LIKE 'g:%' UNION SELECT 1 FROM ingest_usage WHERE owner_id LIKE 'g:%' LIMIT 1"
-            ).fetchone()
-            connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                               (GUEST_IDENTITY_MIGRATION, started))
-            if legacy is not None:
-                connection.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                                   (GUEST_GRACE_MIGRATION, started))
+        if connection.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+            with _schema_lock:
+                if connection.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+                    _init_schema(connection)
         connection.commit()
         yield connection
         connection.commit()
@@ -474,7 +490,7 @@ def get_session(token: str | None, *, touch=True):
                 or now - row["last_seen"] >= SESSION_IDLE_TTL):
             db.execute("DELETE FROM user_sessions WHERE token_hash = ?", (_token_hash(token),))
             return None
-        if touch:
+        if touch and now - row["last_seen"] >= LAST_SEEN_WRITE_INTERVAL:
             db.execute("UPDATE user_sessions SET last_seen = ? WHERE token_hash = ?", (now, _token_hash(token)))
         return {"user_id": row["user_id"], "username": row["username"], "csrf_token": row["csrf_token"]}
 

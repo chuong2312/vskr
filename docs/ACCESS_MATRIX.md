@@ -39,7 +39,7 @@ từ việc ẩn nút hoặc đường dẫn trong giao diện.
 | `POST` | `/api/admin/ask` *(mới)* | Admin session + CSRF | Cho phép chọn retrieval mode, lọc theo một `video_id` (và `intent`: `"overview"` như `/api/ask`) kèm khoảng `time_from`/`time_to` (giây, 0 đến `retrieval.time_max_s`, `time_to` không nhỏ hơn `time_from`; thiếu `video_id` hoặc sai mốc trả 422, không thấy video trả 404) và trả timing/diagnostic cho màn thử hỏi. Trường `deep` ("Hỏi sâu") chuyển câu hỏi lên Gemini khi `admin` nằm trong `gemini.deep_roles`, chỉ với nguồn qua `visibility.shareable_outside`; response có `answered_by` và mục `gemini` (lý do, trạng thái, model, lỗi đã bỏ khoá). Không trả path hoặc exception thô. |
 | `GET` | `/api/status` | Public guest, learner session hoặc admin session | Chỉ `{"ready": bool}`. Không lộ `error`, `phase`, `gpu_busy` hay chi tiết kết nối. |
 | `GET` | `/api/auth/me` | Public | Không có phiên: `{"admin": false}`; có phiên hợp lệ: `{"admin": true, "csrf_token": ..., "admin_url": "/admin"}` để UI chỉ hiện liên kết quản trị sau khi xác thực. Không trả session token. |
-| `POST` | `/api/auth/login` | Public | Throttle theo IP và username. Thông báo lỗi chung; không trả hash hoặc chi tiết xác thực. Cookie session chỉ qua `Set-Cookie`, không trả token trong JSON. |
+| `POST` | `/api/auth/login` | Public | Throttle theo IP và username. Thông báo lỗi chung; không trả hash hoặc chi tiết xác thực. Cookie session chỉ qua `Set-Cookie`, không trả token trong JSON. Thiếu hoặc rỗng tên đăng nhập thì trả 422 và ghi audit `auth.login.failure` (`invalid_request`), không còn lỗi 500. |
 | `POST` | `/api/auth/logout` | Public auth route; yêu cầu phiên hợp lệ và CSRF | Thu hồi session phía server và xóa cookie; không nhận session token trong body. |
 | `POST` | `/api/user/auth/register` | Public + rate limit | Người học tự tạo tài khoản và đăng nhập ngay, không cần admin duyệt hoặc mã mời. Mật khẩu được băm Argon2id; không trả hash/session token. |
 | `POST` | `/api/user/auth/login` | Public + rate limit | Thông báo lỗi chung, cookie HttpOnly và CSRF token riêng; không trả session token. |
@@ -57,9 +57,9 @@ từ việc ẩn nút hoặc đường dẫn trong giao diện.
 | `GET` | `/api/library` | Admin session | Có job, trạng thái, URL nguồn, filename và thông tin quản lý; chỉ hiển thị cho admin. Loại đường dẫn filesystem, exception/stack trace và chuỗi lỗi thô. |
 | `POST` | `/api/jobs/{job_id}/retry` | Admin session + CSRF | Chỉ trả ID/trạng thái tác vụ mới; không trả nguồn hoặc đường dẫn trên đĩa. |
 | `DELETE` | `/api/jobs/{job_id}` | Admin session + CSRF | Kết quả xóa tối thiểu; không phản chiếu `_source` hoặc path. |
-| `DELETE` | `/api/videos/{video_id}` | Admin session + CSRF | Kết quả xóa tối thiểu; thông báo lỗi không chứa path hoặc stack trace. |
-| `DELETE` | `/api/documents/{document_id}` | Admin session + CSRF | Kết quả xóa tối thiểu; thông báo lỗi không chứa path hoặc stack trace. |
-| `POST` | `/api/reload` | Admin session + CSRF | Trả trạng thái đã làm sạch; chi tiết lỗi kỹ thuật chỉ ở log/admin diagnostic an toàn. |
+| `DELETE` | `/api/videos/{video_id}` | Admin session + CSRF | Kết quả xóa tối thiểu; thông báo lỗi không chứa path hoặc stack trace. `reload_warning` là `null` khi đã nạp lại chỉ mục, hoặc câu cảnh báo khi đã xoá mà chưa nạp được chỉ mục mới. |
+| `DELETE` | `/api/documents/{document_id}` | Admin session + CSRF | Kết quả xóa tối thiểu; thông báo lỗi không chứa path hoặc stack trace. `reload_warning` như route xoá video. |
+| `POST` | `/api/reload` | Admin session + CSRF | Trả trạng thái đã làm sạch; chi tiết lỗi kỹ thuật chỉ ở log/admin diagnostic an toàn. Nạp lỗi thì trả 500 (service cũ, nếu có, vẫn chạy) và audit `index.reload` ghi `error`. |
 | `GET` | `/api/admin/status` *(mới)* | Admin session | Trạng thái đầy đủ cho dashboard: `ready`, phase, GPU busy, `gpu_waiting` (số câu hỏi và số bước job đang xếp hàng chờ khoá GPU), số lượng nội dung, index và Ollama. Không trả stack trace, path hoặc exception thô. |
 | `GET` | `/api/eval/questions` | Admin session | Bộ câu hỏi và nguồn tham chiếu; chỉ dành cho admin. |
 | `GET` | `/api/eval/results` | Admin session | Kết quả và cấu hình evaluation; chỉ dành cho admin. |
@@ -82,6 +82,10 @@ từ việc ẩn nút hoặc đường dẫn trong giao diện.
   giữ response public tối thiểu trong khi vẫn đáp ứng dashboard quản trị.
 - `/api/admin/ask` là route thử hỏi của quản trị; nó không mở rộng quyền của
   endpoint public `/api/ask`.
+- Middleware `UploadBodyLimitMiddleware` giới hạn body của mọi route không phải upload ở
+  `limits.max_json_body_bytes` (1 MiB) trước khi request tới route; vượt thì trả 413, kể cả
+  body không có `Content-Length`. Ba route upload (`/api/ingest`, `/api/documents`,
+  `/api/eval/questions/import`) giữ giới hạn theo vai và chỉ chúng mới tra phiên ở middleware.
 - Danh tính khách (cookie `vskr_guest`) hết hạn phía server sau 30 ngày kể từ lần cookie được đặt lại gần nhất; chỉ các route đặt cookie (`GET`/`POST /api/projects`, `POST /api/ingest`, `POST /api/documents`) gia hạn, route chỉ đọc thì không (SECURITY-REVIEW #2).
 - Truy xuất luôn áp dụng visibility ở server, kể cả khi có `project_id` hoặc
   danh sách nguồn được yêu cầu. Thiếu `visibility` được xem là `private`;

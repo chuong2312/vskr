@@ -1,16 +1,53 @@
 # Trạng thái dự án (cập nhật 2026-12-18)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-18): tóm tắt tổng quan có cấu trúc + tóm tắt cả video qua Gemini, nhánh `feat/structured-overview-gemini` (worktree `.agents/worktrees/structured-overview-gemini`, kế hoạch `docs/plans/01-structured-overview-gemini.md`). Chưa push, chưa mở PR.**
+**Việc hiện tại (2026-12-18, tối): đưa các nhánh còn lại lên PR, nâng thư viện, dọn repo.** Kế hoạch `docs/plans/04-merge-upgrade-cleanup-2026-12-18.md` (ở PR #106). Chủ dự án duyệt: "Oke bạn tự chia công việc và tự làm đến hết công việc này đi nhá, đừng hỏi mình". Agent không tự gộp PR (bộ phân loại an toàn chặn; `AGENTS.md` §3.6), nên 3 PR dưới đây chờ chủ dự án gộp **theo đúng thứ tự**. #107 và #106 xây trên #105, nên gộp #105 trước thì không có xung đột.
+1. **#105** `docs/pipeline-api-contract`: `AGENTS.md`, `GEMINI.md`, `.agents/rules/`, `.agents/hooks.json`, `docs/PIPELINE.md`, `docs/API_CONTRACT.md`, `docs/plans/_TEMPLATE.md`, `scripts/verify_edit.py` (Antigravity viết 2026-12-18). Review độc lập tìm 4 chỗ cần sửa (luật `innerHTML` trái code thật, thiếu giới hạn body 1 MiB của #104, trỏ tới file bị `.gitignore` chặn) và vài chỗ nhỏ; đã sửa. CI xanh.
+2. **#107** `feat/structured-overview-gemini`: tóm tắt tổng quan có cấu trúc + Gemini Overview (khối bên dưới); đã gộp `main` vào nhánh.
+3. **#106** `chore/libs-2026-12-18`: `yt-dlp` 2026.12.12, `yt-dlp-ejs` 0.9.0, `av` 18.1.1; file khoá khớp `.venv` (thêm `pydantic` 2.14.3, `pydantic-core` 2.50.4, `pycryptodomex` 3.24.2, `threadpoolctl` 3.8.0). `.venv` trên máy đã cài các bản này.
+   - Lấy metadata (không tải) video công khai `OUlLQK_gN8k` qua đường code `pipeline/ingest.py` được 49 định dạng; bản cũ hỏng ở bước giải thử thách JS (ghi nhận 2026-12-14).
+   - `faster_whisper.audio.decode_audio` chạy được qua `av` 18.1.1. Chưa chạy ASR thật trên GPU.
+- `~/vskr` đã chuyển về `main`, giữ 3 cờ T2 chưa commit. Sau khi gộp 3 PR: `git pull --ff-only --autostash` rồi khởi động lại `vskr serve`.
+- Dọn repo: xoá 61 worktree (43 cái trong thư mục tạm của các phiên cũ), 68 nhánh cục bộ và 53 nhánh trên GitHub. Mỗi mục đều đã kiểm: không có file chưa commit, nội dung đã nằm trong `main` (là tổ tiên, hoặc `git cherry` toàn dấu `-`). Danh sách ref kèm SHA trước khi dọn lưu ngoài repo ở `~/vskr-handoff/refs-before-cleanup-2026-12-18.txt`. Giữ lại vì còn commit riêng hoặc file làm dở: `chore/codebase-cleanup`, `docs/sync-rounds-1-2-3`, `feat/answer-verify`, `feat/contextual-hyde`, `feat/prompt-grounding`, `worktree-agent-a58f73e1b9188b379` (kiểm chi tiết, kết quả âm), `feat/overview-summary-tree` và `fix/term-questions` (có thay đổi chưa commit), `feat/senocr-eval` (2 file chưa commit), và worktree Antigravity của Gemini.
+- **Còn chờ chủ dự án:**
+  - kế hoạch 02 (Gemini đọc trọn bài; cần gọi Gemini thật);
+  - SECURITY-REVIEW #7 (người học nạp URL không qua cổng tường lửa): cần quyết định; #8, #9 chưa kiểm chứng tác động;
+  - các mục dễ bảo trì #16–#25 của báo cáo rà soát;
+  - `chore/codebase-cleanup` (98 file, chưa review, trái DECISIONS 2026-11-20);
+  - T5–T8 bên dưới;
+  - `python-multipart` 0.0.37 (đợi vài ngày).
+
+**Tóm tắt tổng quan có cấu trúc + tóm tắt cả video qua Gemini (PR #107, nhánh `feat/structured-overview-gemini`, kế hoạch `docs/plans/01-structured-overview-gemini.md`).**
 - **Bước 1–3 (Gemini trên Antigravity làm, hết quota ở bước 4):**
-  - `36af95e`: `qa._escape_prompt_text` escape `&`, `<`, `>` nhưng giữ `'`/`"` (hết `&#x27;`/`&quot;` trong câu SQL/code gửi LLM); `build_time_note(..., overview=True)` yêu cầu bản tóm tắt Markdown (mở đầu, các phần `###`, thuật ngữ/lệnh, trích dẫn `[1]`, `[2]` riêng lẻ); `time_range.MAP_SYSTEM_PROMPT` ưu tiên chữ trên màn hình khi lời giảng nhận dạng sai âm, `PROMPT_VERSION` 1 → 2; thêm `time_range.group_overview_hits`.
-  - `ee0ed61`: test cho bước 1. `423c6ff`: `router.CANONICAL_OVERVIEW_QUESTION`, `router.overview_allowed`, `ask_gemini(note=, max_output_tokens=)`; cờ mới `gemini.overview: false`, `overview_roles`, `overview_max_sources: 24`, `overview_max_output_tokens: 4096`.
+  - `b85d7a5`: `qa._escape_prompt_text` escape `&`, `<`, `>` nhưng giữ `'`/`"` (hết `&#x27;`/`&quot;` trong câu SQL/code gửi LLM); `build_time_note(..., overview=True)` yêu cầu bản tóm tắt Markdown (mở đầu, các phần `###`, thuật ngữ/lệnh, trích dẫn `[1]`, `[2]` riêng lẻ); `time_range.MAP_SYSTEM_PROMPT` ưu tiên chữ trên màn hình khi lời giảng nhận dạng sai âm, `PROMPT_VERSION` 1 → 2; thêm `time_range.group_overview_hits`.
+  - `f08fa29`: test cho bước 1. `019bcd5`: `router.CANONICAL_OVERVIEW_QUESTION`, `router.overview_allowed`, `ask_gemini(note=, max_output_tokens=)`; cờ mới `gemini.overview: false`, `overview_roles`, `overview_max_sources: 24`, `overview_max_output_tokens: 4096`.
 - **Bước 4–5 (Claude làm tiếp 2026-12-18):**
-  - `6430f8a`: `Service._overview_by_gemini` — câu tổng quan trên video mà mọi đoạn qua `visibility.shareable_outside` thì gom đoạn, hỏi Gemini một lần bằng câu hỏi chuẩn (không gửi chữ người hỏi gõ), chạy trước khi chặn `time_max_windows` và không giữ khoá GPU; cờ tắt/không công khai/hết lượt/lỗi thì quay về map-reduce local (đường local cũng nhận ghi chú có cấu trúc).
-  - `785f753`: sửa dữ liệu giả của test bộ đệm đĩa (`tests/test_service_time.py`): cụm đổi transcript dài 14 ký tự thay vì 13 như comment ghi; prompt map dài hơn làm lộ lỗi này.
-  - `a85d49c`: test service + router cho đường Gemini Overview.
+  - `15fab59`: `Service._overview_by_gemini` — câu tổng quan trên video mà mọi đoạn qua `visibility.shareable_outside` thì gom đoạn, hỏi Gemini một lần bằng câu hỏi chuẩn (không gửi chữ người hỏi gõ), chạy trước khi chặn `time_max_windows` và không giữ khoá GPU; cờ tắt/không công khai/hết lượt/lỗi thì quay về map-reduce local (đường local cũng nhận ghi chú có cấu trúc).
+  - `cd0e444`: sửa dữ liệu giả của test bộ đệm đĩa (`tests/test_service_time.py`): cụm đổi transcript dài 14 ký tự thay vì 13 như comment ghi; prompt map dài hơn làm lộ lỗi này.
+  - `7b5da12`: test service + router cho đường Gemini Overview.
+- **Review độc lập (agent khác, 2026-12-18):** không có lỗi chặn gộp. Thử 3 đột biến (bỏ kiểm `shareable_outside`, trả lại `quote=True`, bỏ kiểm vai trò) thì test bắt cả 3. Không có XSS: đổi escape chỉ ở prompt gửi LLM, còn web người học hiển thị bằng `textContent`, trang admin qua `esc()`.
+  - Đã sửa theo review: `71979cb` cho `gemini.overview_roles` mặc định `[admin, user]` (bỏ `guest`, khớp luật "khách không kích hoạt Gemini"; muốn cho khách thì thêm `guest`); `70b0580` cập nhật kế hoạch 01 và thêm bản nháp kế hoạch 02.
+  - Rủi ro còn lại (cờ đang tắt nên chưa ảnh hưởng): khi Gemini trả lời thì không áp giới hạn `time_max_windows`; phản hồi bị cắt (`MAX_TOKENS`) không vào cache nên mỗi lần hỏi lại tốn 1 lượt `daily_budget`; Gemini lỗi chậm thì phải chờ tới `gemini.timeout_s` rồi mới chạy local; chưa có test cho trường hợp Gemini trả `truncated`/`no_citation` trên đường tổng quan.
+- **Kiểm chứng:** bộ test đầy đủ trên nhánh đã gộp `main` (code `main` + #105 + nhánh này, thư viện mới của #106 trong `.venv`): `Ran 1175 tests ... OK` (`main` có 1160 test; nhánh thêm 15); 7 lệnh kiểm JS xanh.
 - **Chưa đo thực nghiệm** (chưa chấm mù chất lượng tóm tắt, chưa gọi Gemini thật); cờ `gemini.overview` vẫn tắt. `PROMPT_VERSION` 2 làm các bản tóm tắt lá cũ trong `summary_cache.sqlite3` được tạo lại ở lần hỏi map-reduce kế tiếp; chỉ mục không đổi.
 - **Lưu ý trước khi bật cờ:** `gemini.num_ctx: 32768` (~65k ký tự) nên video dài bị `qa._pack_extract` rút gọn từng phần gộp, trong khi ghi chú gửi Gemini nói các nguồn là toàn bộ bài giảng — cần đo trên video dài nhất.
+
+**Việc trước (2026-12-18, chiều): rà soát toàn dự án và sửa các lỗi đã kiểm chứng.** Nhánh `fix/review-bugs-2026-12-18` (tách từ `main` `6eab410`), PR #104 đã gộp (2026-12-18). Ba worktree/nhánh agent đã xoá sau khi gộp bằng cherry-pick (chủ dự án duyệt). Kế hoạch: `docs/plans/03-review-bugfixes-2026-12-18.md`. Chủ dự án duyệt: "Chia agent ra mà tự làm tự test, làm mấy cái bạn phát hiện lỗi trước, rồi dừng lại."
+- Ba agent sửa song song trong ba worktree (`fix/index-reload`, `fix/ingest-private-login`, `fix/request-limits`), rồi gộp bằng cherry-pick. Mỗi lỗi có test hồi quy, đã thấy fail trên code cũ trước khi sửa.
+- **Đã sửa:**
+  - Nạp lại chỉ mục bị lỗi không còn báo thành công: job nạp chuyển sang lỗi; route xoá trả `reload_warning`; `POST /api/reload` trả 500 và audit ghi `error` (`api/handlers/runtime.py`, `jobs.py`, `library.py`, `api/admin.py`).
+  - Server khởi động thì tự khôi phục `index/` nếu tiến trình chết giữa hai lần thay thư mục chỉ mục (`jobs._recover_index_dir`, gọi trong `restore_jobs`).
+  - Nội dung của người học/khách ghi `private` kèm chủ ngay lần ghi `meta.json` đầu tiên (`pipeline/ingest.py`, `pipeline/documents.py`).
+  - Đăng nhập admin thiếu tên đăng nhập trả 422 thay vì 500.
+  - Giới hạn body 1 MiB cho mọi route không phải upload (khoá mới `limits.max_json_body_bytes`); middleware chỉ tra phiên cho ba route upload.
+  - DB tài khoản chỉ chạy khối tạo bảng/migration một lần (`PRAGMA user_version`); `last_seen` của phiên người học ghi tối đa 60 giây một lần.
+  - CI kiểm cú pháp đủ 7 file JS (trước đó chỉ `web/admin/admin.js`).
+- **Kiểm chứng:** bộ test đầy đủ `Ran 1160 tests ... OK` (`main` có 1129 test; thêm 31 test mới), 7 lệnh kiểm JS xanh. Chưa đo tốc độ trước–sau của thay đổi middleware/DB; chưa chạy thử trên server thật.
+- **Chưa làm (chờ chủ dự án):**
+  - Nâng `yt-dlp` 2026.12.12 + `yt-dlp-ejs` 0.9.0 + `av` 18.1.1: làm ở PR #106 (2026-12-18, tối).
+  - SECURITY-REVIEW #7 (người học nạp URL không qua cổng tường lửa): cần chủ dự án quyết.
+  - SECURITY-REVIEW #8, #9: chưa kiểm chứng tác động.
+  - Các mục dễ bảo trì của báo cáo rà soát (luật chủ sở hữu bị chép nhiều nơi, code chết, số mặc định cài cứng trong code, `Service.ask` quá dài).
 
 **Việc trước (2026-12-15 → 2026-12-16): đã gộp xong loạt PR #92–#101 vào `main` (`b658988`); chuyển sang danh sách việc tồn đọng T2–T8.**
 - **Đã gộp (2026-12-14 → 2026-12-15):**
@@ -28,7 +65,7 @@
   - **T1 (hoàn tất ở PR tài liệu này):** cập nhật `docs/STATUS.md` và thêm 3 quyết định (#99, #100, #101) vào `docs/DECISIONS.md`.
   - **T2 (chủ dự án tự quyết):** cân nhắc bật `embedding.cache: true`, `retrieval.overview_route: true` và `retrieval.time_summary_disk_cache: true` trong `configs/models.yaml` rồi tự khởi động lại `vskr serve`.
   - **T3 (4c) — đã bỏ (2026-12-18, chủ dự án quyết định):** không tóm tắt sẵn cả video lúc nạp (bước nạp đã nặng GPU, đổi prompt tóm tắt thì bản làm sẵn hỏng). Lần hỏi tóm tắt sau dùng bộ đệm đĩa (`retrieval.time_summary_disk_cache`); video dài công khai có thể đi đường Gemini Overview (cờ `gemini.overview`, nhánh `feat/structured-overview-gemini`), video riêng tư vẫn giới hạn `time_max_windows`.
-  - **T4 (4d):** nút "Tóm tắt video" ở khung video người học và gắn `intent: "overview"` cho 3 gợi ý chào mừng (`web/user/index.html:122`) khi đang chọn đúng 1 video; ẩn nút khi tắt cờ; tăng đồng bộ phiên bản PWA (`v38 → v39`, `chat-shell-r21 → r22` ở `sw.js`, `index.html`, `tests/web/test_user_bundle.py`).
+  - **T4 (4d) — xong ở #103 (gộp 2026-12-17):** nút "Tóm tắt video" ở khung video người học và gắn `intent: "overview"` cho 3 gợi ý chào mừng (`web/user/index.html:122`) khi đang chọn đúng 1 video; ẩn nút khi tắt cờ; tăng đồng bộ phiên bản PWA (`v38 → v39`, `chat-shell-r21 → r22` ở `sw.js`, `index.html`, `tests/web/test_user_bundle.py`).
   - **T5 (5d):** hiện `gpu_waiting` trên trang admin (`web/admin/admin.js`); đổi 503 ở trang người học sang trạng thái "Đang chờ máy xử lý video…" và tự thử lại 1 lần theo `Retry-After`; đo trên server tạm cổng 8001 (bản sao dữ liệu + 1 video thử) để chọn `limits.ask_gpu_wait_s` (10 / 30 / 60 s).
   - **T6 (5c):** bước ASR nhường khoá GPU giữa các đoạn 900 s khi có câu hỏi đang chờ — **phải đo VRAM trước** (`large-v3-turbo` fp16 + `qwen3.5:9b` trên 8 GB VRAM) và đo thời gian nạp lại Whisper nếu phải giải phóng; chỉ làm sau khi có số đo. (T6b để sau: chạy ASR trong tiến trình con qua `pipeline.steps.run_step`.)
   - **T7:** giảm lỗi bịa trong tóm tắt clip ngắn (`upload-00c2aee8ca28`, 89 s, đi đường 1 phần nguyên văn: ~10/15 bản tóm tắt tự thêm lý do video hẹn nói ở phần 2). Phải đo đồng thời tỷ lệ bịa và tỷ lệ từ chối (5 câu × 3 lượt, chấm mù; tránh lặp lại việc làm tăng từ chối ở DECISIONS 2026-12-07).

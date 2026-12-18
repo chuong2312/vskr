@@ -209,8 +209,12 @@ def delete_document(document_id: str):
 def reload_index():
     """Nạp lại chỉ mục từ đĩa (sau khi chạy ``vskr index``) mà không cần khởi động lại server."""
     result = handlers.runtime.reload_index()
-    audit.write_event("index.reload", result="success" if result.get("ready") else "error")
-    return result
+    if result.pop("reload_ok"):
+        audit.write_event("index.reload", result="success")
+        return result
+    audit.write_event("index.reload", result="error")
+    raise HTTPException(500, "Chưa nạp lại được chỉ mục; hệ thống vẫn dùng bản cũ (nếu có). "
+                             "Xem lỗi trong trạng thái admin và nhật ký máy chủ.")
 
 
 @router.get("/api/admin/status")

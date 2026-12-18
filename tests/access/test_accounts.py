@@ -312,6 +312,7 @@ class TestLearnerAccounts(unittest.TestCase):
             db = sqlite3.connect(path)
             db.execute("PRAGMA foreign_keys=OFF")
             db.execute("ALTER TABLE conversation_turns DROP COLUMN notice")
+            db.execute("PRAGMA user_version = 0")  # DB cũ chưa có số phiên bản lược đồ
             db.commit()
             columns = {row[1] for row in db.execute("PRAGMA table_info(conversation_turns)")}
             db.close()

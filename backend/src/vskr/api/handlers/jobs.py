@@ -115,12 +115,39 @@ def _update_job(job_id, **changes):
             job_store.save_job(_jobs[job_id])
 
 
+def _recover_index_dir():
+    """Khôi phục thư mục chỉ mục sau khi tiến trình chết giữa hai lệnh ``os.replace`` trong ``_rebuild_index``.
+
+    Chạy dưới ``_index_build_lock``. Thiếu ``index/`` mà còn ``.index.backup-*`` thì đổi tên bản mới nhất (theo
+    mtime) về lại; xoá ``.index.staging-*`` còn sót; đã có ``index/`` thì xoá các ``.index.backup-*`` cũ.
+    """
+    idir = index_dir(load_config())
+    parent = idir.parent
+    if not parent.is_dir():
+        return
+    with _index_build_lock:
+        backups = sorted(parent.glob(f".{idir.name}.backup-*"), key=lambda path: path.stat().st_mtime, reverse=True)
+        if not idir.exists() and backups:
+            os.replace(backups[0], idir)
+            logging.warning("Thiếu thư mục chỉ mục (server tắt giữa lúc thay); đã khôi phục từ %s", backups[0].name)
+            backups = backups[1:]
+        if idir.exists():
+            for backup in backups:
+                shutil.rmtree(backup, ignore_errors=True)
+        for staging in parent.glob(f".{idir.name}.staging-*"):
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def restore_jobs():
     """Nạp job từ DB vào RAM khi server khởi động; job đang chờ/chạy thành lỗi để người dùng bấm Thử lại.
 
     Trước khi nạp, xoá bản ghi job đã xong cũ hơn ``jobs.keep_done_days`` ngày (``null`` là giữ hết), để danh
     sách job không dài mãi. Job lỗi luôn được giữ.
     """
+    try:
+        _recover_index_dir()
+    except Exception:  # lỗi khôi phục không được làm server không khởi động được
+        logging.exception("Không khôi phục được thư mục chỉ mục; bỏ qua")
     try:
         keep_days = load_config()["jobs"]["keep_done_days"]
     except KeyError:
@@ -163,7 +190,10 @@ def _process_ingest_job(job_id, source):
             _update_job(job_id, status="running", phase="document", message="Đang đọc và chia mục tài liệu…")
             from ...pipeline.documents import ingest_document
 
-            meta = ingest_document(source["path"], cfg, document_id=source["document_id"])
+            meta = ingest_document(
+                source["path"], cfg, document_id=source["document_id"],
+                owner_id=source.get("owner_id"), project_id=source.get("project_id"),
+            )
             if source.get("owner_id"):
                 meta["owner_id"] = source["owner_id"]
                 meta["visibility"] = "private"  # nội dung mới của người học/khách: chỉ chủ sở hữu thấy tới khi admin duyệt
@@ -174,9 +204,15 @@ def _process_ingest_job(job_id, source):
         else:
             _update_job(job_id, status="running", phase="ingest", message="Đang tải/đọc video và tách audio…")
             if source["kind"] == "url":
-                meta = ingest(source["url"], cfg, with_video=True, video_id=source.get("video_id"))
+                meta = ingest(
+                    source["url"], cfg, with_video=True, video_id=source.get("video_id"),
+                    owner_id=source.get("owner_id"), project_id=source.get("project_id"),
+                )
             else:
-                meta = ingest_file(source["path"], cfg, source["video_id"], title=source["title"])
+                meta = ingest_file(
+                    source["path"], cfg, source["video_id"], title=source["title"],
+                    owner_id=source.get("owner_id"), project_id=source.get("project_id"),
+                )
             video_id = meta["video_id"]
             if source.get("owner_id"):
                 meta["owner_id"] = source["owner_id"]
@@ -218,9 +254,21 @@ def _process_ingest_job(job_id, source):
         if context_warning:
             warnings.append(context_warning)
         _update_job(job_id, phase="reload", message="Đang nạp lại chỉ mục…")
-        _init_service(force=True)
-        if state["service"] is None:
-            raise RuntimeError(state["error"] or "Không nạp được chỉ mục mới.")
+        if not _init_service(force=True):
+            # Chỉ mục mới đã dựng xong trên đĩa nhưng chưa nạp được (service cũ, nếu có, vẫn đang chạy).
+            reload_error = state["error"] or "Không nạp được chỉ mục mới."
+            logging.error("Job %s: chỉ mục đã dựng nhưng chưa nạp được: %s", job_id, reload_error)
+            _update_job(
+                job_id,
+                status="error",
+                phase="error",
+                message=("Chỉ mục trên đĩa đã dựng xong nhưng chưa nạp được: "
+                         f"{_safe_diagnostic(reload_error)}. Admin hãy sửa lỗi rồi khởi động lại server để nạp chỉ mục mới."),
+                _error="IndexReloadError",
+                _error_detail=_safe_diagnostic(reload_error),
+            )
+            audit.write_event("ingest.complete", target_id=job_id, kind=source["kind"], result="error")
+            return
         message = "Nội dung đã sẵn sàng để hỏi đáp."
         if warnings:
             message += " " + " ".join(warnings)

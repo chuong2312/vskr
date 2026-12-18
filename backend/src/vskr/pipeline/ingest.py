@@ -51,8 +51,21 @@ def _extract_audio(src, vdir):
     return audio_path
 
 
-def ingest_file(path, cfg, video_id, title=None):
-    """Đăng ký video người dùng tải lên, tách audio 16 kHz mono và ghi ``meta.json``."""
+def _apply_owner(meta, owner_id, project_id):
+    """Gắn chủ sở hữu vào meta ngay trước lần ghi đầu: có chủ thì ``private``, không chủ giữ ``public`` (admin/CLI)."""
+    if owner_id:
+        meta["owner_id"] = owner_id
+        meta["visibility"] = "private"
+    if project_id:
+        meta["project_id"] = project_id
+    return meta
+
+
+def ingest_file(path, cfg, video_id, title=None, *, owner_id=None, project_id=None):
+    """Đăng ký video người dùng tải lên, tách audio 16 kHz mono và ghi ``meta.json``.
+
+    Có ``owner_id`` thì meta ghi ngay ``private`` kèm chủ (và ``project_id`` nếu có), không để khe ``public``.
+    """
     src = Path(path)
     if not src.is_file():
         raise FileNotFoundError(f"Không tìm thấy file video: {src}")
@@ -72,6 +85,7 @@ def ingest_file(path, cfg, video_id, title=None):
         "source_file": src.name,
         "visibility": "public",
     }
+    _apply_owner(meta, owner_id, project_id)
     write_json(vdir / "meta.json", meta)
     return meta
 
@@ -125,11 +139,11 @@ def explain_download_error(exc):
     return None
 
 
-def ingest(url, cfg, with_video=False, video_id=None):
+def ingest(url, cfg, with_video=False, video_id=None, *, owner_id=None, project_id=None):
     """Tải audio (thêm video nếu ``with_video``) từ URL qua bộ tải yt-dlp an toàn, rồi tách audio 16 kHz mono.
 
     Từ chối livestream, video không rõ thời lượng hoặc dài quá ``ingest.max_duration_s``. Ghi và trả
-    về metadata của video (``meta.json``).
+    về metadata của video (``meta.json``). Có ``owner_id`` thì meta ghi ngay ``private`` kèm chủ.
     """
     import yt_dlp
     from .safe_ytdlp import make_safe_youtube_dl
@@ -178,5 +192,6 @@ def ingest(url, cfg, with_video=False, video_id=None):
         "source_file": src.name,
         "visibility": "public",
     }
+    _apply_owner(meta, owner_id, project_id)
     write_json(vdir / "meta.json", meta)
     return meta

@@ -279,6 +279,7 @@ class TestIngestJobOrder(unittest.TestCase):
 
         def fake_init_service(force=False):
             handlers.runtime.state["service"] = object()
+            return True
 
         meta = {"video_id": "vid1", "title": "Bài 1", "has_video_file": has_video}
         source = {"kind": "file", "path": str(Path(temp_dir) / "up.mp4"), "video_id": "vid1", "title": "Bài 1"}
@@ -564,6 +565,7 @@ class TestIngestSlideSteps(unittest.TestCase):
             def fake_init_service(force=False):
                 calls.append(("reload",))
                 handlers.runtime.state["service"] = object()
+                return True
 
             meta = {"video_id": "vid1", "title": "Bài 1", "has_video_file": True}
             source = {"kind": "file", "path": str(Path(temp_dir) / "up.mp4"), "video_id": "vid1", "title": "Bài 1"}

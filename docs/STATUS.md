@@ -73,6 +73,10 @@
   - **T5 (5d):** hiện `gpu_waiting` trên trang admin (`web/admin/admin.js`); đổi 503 ở trang người học sang trạng thái "Đang chờ máy xử lý video…" và tự thử lại 1 lần theo `Retry-After`; đo trên server tạm cổng 8001 (bản sao dữ liệu + 1 video thử) để chọn `limits.ask_gpu_wait_s` (10 / 30 / 60 s).
   - **T6 (5c):** bước ASR nhường khoá GPU giữa các đoạn 900 s khi có câu hỏi đang chờ — **phải đo VRAM trước** (`large-v3-turbo` fp16 + `qwen3.5:9b` trên 8 GB VRAM) và đo thời gian nạp lại Whisper nếu phải giải phóng; chỉ làm sau khi có số đo. (T6b để sau: chạy ASR trong tiến trình con qua `pipeline.steps.run_step`.)
   - **T7:** giảm lỗi bịa trong tóm tắt clip ngắn (`upload-00c2aee8ca28`, 89 s, đi đường 1 phần nguyên văn: ~10/15 bản tóm tắt tự thêm lý do video hẹn nói ở phần 2). Phải đo đồng thời tỷ lệ bịa và tỷ lệ từ chối (5 câu × 3 lượt, chấm mù; tránh lặp lại việc làm tăng từ chối ở DECISIONS 2026-12-07).
+    - **Đo 2026-12-19** (kế hoạch `docs/plans/06-t7-clip-overview-faithful-2026-12-18.md`; chấm mù Opus + Sonnet cùng vòng, kappa 0,93):
+      - Trên `main` sau #107, clip đi đường tóm tắt (gemma) rồi qwen trả lời. Vẫn có 8/15 câu tự gắn lý do cho lệnh cấm comment, 0 câu từ chối.
+      - Bước kiểm bản nháp (CoVe rút gọn, cờ `retrieval.overview_verify`) chỉ đưa số câu có ý bịa từ 8,5 xuống 8,0/15, trong khi luật đặt trước cần giảm ≥ 5. Vì vậy **không gộp code**; code cất ở tag `archive/fix/t7-clip-overview`.
+      - T7 còn mở. Hướng tiếp: mô hình mạnh hơn (kế hoạch 02, cần cho phép gọi Gemini thật) hoặc một luật prompt hẹp có đo tỷ lệ từ chối.
   - **T8 (tuỳ chọn):** cải thiện nhận diện câu tổng quan (còn sót câu không dấu viết tắt như "tom tat bai postgre 1h30 nay dum", "vid nay day j z ae"; nhận nhầm "tổng quan về tablespace là gì"). Chỉ chỉnh khi đã soạn **bộ held-out mới** do agent độc lập viết (bộ 86 câu cũ đã dùng 3 lần).
 
 **Việc trước (2026-12-14, phiên chiều): làm lại giao diện theo bản demo xanh trời–trắng và chặt quy tắc riêng tư (chủ dự án duyệt kế hoạch: "Bạn cứ làm giống với bản demo là được").** Kế hoạch gồm A1–A4 (giao diện) và B1–B5 (quyền xem, duyệt). Mỗi PR có một agent độc lập review; tác giả không tự review.

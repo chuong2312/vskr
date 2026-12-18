@@ -8,6 +8,7 @@ import struct
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -146,6 +147,26 @@ class TestDocumentLimits(unittest.TestCase):
         with self.assertRaises(DocumentLimitError) as raised:
             _extract(path, _limits())
         self.assertIn("khai sai kích thước", str(raised.exception))
+
+    def test_docx_member_that_cannot_be_read_is_reported_as_broken(self):
+        """Thành phần mã hoá, nén kiểu lạ hay dữ liệu nén hỏng: người dùng thấy lời nhắc tệp hỏng, không phải câu
+        lỗi chung."""
+        path = _make_docx(self.root / "khong-doc-duoc.docx")
+        for error in (RuntimeError("password required"), NotImplementedError("compression"), zlib.error("bad")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(zipfile.ZipFile, "open", side_effect=error):
+                    with self.assertRaises(DocumentLimitError) as raised:
+                        _check_docx(path, _limits())
+                self.assertIn("mật khẩu", str(raised.exception))
+
+    def test_password_protected_word_file_gets_a_hint(self):
+        """Word lưu tệp có mật khẩu dạng OLE chứ không phải ZIP: zipfile báo BadZipFile, người dùng được nhắc bỏ
+        mật khẩu."""
+        path = self.root / "co-mat-khau.docx"
+        path.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 512)
+        with self.assertRaises(DocumentLimitError) as raised:
+            _extract(path, _limits())
+        self.assertIn("mật khẩu", str(raised.exception))
 
     def test_streamed_read_stops_at_the_cap_even_if_the_stream_ignores_the_header(self):
         """Lớp chặn thứ hai: kể cả khi thư viện ZIP trả nhiều byte hơn khai báo, vòng đọc dừng ngay khi vượt."""

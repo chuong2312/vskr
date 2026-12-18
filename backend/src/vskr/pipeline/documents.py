@@ -6,6 +6,7 @@ Mỗi tài liệu nằm trong ``<data_dir>/documents/<id>/`` kèm ``meta.json``;
 import re
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 
 from ..config import data_dir
@@ -66,9 +67,12 @@ def _check_docx(path, limits):
                         total += len(block)
                         if member > max_member or total > max_total:
                             raise DocumentLimitError(too_big)
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError) as exc:
+    # Ngoài tệp không phải ZIP (Word lưu tệp có mật khẩu dạng OLE) còn có: thành phần mã hoá (RuntimeError), nén
+    # kiểu lạ (NotImplementedError), dữ liệu nén hỏng (zlib.error); người dùng đều tự sửa được bằng cách lưu lại.
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, RuntimeError, NotImplementedError, zlib.error) as exc:
         raise DocumentLimitError(
-            "Tệp DOCX bị hỏng hoặc khai sai kích thước bên trong; hãy mở bằng Word rồi lưu lại."
+            "Tệp DOCX bị hỏng, có đặt mật khẩu hoặc khai sai kích thước bên trong; hãy mở bằng Word "
+            "(bỏ mật khẩu nếu có) rồi lưu lại."
         ) from exc
 
 

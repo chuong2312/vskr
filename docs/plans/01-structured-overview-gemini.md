@@ -14,7 +14,7 @@
 - `backend/src/vskr/time_range.py` — đồng bộ escape `quote=False`, cập nhật quy tắc chuẩn hoá thuật ngữ theo chữ màn hình ở `MAP_SYSTEM_PROMPT` + tăng `PROMPT_VERSION = 2`, thêm `group_overview_hits` gom các đoạn cả video thành tối đa `max_sources` phần liền nhau.
 - `backend/src/vskr/llm/router.py` — hỗ trợ `note` và `max_output_tokens` trong `ask_gemini`, thêm `CANONICAL_OVERVIEW_QUESTION` và `overview_allowed(cfg, *, role)`.
 - `backend/src/vskr/service.py` — truyền `overview=overview` vào `build_time_note` / `_answer_by_summaries`; thêm `_overview_by_gemini` chạy trước khi giữ khoá GPU / chặn `time_max_windows` đối với video công khai, tự fallback về local khi không đủ điều kiện hoặc lỗi.
-- `configs/models.yaml` — thêm các khóa cấu hình dưới `gemini`: `overview: false`, `overview_roles: [admin, user, guest]`, `overview_max_sources: 24`, `overview_max_output_tokens: 4096`.
+- `configs/models.yaml` — thêm các khóa cấu hình dưới `gemini`: `overview: false`, `overview_roles: [admin, user]`, `overview_max_sources: 24`, `overview_max_output_tokens: 4096`. Mặc định `overview_roles` bỏ `guest` theo review độc lập 2026-12-18, cho khớp luật "khách không kích hoạt Gemini" trong khối `gemini`.
 - `tests/test_qa.py` — kiểm thử giữ nguyên dấu `'`, `"` không sinh `&#x27;` nhưng vẫn chặn `</source>`, và kiểm thử `build_time_note(..., overview=True)`.
 - `tests/test_time_range.py` — kiểm thử `PROMPT_VERSION = 2`, escape `quote=False` trong map/merge, và `group_overview_hits`.
 - `tests/test_service_time.py` — (bổ sung 18-12-2026, chủ dự án duyệt) sửa dữ liệu giả của test bộ đệm đĩa: cụm từ đổi transcript phải cùng độ dài thật (13 ký tự) để giữ ranh giới cửa sổ khi prompt map dài hơn.
@@ -57,7 +57,7 @@
 ### Bước 3: Mở rộng `llm/router.py` và cấu hình `configs/models.yaml` cho tóm tắt Gemini
 - **File cần sửa:** `backend/src/vskr/llm/router.py`, `configs/models.yaml`
 - **Thay đổi dự kiến:**
-  - Khai báo `gemini.overview: false`, `gemini.overview_roles: [admin, user, guest]`, `gemini.overview_max_sources: 24`, `gemini.overview_max_output_tokens: 4096` trong `configs/models.yaml`.
+  - Khai báo `gemini.overview: false`, `gemini.overview_roles: [admin, user]`, `gemini.overview_max_sources: 24`, `gemini.overview_max_output_tokens: 4096` trong `configs/models.yaml`.
   - Trong `router.py`: thêm `CANONICAL_OVERVIEW_QUESTION`, `overview_allowed(cfg, *, role)` và cho phép `ask_gemini` nhận `note=None`, `max_output_tokens=None` (ghi đè bản sao `cfg["gemini"]` khi gọi `gemini.generate`).
 - **Lệnh verify của bước:**
   `python3 scripts/verify_edit.py backend/src/vskr/llm/router.py && VSKR_COOKIE_SECURE=false PYTHONPATH=backend/src ~/vskr/.venv/bin/python -m unittest tests/test_gemini.py tests/test_gemini_router.py`

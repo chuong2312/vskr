@@ -20,7 +20,9 @@ htmlcov/
 .env
 .env.*
 !.env.example
-.agents/
+.agents/*
+!.agents/hooks.json
+!.agents/rules/
 .aws/
 .codex/
 .DS_Store
@@ -29,3 +31,8 @@ Thumbs.db
 *:Zone.Identifier
 # Cài đặt Claude Code trên máy (có thể chứa thông tin riêng) và worktree tạm của agent
 .claude/
+# Added by code-review-graph
+.code-review-graph/
+.mcp.json
+# Ghi chú chuyển phiên cục bộ (có thể chứa đường dẫn máy)
+.ai/

@@ -1,0 +1,16 @@
+{
+  "verify-after-edit": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../scripts/verify_edit.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

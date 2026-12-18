@@ -274,7 +274,7 @@ class Service:
         """
         return {**self.cfg["llm"], "request_num_ctx": int(self.cfg["retrieval"]["time_map_num_ctx"])}
 
-    def _answer_by_summaries(self, question, video_id, windows, start, end, code_ranges):
+    def _answer_by_summaries(self, question, video_id, windows, start, end, code_ranges, *, overview=False):
         """Map (tóm tắt từng phần), gộp tầng nếu cần, rồi reduce (một lần ``answer_question``). Gọi khi đang giữ khoá GPU.
 
         Map và gộp tầng dùng ``retrieval.time_map_model``, reduce dùng ``llm.model``.
@@ -294,7 +294,7 @@ class Service:
         if not summaries:
             logging.warning("Mọi phần của khoảng %s–%s trả về bản tóm tắt rỗng, quay về cách sample", start, end)
             return [], None, timing, []
-        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
+        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty, overview=overview)
         # Gộp tầng và trả lời chỉ đọc bản tóm tắt (văn xuôi, đo 3,3–3,8 ký tự/token) nên tính ngân sách theo
         # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx) để ít phải gộp tầng (đo 2026-12-05: 13 bản vừa luôn,
         # 16 bản còn gộp một tầng thay vì hai).
@@ -302,7 +302,7 @@ class Service:
         summaries = time_range.merge_until_fit(question, summaries, {**answer_lcfg, "model": map_lcfg["model"]}, rcfg,
                                                self.summary_cache, stats, note)
         # Gộp tầng có thể làm thêm nhóm rỗng, nên dựng lại ghi chú trước lần trả lời cuối.
-        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty)
+        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty, overview=overview)
         hits = time_range.summaries_to_hits(video_id, summaries)
         t = time.time()
         res = answer_question(question, hits, answer_lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
@@ -367,6 +367,51 @@ class Service:
         if g_res is None:
             return res, hits, info
         return g_res, public, info
+
+    def _overview_by_gemini(self, retriever, video_id, start, end, ranges, allowed_sources, role):
+        """Tổng hợp tóm tắt cả video qua Gemini một lần (không giữ khoá GPU local), chỉ khi ``gemini.overview`` bật và
+        toàn bộ đoạn của video đạt ``visibility.shareable_outside``.
+
+        Gửi câu hỏi chuẩn ``router.CANONICAL_OVERVIEW_QUESTION`` thay cho chữ người hỏi gõ để không gửi văn bản người
+        dùng ra ngoài máy và mọi lần tóm tắt cùng một video trúng chung cache đĩa. Trả ``(res, hits, info)``; ``res`` là
+        ``None`` khi tắt cờ, video chưa công khai hoặc Gemini lỗi/hết lượt (bên gọi tự quay về đường local).
+        """
+        if not router.overview_allowed(self.cfg, role=role):
+            return None, None, None
+        found = retriever.range_chunks(video_id, start, end, allowed_sources=allowed_sources)
+        if not found:
+            return None, None, None
+        info = {"reason": "overview"}
+        if not all(shareable_outside(self._source_metadata(hit["chunk"])) for hit in found):
+            info["status"] = "not_public"
+            return None, None, info
+        gcfg = self.cfg["gemini"]
+        grouped_hits = time_range.group_overview_hits(found, int(gcfg["overview_max_sources"]))
+        overview_note = build_time_note(start, end, ranges, complete=True, overview=True)
+        try:
+            g_res, g_info = router.ask_gemini(
+                self.cfg,
+                router.CANONICAL_OVERVIEW_QUESTION,
+                grouped_hits,
+                term_weights=retriever.index.bm25.idf,
+                note=overview_note,
+                max_output_tokens=int(gcfg["overview_max_output_tokens"]),
+            )
+        except gemini.QuotaExceeded as exc:
+            info.update(status="quota", error=str(exc))
+            return None, None, info
+        except gemini.GeminiError as exc:
+            logging.warning("Gemini tóm tắt video lỗi, quay về local: %s", exc)
+            info.update(status="error", error=str(exc))
+            return None, None, info
+        except Exception as exc:
+            logging.exception("Tổng hợp tổng quan qua Gemini lỗi, quay về local")
+            info.update(status="error", error=type(exc).__name__)
+            return None, None, info
+        info.update(g_info)
+        if g_res is None:
+            return None, None, info
+        return g_res, grouped_hits, info
 
     def ask(self, question, mode=None, llm_lock=None, lock_timeout=10, owner_id=None,
             shared_only=False, allowed_sources=None, project_id=None, admin=False,
@@ -455,10 +500,16 @@ class Service:
                 # Hỏi trên cả thư viện hoặc cả dự án (không chọn đúng một nguồn): cần chọn một video.
                 return self._overview_need_video(mode, t0, route_timing)
             # Chọn đúng một tài liệu: giữ tìm kiếm thường.
+        role = "admin" if admin else ("guest" if guest else "user")
         note = None
         answer_lcfg = self.cfg["llm"]
         plan = None
         hyde_s = None
+        answered_by = "local"
+        gemini_info = None
+        gemini_s = None
+        res = None
+        gemini_spent = 0.0
         if window is None:
             search_kwargs = {}
             use_hyde = self.cfg["retrieval"].get("hyde", False) if hyde is None else hyde
@@ -473,61 +524,71 @@ class Service:
             if end is not None:
                 ranges = code_screen_ranges(self.cfg, time_video_id, start, end,
                                             int(self.cfg["retrieval"]["time_max_code_ranges"]))
-            plan = self._plan_range(time_video_id, start, end, allowed_sources)
-            if plan is not None and len(plan) > self._max_windows(guest):
-                return self._range_too_long(window, len(plan), mode, t0, guest=guest, overview=overview,
-                                       route_timing=route_timing)
-            if plan is not None and len(plan) == 1:
-                # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
-                complete_note = build_time_note(start, end, ranges, complete=True)
-                if time_range.chunks_fit(question, plan[0].chunks, int(self.cfg["llm"]["num_ctx"]), complete_note):
-                    hits = time_range.chunks_to_hits(plan[0].chunks)
-                    note = complete_note
-                    answer_lcfg = self._range_llm_cfg()
-                    plan = None
-            if plan is not None:
-                hits = []
-            elif note is None:
-                hits = retriever.search_time(rank_query, time_video_id, start, end, allowed_sources=allowed_sources)
-                nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
-                note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
+            if overview:
+                t_g0 = time.time()
+                res, hits, gemini_info = self._overview_by_gemini(
+                    retriever, time_video_id, start, end, ranges, allowed_sources, role
+                )
+                if gemini_info is not None:
+                    gemini_spent = time.time() - t_g0
+                    gemini_s = round(gemini_spent, 2)
+                if res is not None:
+                    answered_by = "gemini"
+            if res is None:
+                plan = self._plan_range(time_video_id, start, end, allowed_sources)
+                if plan is not None and len(plan) > self._max_windows(guest):
+                    return self._range_too_long(window, len(plan), mode, t0, guest=guest, overview=overview,
+                                           route_timing=route_timing)
+                if plan is not None and len(plan) == 1:
+                    # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
+                    complete_note = build_time_note(start, end, ranges, complete=True, overview=overview)
+                    if time_range.chunks_fit(question, plan[0].chunks, int(self.cfg["llm"]["num_ctx"]), complete_note):
+                        hits = time_range.chunks_to_hits(plan[0].chunks)
+                        note = complete_note
+                        answer_lcfg = self._range_llm_cfg()
+                        plan = None
+                if plan is not None:
+                    hits = []
+                elif note is None:
+                    hits = retriever.search_time(rank_query, time_video_id, start, end, allowed_sources=allowed_sources)
+                    nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
+                    note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby, overview=overview)
         t1 = time.time()
-        # Một lần lấy khoá GPU bao cả map lẫn reduce, để câu hỏi khác không chen giữa các lần gọi LLM.
-        if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
-            raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")
         extra_timing = {}
         leaf_summaries = []
-        try:
-            res = None
-            if plan is not None:
-                hits, res, extra_timing, leaf_summaries = self._answer_by_summaries(
-                    question, time_video_id, plan, start, end, ranges
-                )
+        if res is None:
+            # Một lần lấy khoá GPU bao cả map lẫn reduce, để câu hỏi khác không chen giữa các lần gọi LLM.
+            if llm_lock is not None and not llm_lock.acquire(timeout=lock_timeout):
+                raise ModelBusyError("Shared GPU slot did not become available before the request deadline.")
+            try:
+                if plan is not None:
+                    hits, res, extra_timing, leaf_summaries = self._answer_by_summaries(
+                        question, time_video_id, plan, start, end, ranges, overview=overview
+                    )
+                    if res is None:
+                        leaf_summaries = []
+                        # Mọi phần tóm tắt rỗng: dùng cách sample thay vì báo "không có trong nguồn".
+                        hits = retriever.search_time(rank_query, time_video_id, start, end,
+                                                     allowed_sources=allowed_sources)
+                        nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
+                        note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby, overview=overview)
+                        answer_lcfg = self._range_llm_cfg()  # cùng cửa sổ với map để Ollama không nạp lại model
+                        extra_timing["fallback"] = "sample"
                 if res is None:
-                    leaf_summaries = []
-                    # Mọi phần tóm tắt rỗng: dùng cách sample thay vì báo "không có trong nguồn".
-                    hits = retriever.search_time(rank_query, time_video_id, start, end,
-                                                 allowed_sources=allowed_sources)
-                    nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
-                    note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby)
-                    answer_lcfg = self._range_llm_cfg()  # cùng cửa sổ với map để Ollama không nạp lại model
-                    extra_timing["fallback"] = "sample"
-            if res is None:
-                # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
-                res = answer_question(question, hits, answer_lcfg, term_weights=retriever.index.bm25.idf,
-                                      note=note)
-        finally:
-            if llm_lock is not None:
-                llm_lock.release()
+                    # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
+                    res = answer_question(question, hits, answer_lcfg, term_weights=retriever.index.bm25.idf,
+                                          note=note)
+            finally:
+                if llm_lock is not None:
+                    llm_lock.release()
         t2 = time.time()
-        answered_by = "local"
-        gemini_info = None
-        if plan is None and note is None:
-            role = "admin" if admin else ("guest" if guest else "user")
+        if plan is None and note is None and not overview:
             reason = router.escalation_reason(self.cfg, res, hits, role=role, deep=deep)
             if reason:
+                t_g0 = time.time()
                 res, hits, gemini_info = self._ask_gemini(question, res, hits, reason,
                                                           term_weights=retriever.index.bm25.idf)
+                gemini_s = round(time.time() - t_g0, 2)
                 if gemini_info.get("status") == "answered":
                     answered_by = "gemini"
         t3 = time.time()
@@ -594,13 +655,13 @@ class Service:
             "matched_concepts": sorted({term for hit in hits for term in hit.get("matched_concepts", [])}),
             "mode": mode or self.cfg["retrieval"].get("mode", "hybrid"),
             "time_window": None if window is None else {"start": window[0], "end": window[1]},
-            "timing": {"retrieve_s": round(t1 - t0, 3), "llm_s": round(t2 - t1, 2), **extra_timing,
-                       **({"route": "overview"} if overview else {}), **route_timing},
+            "timing": {"retrieve_s": round(max(0.0, (t1 - t0) - gemini_spent), 3), "llm_s": round(t2 - t1, 2),
+                       **extra_timing, **({"route": "overview"} if overview else {}), **route_timing},
             "answered_by": answered_by,
         }
         if gemini_info is not None:
             payload["gemini"] = gemini_info
-            payload["timing"]["gemini_s"] = round(t3 - t2, 2)
+            payload["timing"]["gemini_s"] = gemini_s if gemini_s is not None else round(t3 - t2, 2)
         if hyde_s is not None:
             payload["timing"]["hyde_s"] = hyde_s
         if part_summaries:

@@ -378,7 +378,10 @@ class TestOverviewMapReduce(unittest.TestCase):
         cls.cfg["retrieval"]["rerank"]["enabled"] = False
         cls.cfg["retrieval"]["time_range_mode"] = "map_reduce"
         cls.cfg["retrieval"]["time_max_windows"] = 40
-        cls.cfg["retrieval"]["time_answer_budget_ctx"] = cls.SMALL_CTX
+        # Ghi chú tổng quan có cấu trúc (qa.build_time_note(..., overview=True)) dài hơn ghi chú khoảng thường nên ngân
+        # sách trả lời cần rộng hơn SMALL_CTX một chút để mọi bản tóm tắt vừa một lần reduce, không phải gộp tầng.
+        cls.ANSWER_CTX = 2400
+        cls.cfg["retrieval"]["time_answer_budget_ctx"] = cls.ANSWER_CTX
         cls.cfg["llm"]["num_ctx"] = cls.SMALL_CTX
         cls.cfg["retrieval"]["overview_route"] = True
         for vid, extra in (("pub", {"visibility": "public"}), ("priv", {"owner_id": "bob", "visibility": "private"})):

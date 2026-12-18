@@ -163,7 +163,10 @@ def _process_ingest_job(job_id, source):
             _update_job(job_id, status="running", phase="document", message="Đang đọc và chia mục tài liệu…")
             from ...pipeline.documents import ingest_document
 
-            meta = ingest_document(source["path"], cfg, document_id=source["document_id"])
+            meta = ingest_document(
+                source["path"], cfg, document_id=source["document_id"],
+                owner_id=source.get("owner_id"), project_id=source.get("project_id"),
+            )
             if source.get("owner_id"):
                 meta["owner_id"] = source["owner_id"]
                 meta["visibility"] = "private"  # nội dung mới của người học/khách: chỉ chủ sở hữu thấy tới khi admin duyệt
@@ -174,9 +177,15 @@ def _process_ingest_job(job_id, source):
         else:
             _update_job(job_id, status="running", phase="ingest", message="Đang tải/đọc video và tách audio…")
             if source["kind"] == "url":
-                meta = ingest(source["url"], cfg, with_video=True, video_id=source.get("video_id"))
+                meta = ingest(
+                    source["url"], cfg, with_video=True, video_id=source.get("video_id"),
+                    owner_id=source.get("owner_id"), project_id=source.get("project_id"),
+                )
             else:
-                meta = ingest_file(source["path"], cfg, source["video_id"], title=source["title"])
+                meta = ingest_file(
+                    source["path"], cfg, source["video_id"], title=source["title"],
+                    owner_id=source.get("owner_id"), project_id=source.get("project_id"),
+                )
             video_id = meta["video_id"]
             if source.get("owner_id"):
                 meta["owner_id"] = source["owner_id"]

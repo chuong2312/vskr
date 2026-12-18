@@ -35,8 +35,11 @@ def _extract(path):
     raise ValueError("Định dạng tài liệu chưa hỗ trợ. Dùng TXT, Markdown, PDF hoặc DOCX.")
 
 
-def ingest_document(path, cfg, document_id=None):
-    """Lưu tài liệu (tải lên hoặc file trên máy), tách thành các mục và trả về metadata của nó."""
+def ingest_document(path, cfg, document_id=None, *, owner_id=None, project_id=None):
+    """Lưu tài liệu (tải lên hoặc file trên máy), tách thành các mục và trả về metadata của nó.
+
+    Có ``owner_id`` thì meta ghi ngay ``private`` kèm chủ (và ``project_id`` nếu có); không có thì ``public``.
+    """
     source = Path(path)
     if not source.is_file():
         raise FileNotFoundError(f"Không tìm thấy tài liệu: {source}")
@@ -69,9 +72,13 @@ def ingest_document(path, cfg, document_id=None):
          "text": section, "source_types": ["doc"]}
         for i, section in enumerate(sections)
     ]
-    write_json(root / "meta.json", {
-        "document_id": doc_id, "title": title, "filename": source.name, "visibility": "public",
-    })
+    meta = {"document_id": doc_id, "title": title, "filename": source.name, "visibility": "public"}
+    if owner_id:
+        meta["owner_id"] = owner_id
+        meta["visibility"] = "private"
+    if project_id:
+        meta["project_id"] = project_id
+    write_json(root / "meta.json", meta)
     write_json(root / "sections.json", {"chunks": chunks})
     return read_json(root / "meta.json")
 

@@ -7,7 +7,8 @@ globs: "web/**/*.{js,html,css},tests/web/**/*.cjs"
 
 ## Kiến trúc & Bảo mật DOM
 - Toàn bộ giao diện viết bằng Vanilla HTML/CSS/JS thuần, không có bước build và không thêm bundler hay `package.json`.
-- Cấm dùng `innerHTML` (kể cả khi hiển thị phản hồi, nội dung kiểm duyệt hoặc dữ liệu từ API); tạo phần tử bằng DOM API (`document.createElement`, `textContent`) và giữ CSP an toàn.
+- Trang người học (`web/user/`): tạo phần tử bằng DOM API (`document.createElement`, `textContent`); chỉ gán `innerHTML` cho SVG tĩnh khai báo sẵn trong `web/user/app.js`, không bao giờ cho dữ liệu từ API hoặc người dùng. Giữ CSP an toàn.
+- Trang quản trị (`web/admin/admin.js`) đang dựng bằng template `innerHTML`: mọi giá trị động bắt buộc đi qua `esc()`; đã có test chặn hồi quy (`tests/web/test_admin_feedback_escape.py`, `tests/web/test_admin_moderation_render.py`). Không viết lại sang DOM API khi chưa có kế hoạch được duyệt.
 - Mọi xử lý/kiểm tra URL phía quản trị phải đi qua `web/admin/url-safety.js` và giữ xanh kiểm thử `node tests/web/test_admin_url_safety.cjs`.
 
 ## Đồng bộ Cache UI người học

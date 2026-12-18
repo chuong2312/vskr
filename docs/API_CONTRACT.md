@@ -4,7 +4,7 @@ Tóm tắt toàn bộ endpoint FastAPI, cơ chế phân quyền 3 vai trò và l
 
 ## 1. Kiến trúc ứng dụng & Middleware (`backend/src/vskr/api/__init__.py`)
 - Tắt hoàn toàn tài liệu tự sinh (`/docs`, `/redoc`, `/openapi.json`).
-- **UploadBodyLimitMiddleware (ASGI thuần):** Chặn dung lượng body theo vai trò trước khi Starlette ghi file tạm (`/api/ingest`, `/api/documents`, `/api/eval/questions/import` — vượt ngưỡng trả `413`).
+- **UploadBodyLimitMiddleware (ASGI thuần):** Chặn dung lượng body theo vai trò trước khi Starlette ghi file tạm (`/api/ingest`, `/api/documents`, `/api/eval/questions/import` — vượt ngưỡng trả `413`). Mọi route còn lại (JSON như `/api/ask`, lưu câu hỏi đánh giá) bị chặn ở `limits.max_json_body_bytes` (1 MiB), vượt thì `413`.
 - **SecurityHeadersMiddleware (ASGI thuần):** Gắn `Content-Security-Policy` (chặn inline script, chỉ cho phép YouTube/self), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Cache-Control: no-store` cho `/api/*` và `/admin*`, `X-Robots-Tag: noindex, nofollow` cho `/admin*`.
 
 ## 2. Cơ chế 3 vai trò & Quyền truy cập
@@ -29,6 +29,6 @@ Tóm tắt toàn bộ endpoint FastAPI, cơ chế phân quyền 3 vai trò và l
 
 ## 5. Luồng gọi API bên Frontend (Vanilla JS, không build step)
 - **Lớp dùng chung (`web/shared/api.js`):** Export `request(path, options)` và `ApiError(message, status, retryAfter)`. Mọi gọi dùng `credentials: "same-origin"`, tự gắn `X-CSRF-Token` từ `sessionStorage["vskr-user-csrf"]` cho method ghi, và lấy `body.detail` tiếng Việt khi lỗi HTTP.
-- **App người học (`web/user/app.js`, `web/user/login.js`):** Khởi động gọi `/api/user/me`, `/api/auth/me`, `/api/projects`, `/api/catalog`, `/api/status`, `/api/conversations`; hỏi đáp qua `/api/ask` (kèm `intent: "overview"` cho nút Tóm tắt video); quản lý nạp & đề xuất công khai qua `/api/ingest`, `/api/documents`, `/api/my/jobs`, `/api/my/content/{kind}/{id}/visibility`, `/api/feedback`, `/api/videos/{id}/outline`. Không dùng `innerHTML`; mọi sửa đổi giao diện phải tăng đồng bộ shell version (`chat-shell-r*` / `vskr-user-shell-v*`).
+- **App người học (`web/user/app.js`, `web/user/login.js`):** Khởi động gọi `/api/user/me`, `/api/auth/me`, `/api/projects`, `/api/catalog`, `/api/status`, `/api/conversations`; hỏi đáp qua `/api/ask` (kèm `intent: "overview"` cho nút Tóm tắt video); quản lý nạp & đề xuất công khai qua `/api/ingest`, `/api/documents`, `/api/my/jobs`, `/api/my/content/{kind}/{id}/visibility`, `/api/feedback`, `/api/videos/{id}/outline`. Nội dung từ server luôn gán bằng `textContent`/DOM API; `innerHTML` chỉ dùng cho biểu tượng SVG tĩnh do chính mã giao diện định nghĩa; mọi sửa đổi giao diện phải tăng đồng bộ shell version (`chat-shell-r*` / `vskr-user-shell-v*`).
 - **Trang quản trị (`web/admin/admin.js`, `web/admin/login-assets/login.js`):** Đăng nhập qua `/api/auth/login`; gọi `/api/admin/status`, `/api/library`, `/api/admin/jobs`, `/api/admin/content`, `/api/admin/users`, `/api/admin/ask`, `/api/eval/*`, `/api/audit`, `/api/videos/{id}/{file,outline}`, `/api/documents/{id}/sections/{n}`.
 

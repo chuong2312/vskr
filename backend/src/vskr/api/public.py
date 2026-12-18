@@ -735,6 +735,10 @@ def auth_login(request: Request, payload: LoginRequest):
     if not auth._same_origin(request):
         audit.write_event("auth.login.failure", result="origin_rejected")
         raise HTTPException(403, "Yêu cầu đăng nhập không hợp lệ.")
+    username = (payload.username or "").strip()
+    if not username:
+        audit.write_event("auth.login.failure", result="invalid_request")
+        raise HTTPException(422, "Hãy nhập tên đăng nhập quản trị.")
     try:
         created = auth.login(request, payload.username, payload.password)
     except HTTPException as exc:

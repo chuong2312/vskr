@@ -1,7 +1,18 @@
-# Trạng thái dự án (cập nhật 2026-12-16)
+# Trạng thái dự án (cập nhật 2026-12-18)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-15 → 2026-12-16): đã gộp xong loạt PR #92–#101 vào `main` (`b658988`); chuyển sang danh sách việc tồn đọng T2–T8.**
+**Việc hiện tại (2026-12-18): tóm tắt tổng quan có cấu trúc + tóm tắt cả video qua Gemini, nhánh `feat/structured-overview-gemini` (worktree `.agents/worktrees/structured-overview-gemini`, kế hoạch `docs/plans/01-structured-overview-gemini.md`). Chưa push, chưa mở PR.**
+- **Bước 1–3 (Gemini trên Antigravity làm, hết quota ở bước 4):**
+  - `36af95e`: `qa._escape_prompt_text` escape `&`, `<`, `>` nhưng giữ `'`/`"` (hết `&#x27;`/`&quot;` trong câu SQL/code gửi LLM); `build_time_note(..., overview=True)` yêu cầu bản tóm tắt Markdown (mở đầu, các phần `###`, thuật ngữ/lệnh, trích dẫn `[1]`, `[2]` riêng lẻ); `time_range.MAP_SYSTEM_PROMPT` ưu tiên chữ trên màn hình khi lời giảng nhận dạng sai âm, `PROMPT_VERSION` 1 → 2; thêm `time_range.group_overview_hits`.
+  - `ee0ed61`: test cho bước 1. `423c6ff`: `router.CANONICAL_OVERVIEW_QUESTION`, `router.overview_allowed`, `ask_gemini(note=, max_output_tokens=)`; cờ mới `gemini.overview: false`, `overview_roles`, `overview_max_sources: 24`, `overview_max_output_tokens: 4096`.
+- **Bước 4–5 (Claude làm tiếp 2026-12-18):**
+  - `6430f8a`: `Service._overview_by_gemini` — câu tổng quan trên video mà mọi đoạn qua `visibility.shareable_outside` thì gom đoạn, hỏi Gemini một lần bằng câu hỏi chuẩn (không gửi chữ người hỏi gõ), chạy trước khi chặn `time_max_windows` và không giữ khoá GPU; cờ tắt/không công khai/hết lượt/lỗi thì quay về map-reduce local (đường local cũng nhận ghi chú có cấu trúc).
+  - `785f753`: sửa dữ liệu giả của test bộ đệm đĩa (`tests/test_service_time.py`): cụm đổi transcript dài 14 ký tự thay vì 13 như comment ghi; prompt map dài hơn làm lộ lỗi này.
+  - `a85d49c`: test service + router cho đường Gemini Overview.
+- **Chưa đo thực nghiệm** (chưa chấm mù chất lượng tóm tắt, chưa gọi Gemini thật); cờ `gemini.overview` vẫn tắt. `PROMPT_VERSION` 2 làm các bản tóm tắt lá cũ trong `summary_cache.sqlite3` được tạo lại ở lần hỏi map-reduce kế tiếp; chỉ mục không đổi.
+- **Lưu ý trước khi bật cờ:** `gemini.num_ctx: 32768` (~65k ký tự) nên video dài bị `qa._pack_extract` rút gọn từng phần gộp, trong khi ghi chú gửi Gemini nói các nguồn là toàn bộ bài giảng — cần đo trên video dài nhất.
+
+**Việc trước (2026-12-15 → 2026-12-16): đã gộp xong loạt PR #92–#101 vào `main` (`b658988`); chuyển sang danh sách việc tồn đọng T2–T8.**
 - **Đã gộp (2026-12-14 → 2026-12-15):**
   - `#92`–`#95`: hoàn tất gói giao diện xanh trời–trắng và kiểm duyệt/thư viện (xem mục "Việc trước (2026-12-14, phiên chiều)" bên dưới).
   - `#96`: yt-dlp dùng `node`/`deno` (`ingest.js_runtimes: [deno, node]`, `remote_components = []`), giải thích tiếng Việt khi YouTube chặn tải; PWA v38/r21.

@@ -96,10 +96,11 @@ def _release_service(service):
 def _init_service(*, force=False):
     """Nạp chỉ mục và mô hình nhúng thành service dùng chung.
 
-    Gọi lại được: sau khi chạy ``vskr index``, nút tải lại chỉ mục trong trang admin nạp bản mới mà
-    không cần khởi động lại server. Lỗi được ghi vào ``state["error"]``; trong 30 giây sau một lần
-    lỗi sẽ không thử lại, trừ khi ``force``. Trả ``True`` khi đã thay service mới, ``False`` khi không nạp được
-    (service cũ nếu có vẫn chạy) hoặc đang trong 30 giây chờ thử lại.
+    Gọi lại được: sau khi chạy ``vskr index``, route admin ``POST /api/reload`` nạp bản mới mà không cần
+    khởi động lại server (giao diện admin hiện chưa có nút cho route này). Lỗi được ghi vào
+    ``state["error"]``; trong 30 giây sau một lần lỗi sẽ không thử lại, trừ khi ``force``. Trả ``True`` khi
+    đã thay service mới, ``False`` khi không nạp được (service cũ nếu có vẫn chạy) hoặc đang trong 30 giây
+    chờ thử lại.
     """
     with _lock:
         if (not force and state["service"] is None and state.get("failed_at", 0)

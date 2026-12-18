@@ -57,7 +57,7 @@ class TestCallersHandleFailure(unittest.TestCase):
             jobs._process_ingest_job(job_id, source)
             job = dict(runtime._jobs[job_id])
         self.assertEqual(job["status"], "error")
-        self.assertIn("Tải lại chỉ mục", job["message"])
+        self.assertIn("khởi động lại server", job["message"])
         self.assertNotIn("sẵn sàng để hỏi đáp", job["message"])
         self.assertEqual(audit_event.call_args.kwargs.get("result"), "error")
 

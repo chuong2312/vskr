@@ -136,7 +136,7 @@ def _rebuild_or_clear():
     if _init_service(force=True):
         return None
     logging.error("Đã xoá nội dung nhưng chưa nạp lại được chỉ mục: %s", state["error"])
-    return "Đã xoá, nhưng chưa nạp lại được chỉ mục mới; hãy bấm \"Tải lại chỉ mục\" và xem nhật ký máy chủ."
+    return "Đã xoá, nhưng chưa nạp lại được chỉ mục mới; admin hãy xem nhật ký máy chủ, sửa lỗi rồi khởi động lại server."
 
 
 def _invalidate_video_summaries(cfg, video_id: str) -> None:

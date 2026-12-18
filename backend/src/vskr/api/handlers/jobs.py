@@ -263,7 +263,7 @@ def _process_ingest_job(job_id, source):
                 status="error",
                 phase="error",
                 message=("Chỉ mục trên đĩa đã dựng xong nhưng chưa nạp được: "
-                         f"{_safe_diagnostic(reload_error)}. Admin hãy bấm \"Tải lại chỉ mục\" sau khi sửa lỗi."),
+                         f"{_safe_diagnostic(reload_error)}. Admin hãy sửa lỗi rồi khởi động lại server để nạp chỉ mục mới."),
                 _error="IndexReloadError",
                 _error_detail=_safe_diagnostic(reload_error),
             )

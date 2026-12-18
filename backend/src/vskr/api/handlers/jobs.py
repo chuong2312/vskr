@@ -115,12 +115,39 @@ def _update_job(job_id, **changes):
             job_store.save_job(_jobs[job_id])
 
 
+def _recover_index_dir():
+    """Khôi phục thư mục chỉ mục sau khi tiến trình chết giữa hai lệnh ``os.replace`` trong ``_rebuild_index``.
+
+    Chạy dưới ``_index_build_lock``. Thiếu ``index/`` mà còn ``.index.backup-*`` thì đổi tên bản mới nhất (theo
+    mtime) về lại; xoá ``.index.staging-*`` còn sót; đã có ``index/`` thì xoá các ``.index.backup-*`` cũ.
+    """
+    idir = index_dir(load_config())
+    parent = idir.parent
+    if not parent.is_dir():
+        return
+    with _index_build_lock:
+        backups = sorted(parent.glob(f".{idir.name}.backup-*"), key=lambda path: path.stat().st_mtime, reverse=True)
+        if not idir.exists() and backups:
+            os.replace(backups[0], idir)
+            logging.warning("Thiếu thư mục chỉ mục (server tắt giữa lúc thay); đã khôi phục từ %s", backups[0].name)
+            backups = backups[1:]
+        if idir.exists():
+            for backup in backups:
+                shutil.rmtree(backup, ignore_errors=True)
+        for staging in parent.glob(f".{idir.name}.staging-*"):
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def restore_jobs():
     """Nạp job từ DB vào RAM khi server khởi động; job đang chờ/chạy thành lỗi để người dùng bấm Thử lại.
 
     Trước khi nạp, xoá bản ghi job đã xong cũ hơn ``jobs.keep_done_days`` ngày (``null`` là giữ hết), để danh
     sách job không dài mãi. Job lỗi luôn được giữ.
     """
+    try:
+        _recover_index_dir()
+    except Exception:  # lỗi khôi phục không được làm server không khởi động được
+        logging.exception("Không khôi phục được thư mục chỉ mục; bỏ qua")
     try:
         keep_days = load_config()["jobs"]["keep_done_days"]
     except KeyError:

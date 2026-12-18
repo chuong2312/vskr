@@ -19,7 +19,7 @@ lại với code ngày 2026-11-20. Cột "Vị trí" ghi tên hàm thay cho số
 | 3 | 🟡 MEDIUM | `retrieval/index.py` (`build`), `api/handlers/jobs.py` (`_rebuild_index`) | **Còn mở (thiết kế).** Mỗi lần dựng lại chỉ mục, toàn bộ đoạn được nhúng lại. Đo thật ngày 2026-11-20: 196 đoạn nhúng trong 15 giây trên CPU (E5-small). Ổn ở quy mô hiện tại; kho lớn hơn sẽ cần nhúng tăng dần. | 8/10 |
 | 4 | 🟡 MEDIUM | `api/handlers/ask.py` (`limits.ask_gpu_wait_s`, `ask`, `gpu_lock.py`), `service.py` (`Service.ask`) | **Thiết kế có chủ đích.** Câu hỏi chờ khe GPU dùng chung tối đa `limits.ask_gpu_wait_s` (10 giây) rồi trả 503 kèm `Retry-After`; khoá có ưu tiên (câu hỏi xếp trước bước job đang chờ) nhưng không chiếm quyền bước đang chạy. Có test mô phỏng khoá bị giữ; chưa đo khi ASR/OCR thật đang chạy. | 8/10 |
 | 5 | ⚪ LOW | `configs/models.yaml` (`retrieval.min_vector_score: null`), `scripts/eval/calibrate_retrieval_threshold.py` | **Còn mở.** Ngưỡng từ chối câu hỏi chưa bật. Đã có 36 câu hỏi đã duyệt trong `data/eval/questions.jsonl`, nên chạy được script hiệu chỉnh cho phía có đáp án; vẫn thiếu câu hỏi không có đáp án để đo tỉ lệ nhận nhầm. | 9/10 |
-| 6 | ⚪ LOW | repo | **Phần chính đã xử lý:** `vskr-ui-redesign.zip` và `:Zone.Identifier` đã gỡ khỏi repo (PR #6). Còn lại: chưa có CI (GitHub Actions) tự chạy test. | 10/10 |
+| 6 | 🟢 ĐÃ XỬ LÝ | repo, `.github/workflows/tests.yml` | `vskr-ui-redesign.zip` và `:Zone.Identifier` đã gỡ khỏi repo (PR #6). CI GitHub Actions chạy toàn bộ test Python và test Node mỗi lần push hoặc mở PR; từ 2026-12-18 kiểm cú pháp đủ 7 file JS (trước đó chỉ `web/admin/admin.js`). | 10/10 |
 
 ### Đã xử lý thêm sau đợt review
 

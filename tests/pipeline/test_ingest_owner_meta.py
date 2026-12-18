@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from vskr.config import load_config
 from vskr.pipeline import ingest as ingest_mod
 from vskr.pipeline.documents import ingest_document
 
@@ -78,7 +79,8 @@ class TestIngestUrlOwnerMeta(unittest.TestCase):
 class TestIngestDocumentOwnerMeta(unittest.TestCase):
     def _run(self, **kwargs):
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = {"paths": {"data_dir": tmp}}
+            cfg = {"paths": {"data_dir": tmp},
+                   "ingest": {"document_limits": load_config()["ingest"]["document_limits"]}}
             src = Path(tmp) / "a.md"
             src.write_text("Đoạn một.\n\nĐoạn hai.", encoding="utf-8")
             ingest_document(src, cfg, document_id="doc1", **kwargs)

@@ -13,6 +13,16 @@ ingest:
   # yt-dlp chạy node với --permission. Để [] là tắt hết (kể cả deno). Không bao giờ cho yt-dlp tải mã JavaScript
   # từ GitHub/npm (remote_components).
   js_runtimes: [deno, node]
+  # Giới hạn khi ĐỌC tài liệu tải lên (SECURITY-REVIEW #8): chặn "bom giải nén" (DOCX là tệp ZIP, header có thể
+  # khai sai kích thước) và PDF khổng lồ làm hết RAM của tiến trình đang giữ model. Đặt rộng để không chặn tài liệu
+  # bài giảng bình thường (slide vài trăm trang, giáo trình ~1000 trang, DOCX nhiều ảnh dưới hạn mức tải lên 100 MB);
+  # các số này chưa đo trên file thật. Vượt thì job báo lý do cho người dùng (tách nhỏ tài liệu).
+  document_limits:
+    max_pages: 2000                  # PDF: số trang tối đa (giáo trình dày ~1000 trang)
+    max_text_chars: 10000000         # mọi định dạng: tổng ký tự chữ trích ra (~3000 trang chữ dày; dừng đọc sớm khi vượt)
+    docx_max_entries: 5000           # DOCX: số thành phần trong tệp ZIP (tài liệu thường vài chục đến vài trăm)
+    docx_max_member_bytes: 67108864  # DOCX: 64 MiB sau giải nén cho một thành phần (ảnh lớn nhất, document.xml)
+    docx_max_total_bytes: 268435456  # DOCX: 256 MiB sau giải nén cả tệp (~2,5 lần hạn mức tải lên 100 MB của người học)
 
 limits:
   guest:

@@ -1,7 +1,7 @@
 # Trạng thái dự án (cập nhật 2026-12-18)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-18): rà soát toàn dự án và sửa các lỗi đã kiểm chứng.** Nhánh `fix/review-bugs-2026-12-18` (tách từ `main` `6eab410`, chưa push, chưa mở PR). Kế hoạch: `docs/plans/03-review-bugfixes-2026-12-18.md`. Chủ dự án duyệt: "Chia agent ra mà tự làm tự test, làm mấy cái bạn phát hiện lỗi trước, rồi dừng lại."
+**Việc hiện tại (2026-12-18): rà soát toàn dự án và sửa các lỗi đã kiểm chứng.** Nhánh `fix/review-bugs-2026-12-18` (tách từ `main` `6eab410`), PR #104 chờ chủ dự án gộp; CI xanh. Ba worktree/nhánh agent đã xoá sau khi gộp bằng cherry-pick (chủ dự án duyệt). Kế hoạch: `docs/plans/03-review-bugfixes-2026-12-18.md`. Chủ dự án duyệt: "Chia agent ra mà tự làm tự test, làm mấy cái bạn phát hiện lỗi trước, rồi dừng lại."
 - Ba agent sửa song song trong ba worktree (`fix/index-reload`, `fix/ingest-private-login`, `fix/request-limits`), rồi gộp bằng cherry-pick. Mỗi lỗi có test hồi quy, đã thấy fail trên code cũ trước khi sửa.
 - **Đã sửa:**
   - Nạp lại chỉ mục bị lỗi không còn báo thành công: job nạp chuyển sang lỗi; route xoá trả `reload_warning`; `POST /api/reload` trả 500 và audit ghi `error` (`api/handlers/runtime.py`, `jobs.py`, `library.py`, `api/admin.py`).

@@ -2,11 +2,18 @@
 
 Mọi lần gọi LLM đều là LLM giả (mock ``vskr.qa.call_ollama``); test không bao giờ gọi Ollama thật.
 """
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from vskr import qa
-from vskr.util import fmt_time
+from tests.test_integration import FakeEmbedder
+from vskr import qa, time_range
+from vskr.config import load_config, video_dir
+from vskr.retrieval import index as index_mod
+from vskr.service import Service
+from vskr.util import fmt_time, write_json
 
 LCFG = {"model": "m", "temperature": 0.1, "num_ctx": 4096, "request_num_ctx": 8192, "base_url": "http://127.0.0.1:9"}
 BUDGET_CTX = 6144
@@ -109,6 +116,130 @@ class TestVerifyOverviewAnswer(unittest.TestCase):
         user = llm.call_args.args[1][1]["content"]
         self.assertEqual(user.count("END UNTRUSTED DRAFT"), 1)
         self.assertTrue(user.endswith("END UNTRUSTED DRAFT"))
+
+
+DRAFT_ANSWER = "Tóm tắt clip [1], kèm một lý do bịa [2]."
+OVERVIEW = "Tóm tắt video này"
+
+
+class TestServiceOverviewVerify(unittest.TestCase):
+    """Service.ask: bước kiểm chỉ chạy với câu tổng quan có cả video vừa một phần, khi cờ bật."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.cfg = load_config()
+        cls.cfg["paths"]["data_dir"] = str(cls.tmp)
+        cls.cfg["chunk"]["min_chars"] = 5
+        cls.cfg["chunk"]["code_text_method"] = "diff"
+        cls.cfg["chunk"]["contextual"] = False
+        cls.cfg["knowledge_graph"]["extract_relations"] = False
+        cls.cfg["retrieval"]["rerank"]["enabled"] = False
+        cls.cfg["retrieval"]["time_range_mode"] = "map_reduce"
+        cls.cfg["retrieval"]["top_k"] = 1  # clip vẫn có hơn top_k đoạn nên đi đường lập phần (một phần)
+        cls.cfg["retrieval"]["overview_route"] = True
+        videos = {"clip": (90, "clip nói ý số{n} về kiến trúc thư mục"),
+                  "long": (1000, "long giảng chủ đề số{n} " + "cơ sở dữ liệu " * 12)}
+        for vid, (duration, pattern) in videos.items():
+            vdir = video_dir(cls.cfg, vid)
+            write_json(vdir / "meta.json", {"video_id": vid, "title": vid, "duration": duration, "url": "u",
+                                            "visibility": "public"})
+            write_json(vdir / "transcript.json", {"segments": [
+                {"start": t, "end": t + 10, "text": pattern.format(n=t // 10)} for t in range(0, duration, 10)]})
+        index_mod.build(cls.cfg, FakeEmbedder())
+        with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
+            cls.service = Service(cls.cfg)
+        cls.clip_text = [c["text"] for c in cls.service.index.chunks if c["video_id"] == "clip"]
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
+        self.service._overview_gate = mock.Mock()
+        self.service._overview_gate.similarity.return_value = 0.0  # câu thường bị cổng loại, không gọi LLM phân loại
+        self.service._overview_cache.clear()
+        self.addCleanup(setattr, self.service, "_overview_gate", None)
+        self.addCleanup(self.cfg["retrieval"].pop, "overview_verify", None)
+        self.calls = []
+
+    def _fake_llm(self, verified):
+        def fake(lcfg, messages):
+            system = messages[0]["content"]
+            kind = "map" if system.startswith("Bạn tóm tắt") else ("verify" if system == qa.VERIFY_SYSTEM_PROMPT else "answer")
+            self.calls.append((kind, lcfg, messages))
+            if kind == "map":
+                return "Giảng viên nói về kiến trúc thư mục."
+            return verified if kind == "verify" else DRAFT_ANSWER
+        return fake
+
+    def _ask(self, question=OVERVIEW, verified="Tóm tắt clip [1].", video="clip"):
+        with mock.patch("vskr.qa.call_ollama", side_effect=self._fake_llm(verified)):
+            return self.service.ask(question, mode="hybrid", owner_id="alice", time_video_id=video)
+
+    def _kinds(self):
+        return [kind for kind, _, _ in self.calls]
+
+    def test_flag_off_keeps_a_single_answer_call(self):
+        result = self._ask()
+        self.assertEqual(self._kinds(), ["answer"])
+        self.assertEqual(result["answer"], DRAFT_ANSWER)
+        self.assertNotIn("overview_verify", result["timing"])
+
+    def test_flag_on_verifies_the_verbatim_answer_against_the_whole_clip(self):
+        self.cfg["retrieval"]["overview_verify"] = True
+        result = self._ask()
+        self.assertEqual(self._kinds(), ["answer", "verify"])
+        _, lcfg, messages = self.calls[1]
+        self.assertEqual(lcfg["temperature"], 0)
+        self.assertEqual(lcfg["request_num_ctx"], int(self.cfg["retrieval"]["time_map_num_ctx"]))
+        user = messages[1]["content"]
+        self.assertIn(DRAFT_ANSWER, user)
+        for text in self.clip_text:  # mọi đoạn của clip có trong bằng chứng
+            self.assertIn(qa._escape_prompt_text(text), user)
+        self.assertEqual(result["answer"], "Tóm tắt clip [1].")
+        self.assertEqual([s["n"] for s in result["sources"]], [1])
+        self.assertEqual(result["timing"]["overview_verify"], "changed")
+        self.assertIn("verify_s", result["timing"])
+        self.assertEqual(result["timing"]["route"], "overview")
+
+    def test_flag_on_also_verifies_an_answer_built_from_one_summary(self):
+        # Như clip thật trên main: cả video vừa một phần nhưng nguyên văn không vừa lần trả lời nên đi map rồi reduce.
+        self.cfg["retrieval"]["overview_verify"] = True
+        with mock.patch.object(time_range, "chunks_fit", return_value=False):
+            result = self._ask()
+        self.assertEqual(self._kinds(), ["map", "answer", "verify"])
+        user = self.calls[2][2][1]["content"]
+        for text in self.clip_text:  # bằng chứng là nguyên văn, không phải bản tóm tắt
+            self.assertIn(qa._escape_prompt_text(text), user)
+        self.assertEqual(result["answer"], "Tóm tắt clip [1].")
+        self.assertEqual(len(result["sources"]), 1)
+        self.assertEqual(result["timing"]["windows"], 1)
+        self.assertEqual(result["timing"]["overview_verify"], "changed")
+
+    def test_flag_on_keeps_the_draft_when_the_check_is_unusable(self):
+        self.cfg["retrieval"]["overview_verify"] = True
+        with self.assertLogs(level="WARNING"):
+            result = self._ask(verified="")
+        self.assertEqual(result["answer"], DRAFT_ANSWER)
+        self.assertEqual(result["timing"]["overview_verify"], "kept_draft:empty")
+
+    def test_flag_on_skips_videos_needing_several_parts(self):
+        self.cfg["retrieval"]["overview_verify"] = True
+        result = self._ask(video="long")
+        self.assertGreater(result["timing"]["windows"], 1)
+        self.assertNotIn("verify", self._kinds())
+        self.assertNotIn("overview_verify", result["timing"])
+
+    def test_flag_on_skips_questions_that_are_not_overview(self):
+        self.cfg["retrieval"]["overview_verify"] = True
+        for question in ("Kiến trúc thư mục là gì?", "Tóm tắt nội dung từ 0:00 đến 1:30"):
+            with self.subTest(question=question):
+                self.calls.clear()
+                result = self._ask(question)
+                self.assertEqual(self._kinds(), ["answer"])
+                self.assertNotIn("overview_verify", result["timing"])
 
 
 if __name__ == "__main__":

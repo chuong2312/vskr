@@ -58,7 +58,7 @@ class TestEscalationReason(unittest.TestCase):
         self.assertEqual(gcfg["deep_roles"], ["admin"])
         self.assertEqual(gcfg["escalate_on_refusal_roles"], ["admin"])
         self.assertIs(gcfg["overview"], False)  # tóm tắt cả video qua Gemini mặc định tắt
-        self.assertEqual(gcfg["overview_roles"], ["admin", "user", "guest"])
+        self.assertEqual(gcfg["overview_roles"], ["admin", "user"])  # khách không kích hoạt Gemini
         self.assertGreaterEqual(int(gcfg["overview_max_sources"]), 1)
         self.assertGreater(int(gcfg["overview_max_output_tokens"]), int(gcfg["max_output_tokens"]))
 

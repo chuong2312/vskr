@@ -324,7 +324,7 @@ gemini:
   # (visibility.shareable_outside), dùng câu hỏi chuẩn cố định (không gửi chữ người hỏi gõ ra ngoài máy) nên mọi
   # lần hỏi tổng quan cùng một video trúng chung một bản cache đĩa ở <data_dir>/gemini/cache.
   overview: false
-  overview_roles: [admin, user, guest]
+  overview_roles: [admin, user]        # khách không kích hoạt (như mọi đường Gemini khác) để giữ daily_budget cho người có tài khoản; thêm guest nếu muốn
   overview_max_sources: 24             # gom toàn bộ đoạn của video thành tối đa chừng này phần liền nhau theo thứ tự thời gian
   overview_max_output_tokens: 4096     # trần token trả lời riêng cho tóm tắt cả video (tính cả phần suy nghĩ thinking_level: low)
 

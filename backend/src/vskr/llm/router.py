@@ -20,6 +20,7 @@ from .. import qa
 from . import gemini
 
 ROLES = ("admin", "user", "guest")
+CANONICAL_OVERVIEW_QUESTION = "Hãy tóm tắt có cấu trúc toàn bộ nội dung chính của video bài giảng này."
 _CITE_NUMBERS = re.compile(r"\[\s*(?:Nguồn\s*)?(\d+(?:\s*[,;]\s*(?:Nguồn\s*)?\d+)*)\s*\]", re.IGNORECASE)
 
 
@@ -35,11 +36,17 @@ def escalation_reason(cfg, res, hits, *, role, deep=False):
     return None
 
 
+def overview_allowed(cfg, *, role):
+    """``True`` khi Gemini sẵn sàng, ``gemini.overview`` bật và ``role`` nằm trong ``gemini.overview_roles``."""
+    gcfg = cfg.get("gemini") or {}
+    return bool(gcfg.get("overview")) and role in (gcfg.get("overview_roles") or []) and gemini.available(cfg)
+
+
 def _cited_numbers(text):
     return [int(n) for m in _CITE_NUMBERS.finditer(text) for n in re.findall(r"\d+", m.group(1))]
 
 
-def ask_gemini(cfg, question, hits, *, term_weights=None, generate=None):
+def ask_gemini(cfg, question, hits, *, term_weights=None, note=None, max_output_tokens=None, generate=None):
     """Hỏi Gemini với ``hits`` (đã lọc chỉ còn nguồn công khai). Trả ``(kết quả kiểu answer_question hoặc None, info)``.
 
     Prompt giống hệt lần hỏi Ollama (``qa.build_messages``), nhưng ngân sách nguồn theo ``gemini.num_ctx`` (cửa sổ lớn
@@ -48,8 +55,12 @@ def ask_gemini(cfg, question, hits, *, term_weights=None, generate=None):
     """
     generate = generate or gemini.generate
     messages = qa.build_messages(question, hits, num_ctx=int(cfg["gemini"]["num_ctx"]),
-                                 packing=cfg["llm"].get("context_packing", "extract"), term_weights=term_weights)
-    out = generate(cfg, messages)
+                                 packing=cfg["llm"].get("context_packing", "extract"), term_weights=term_weights,
+                                 note=note)
+    call_cfg = cfg
+    if max_output_tokens is not None:
+        call_cfg = {**cfg, "gemini": {**cfg["gemini"], "max_output_tokens": int(max_output_tokens)}}
+    out = generate(call_cfg, messages)
     text = qa.strip_think(out["text"]).strip()
     info = {"model": out.get("model"), "cached": bool(out.get("cached")), "n_sources": len(hits)}
     if qa.is_not_found(text):

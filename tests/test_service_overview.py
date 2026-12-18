@@ -1,4 +1,5 @@
 """Định tuyến câu hỏi tổng quan trong Service.ask (cờ retrieval.overview_route)."""
+import os
 import shutil
 import threading
 import tempfile
@@ -10,6 +11,7 @@ from tests.test_integration import FakeEmbedder
 from vskr import time_range
 from vskr.retrieval.question_intent import OverviewGate, is_overview_question
 from vskr.config import load_config, video_dir
+from vskr.llm import gemini, router
 from vskr.retrieval import index as index_mod
 from vskr.service import Service
 from vskr.util import write_json
@@ -378,7 +380,10 @@ class TestOverviewMapReduce(unittest.TestCase):
         cls.cfg["retrieval"]["rerank"]["enabled"] = False
         cls.cfg["retrieval"]["time_range_mode"] = "map_reduce"
         cls.cfg["retrieval"]["time_max_windows"] = 40
-        cls.cfg["retrieval"]["time_answer_budget_ctx"] = cls.SMALL_CTX
+        # Ghi chú tổng quan có cấu trúc (qa.build_time_note(..., overview=True)) dài hơn ghi chú khoảng thường nên ngân
+        # sách trả lời cần rộng hơn SMALL_CTX một chút để mọi bản tóm tắt vừa một lần reduce, không phải gộp tầng.
+        cls.ANSWER_CTX = 2400
+        cls.cfg["retrieval"]["time_answer_budget_ctx"] = cls.ANSWER_CTX
         cls.cfg["llm"]["num_ctx"] = cls.SMALL_CTX
         cls.cfg["retrieval"]["overview_route"] = True
         for vid, extra in (("pub", {"visibility": "public"}), ("priv", {"owner_id": "bob", "visibility": "private"})):
@@ -450,6 +455,166 @@ class TestOverviewMapReduce(unittest.TestCase):
         result = self._ask("Tóm tắt nội dung chính từ 0:00 đến 15:00", guest=True)
         self.assertTrue(result["notice"])
         self.assertIn("Khoảng thời gian bạn hỏi", result["answer"])
+        self.assertNotIn("route", result["timing"])
+
+
+def _gemini_out(text, finish="STOP"):
+    return {"text": text, "finish_reason": finish, "model": "gemini-x", "cached": False, "usage": {}}
+
+
+class TestOverviewGemini(unittest.TestCase):
+    """Tóm tắt cả video qua Gemini (``gemini.overview``): chỉ video gửi ra ngoài được, câu hỏi chuẩn cố định, không giữ
+    khoá GPU; lỗi/hết lượt/không công khai thì quay về đường local. Không gọi Google hay Ollama thật."""
+
+    DURATION = 1000
+    SMALL_CTX = 2000
+    MAX_SOURCES = 4
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.cfg = load_config()
+        cls.cfg["paths"]["data_dir"] = str(cls.tmp)
+        cls.cfg["chunk"]["min_chars"] = 5
+        cls.cfg["chunk"]["contextual"] = False
+        cls.cfg["chunk"]["code_text_method"] = "diff"
+        cls.cfg["knowledge_graph"]["extract_relations"] = False
+        cls.cfg["retrieval"]["rerank"]["enabled"] = False
+        cls.cfg["retrieval"]["time_range_mode"] = "map_reduce"
+        cls.cfg["retrieval"]["time_max_windows"] = 40
+        cls.cfg["retrieval"]["time_answer_budget_ctx"] = 2400
+        cls.cfg["llm"]["num_ctx"] = cls.SMALL_CTX
+        cls.cfg["retrieval"]["overview_route"] = True
+        cls.cfg["gemini"] = {**cls.cfg["gemini"], "enabled": True, "overview": True,
+                             "overview_roles": ["admin", "user", "guest"], "overview_max_sources": cls.MAX_SOURCES}
+        for vid, extra in (("pub", {"visibility": "public"}), ("priv", {"owner_id": "bob", "visibility": "private"})):
+            vdir = video_dir(cls.cfg, vid)
+            write_json(vdir / "meta.json", {"video_id": vid, "title": vid, "duration": cls.DURATION, "url": "u", **extra})
+            write_json(vdir / "transcript.json", {"segments": [
+                {"start": t, "end": t + 10, "text": f"{vid} giảng chủ đề số{t // 10} " + "cơ sở dữ liệu " * 12}
+                for t in range(0, cls.DURATION, 10)]})
+        with mock.patch("sys.stdout"):
+            index_mod.build(cls.cfg, FakeEmbedder())
+        with mock.patch("vskr.service.Embedder", return_value=FakeEmbedder()):
+            cls.service = Service(cls.cfg)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        saved = {key: dict(self.cfg[key]) for key in ("gemini", "retrieval")}
+        saved_meta = dict(self.service.meta["pub"])
+
+        def restore():
+            for key, value in saved.items():
+                self.cfg[key].clear()
+                self.cfg[key].update(value)
+            self.service.meta["pub"] = saved_meta
+
+        self.addCleanup(restore)
+        self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
+        self.map_calls, self.reduce_calls = [], []
+
+    def _fake_llm(self, lcfg, messages):
+        if messages[0]["content"].startswith("Bạn tóm tắt"):
+            self.map_calls.append(messages)
+            return "Giảng viên giải thích truy vấn."
+        self.reduce_calls.append(messages)
+        count = messages[1]["content"].count("<source id=")
+        return "Tổng quan " + " ".join(f"[{i}]" for i in range(1, count + 1))
+
+    def _ask(self, question=OVERVIEW, gemini_out=None, gemini_error=None, **kwargs):
+        kwargs.setdefault("owner_id", "alice")
+        kwargs.setdefault("time_video_id", "pub")
+        generate = mock.Mock(return_value=gemini_out, side_effect=gemini_error)
+        lock = mock.Mock(wraps=threading.Lock())
+        with mock.patch("vskr.qa.call_ollama", side_effect=self._fake_llm), \
+                mock.patch.object(gemini, "generate", generate):
+            result = self.service.ask(question, mode="hybrid", llm_lock=lock, **kwargs)
+        return result, generate, lock
+
+    def test_public_video_goes_to_gemini_once_with_canonical_question(self):
+        found = self.service.retriever.range_chunks("pub", 0.0, float(self.DURATION), allowed_sources={"pub"})
+        self.assertGreater(len(found), self.MAX_SOURCES)
+        result, generate, lock = self._ask("Tóm tắt giúp mình video này nhé CÂU RIÊNG", intent="overview",
+                                           gemini_out=_gemini_out("### Tổng quan\n- Cơ sở dữ liệu [1], [2]."))
+        generate.assert_called_once()
+        call_cfg, messages = generate.call_args.args
+        sent = str(messages)
+        self.assertIn(router.CANONICAL_OVERVIEW_QUESTION, sent)
+        self.assertNotIn("CÂU RIÊNG", sent)  # chữ người hỏi gõ không ra khỏi máy
+        self.assertNotIn("priv giảng", sent)
+        self.assertIn("Markdown", sent)  # ghi chú tổng quan có cấu trúc đi kèm
+        self.assertEqual(call_cfg["gemini"]["max_output_tokens"], self.cfg["gemini"]["overview_max_output_tokens"])
+        self.assertEqual(result["answered_by"], "gemini")
+        self.assertEqual((result["gemini"]["reason"], result["gemini"]["n_sources"]), ("overview", self.MAX_SOURCES))
+        self.assertEqual(result["timing"]["route"], "overview")
+        self.assertIn("gemini_s", result["timing"])
+        self.assertEqual([s["n"] for s in result["sources"]], [1, 2])
+        self.assertTrue(all(s["video_id"] == "pub" for s in result["sources"]))
+        self.assertEqual(result["sources"][0]["start"], 0)
+        self.assertEqual((self.map_calls, self.reduce_calls), ([], []))
+        lock.acquire.assert_not_called()  # không giữ khoá GPU local khi Gemini trả lời
+
+    def test_video_over_window_cap_is_still_summarized_by_gemini(self):
+        self.cfg["retrieval"]["time_max_windows"] = 1
+        result, generate, _ = self._ask(gemini_out=_gemini_out("Tổng quan [1]."))
+        generate.assert_called_once()
+        self.assertEqual(result["answered_by"], "gemini")
+        self.assertFalse(result.get("notice", False))
+        # Gemini lỗi thì quay về local: vẫn chặn theo time_max_windows như cũ.
+        result, _, _ = self._ask(gemini_error=gemini.GeminiError("lỗi"))
+        self.assertTrue(result["notice"])
+        self.assertEqual(self.map_calls, [])
+
+    def test_private_video_is_never_sent(self):
+        result, generate, _ = self._ask(gemini_out=_gemini_out("x [1]."), owner_id="bob", time_video_id="priv")
+        generate.assert_not_called()
+        self.assertEqual((result["answered_by"], result["gemini"]["status"]), ("local", "not_public"))
+        self.assertGreater(len(self.map_calls), 0)
+        self.assertEqual(len(self.reduce_calls), 1)
+
+    def test_owned_public_video_without_admin_approval_is_not_sent(self):
+        self.service.meta["pub"] = {**self.service.meta["pub"], "owner_id": "u2"}
+        result, generate, _ = self._ask(gemini_out=_gemini_out("x [1]."))
+        generate.assert_not_called()
+        self.assertEqual(result["gemini"]["status"], "not_public")
+        self.service.meta["pub"]["visibility_set_by"] = "admin"
+        result, generate, _ = self._ask(gemini_out=_gemini_out("Tổng quan [1]."))
+        self.assertEqual(result["answered_by"], "gemini")
+
+    def test_quota_or_error_falls_back_to_structured_local_summary(self):
+        for error, status in ((gemini.QuotaExceeded("hết"), "quota"), (gemini.GeminiError("lỗi"), "error")):
+            self.map_calls, self.reduce_calls = [], []
+            self.service.summary_cache = time_range.SummaryCache(self.cfg["retrieval"]["time_summary_cache_size"])
+            result, generate, lock = self._ask(gemini_error=error)
+            generate.assert_called_once()
+            self.assertEqual((result["answered_by"], result["gemini"]["status"]), ("local", status))
+            self.assertGreater(len(self.map_calls), 0)
+            self.assertEqual(len(self.reduce_calls), 1)
+            self.assertIn("Markdown", self.reduce_calls[0][1]["content"])  # đường local cũng nhận ghi chú có cấu trúc
+            lock.acquire.assert_called_once()
+
+    def test_flag_off_or_role_not_allowed_never_calls_gemini(self):
+        self.cfg["gemini"]["overview"] = False
+        result, generate, _ = self._ask(gemini_out=_gemini_out("x [1]."))
+        generate.assert_not_called()
+        self.assertEqual(result["answered_by"], "local")
+        self.assertNotIn("gemini", result)
+        self.cfg["gemini"]["overview"] = True
+        self.cfg["gemini"]["overview_roles"] = ["admin"]
+        result, generate, _ = self._ask(gemini_out=_gemini_out("x [1]."))
+        generate.assert_not_called()
+        self.assertEqual(result["answered_by"], "local")
+
+    def test_time_range_question_does_not_use_gemini_overview(self):
+        result, generate, _ = self._ask("Từ 0:00 đến 5:00 giảng viên làm gì?", gemini_out=_gemini_out("x [1]."))
+        generate.assert_not_called()
+        self.assertNotIn("gemini", result)
         self.assertNotIn("route", result["timing"])
 
 

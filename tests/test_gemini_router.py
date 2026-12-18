@@ -57,6 +57,10 @@ class TestEscalationReason(unittest.TestCase):
         self.assertIs(gcfg["enabled"], False)
         self.assertEqual(gcfg["deep_roles"], ["admin"])
         self.assertEqual(gcfg["escalate_on_refusal_roles"], ["admin"])
+        self.assertIs(gcfg["overview"], False)  # tóm tắt cả video qua Gemini mặc định tắt
+        self.assertEqual(gcfg["overview_roles"], ["admin", "user"])  # khách không kích hoạt Gemini
+        self.assertGreaterEqual(int(gcfg["overview_max_sources"]), 1)
+        self.assertGreater(int(gcfg["overview_max_output_tokens"]), int(gcfg["max_output_tokens"]))
 
 
 class TestAskGemini(unittest.TestCase):
@@ -80,6 +84,41 @@ class TestAskGemini(unittest.TestCase):
             res, info, _ = self._ask(text, finish)
             self.assertIsNone(res, text)
             self.assertEqual(info["status"], status)
+
+
+class TestOverviewRouter(unittest.TestCase):
+    """Phần router dùng cho tóm tắt cả video qua Gemini (``Service._overview_by_gemini``)."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_overview_allowed_needs_flag_role_and_key(self):
+        cfg = _cfg(overview=True, overview_roles=["admin", "user"])
+        self.assertTrue(router.overview_allowed(cfg, role="admin"))
+        self.assertTrue(router.overview_allowed(cfg, role="user"))
+        self.assertFalse(router.overview_allowed(cfg, role="guest"))
+        self.assertFalse(router.overview_allowed(_cfg(overview=False, overview_roles=["admin"]), role="admin"))
+        self.assertFalse(router.overview_allowed(_cfg(enabled=False, overview=True, overview_roles=["admin"]),
+                                                 role="admin"))
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+            self.assertFalse(router.overview_allowed(cfg, role="admin"))
+
+    def test_ask_gemini_sends_note_and_overrides_output_tokens_on_a_copy(self):
+        cfg = _cfg(num_ctx=32768)
+        before = cfg["gemini"]["max_output_tokens"]
+        generate = mock.Mock(return_value=_out("Khoá chính [1]."))
+        res, info = router.ask_gemini(cfg, router.CANONICAL_OVERVIEW_QUESTION, HITS, note="GHI CHÚ TỔNG QUAN",
+                                      max_output_tokens=4096, generate=generate)
+        self.assertEqual(info["status"], "answered")
+        call_cfg, messages = generate.call_args.args
+        self.assertEqual(call_cfg["gemini"]["max_output_tokens"], 4096)
+        self.assertEqual(cfg["gemini"]["max_output_tokens"], before)  # cấu hình gốc không bị đổi
+        self.assertIn("GHI CHÚ TỔNG QUAN", messages[1]["content"])
+        self.assertIn(router.CANONICAL_OVERVIEW_QUESTION, messages[1]["content"])
+        router.ask_gemini(cfg, "Khoá chính là gì?", HITS, generate=generate)
+        self.assertIs(generate.call_args.args[0], cfg)  # không truyền trần token thì dùng nguyên cấu hình
 
 
 class TestServiceRouting(unittest.TestCase):

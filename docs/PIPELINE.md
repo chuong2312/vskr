@@ -3,7 +3,7 @@
 Tài liệu tóm tắt luồng nạp học liệu và truy xuất hiện hành theo `configs/models.yaml` và `backend/src/vskr/`. Xem sơ đồ đầy đủ tại [ARCHITECTURE.md](ARCHITECTURE.md) và lý do kỹ thuật tại [DECISIONS.md](DECISIONS.md).
 
 ## 1. Luồng Ingestion (Nạp video & tài liệu)
-Điểm vào: CLI `backend/src/vskr/cli.py` hoặc hàng đợi 1 worker tuần tự ở `backend/src/vskr/api/handlers/jobs.py` (trạng thái lưu bền trong `data/jobs.sqlite3` qua `job_store.py`).
+Điểm vào: CLI `backend/src/vskr/cli.py` hoặc hàng đợi 1 worker tuần tự (`backend/src/vskr/api/handlers/runtime.py` giữ executor 1 luồng, `api/handlers/jobs.py` xếp hàng và chạy job) (trạng thái lưu bền trong `data/jobs.sqlite3` qua `job_store.py`).
 
 1. **Tải / nhận nguồn video:** `pipeline/ingest.py` dùng `safe_ytdlp.py` (IP-pinned, chặn redirect/HLS mạng, `js_runtimes: [deno, node]`) + `url_safety.py` (kiểm tra tên miền `allowed_domains`).
 2. **Phát hiện phân cảnh & trích frame:** `pipeline/frames.py` (`detect_scenes_only` bằng PySceneDetect `scene_threshold: 27.0`, lấy mẫu định kỳ `interval_s: 8`, lọc trùng dHash `hash_dist: 4`, trích song song `workers: 6`).
@@ -26,7 +26,7 @@ Tài liệu tóm tắt luồng nạp học liệu và truy xuất hiện hành t
 - **Ghép chữ màn hình & lọc rác:** `use_screen_text: true`, `use_code_text: true`, `code_text_replaces_ocr: true`; lọc chữ menu/chat lặp qua `retrieval/screen_filter.py` (`enabled: true`, `drop_long_numbers: true`, `collapse_repeats: false`).
 - **Contextual Retrieval:** `chunk.contextual: true` (`retrieval/contextual.py`, model `qwen3.5:9b`, cache tại `chunk_context.json`), ghép 1–2 câu ngữ cảnh chỉ khi tạo vector & BM25.
 - **Embedding & BM25:** `retrieval/embedder.py` chạy `BAAI/bge-m3` trên CPU (`max_seq_length: 8192`, `batch_size: 4`, revision ghim; `embedding.cache: false` qua `embedding_cache.py`); chỉ mục vector quét NumPy (không bật FAISS) kết hợp `retrieval/bm25.py` (`bm25_subtokens: false`).
-- **Tương thích chỉ mục 218 đoạn:** `chunk_signature()` bỏ các khoá mặc định/tắt để `Service` nạp lại được `data/index/index_info.json` hiện có.
+- **Tương thích chỉ mục đã dựng:** `chunk_signature()` bỏ các khoá mặc định/tắt để `Service` nạp lại được `data/index/index_info.json` hiện có.
 
 ## 3. Đồ thị tri thức (KG), Truy xuất lai & Trả lời
 - **Đồ thị tri thức (`retrieval/knowledge_graph.py`):** Nối tài liệu–video theo `link_threshold: 0.72` và trích quan hệ bằng Ollama (`extract_relations: true`, `max_relation_chunks: 24`, `clean_concepts: false`, `preserve_relations: false`).

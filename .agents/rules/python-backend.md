@@ -9,7 +9,7 @@ globs: "backend/**/*.py,tests/**/*.py,scripts/**/*.py"
 - Luôn lấy thư mục dữ liệu qua `data_dir(cfg)`; cấm tự ghép `ROOT / "data"`.
 - Khi chạy trong worktree, đường dẫn tương đối (`paths.data_dir`, `<step>.python`) trỏ vào root worktree nên phải truyền `VSKR__PATHS__DATA_DIR` và `VSKR__<STEP>__PYTHON` (ví dụ `VSKR__CODE_TEXT__PYTHON=~/vskr/.venv-vlm/bin/python`).
 - Hạn mức upload/tài liệu/eval-import và URL Ollama đọc trực tiếp từ `configs/models.yaml`, không đặt hằng số dự phòng trong code; test dựng cấu hình cục bộ phải khai báo đủ các khóa được đọc.
-- Giữ nguyên tính tương thích chỉ mục 218 đoạn: `chunk_signature()` trong `backend/src/vskr/retrieval/index.py` phải bỏ qua các khóa tính năng mới đang tắt/mặc định để nạp lại được `data/index/index_info.json`.
+- Giữ nguyên tính tương thích chỉ mục đã dựng: `chunk_signature()` trong `backend/src/vskr/retrieval/index.py` phải bỏ qua các khóa tính năng mới đang tắt/mặc định để nạp lại được `data/index/index_info.json`.
 
 ## Quy ước viết Test (`unittest`)
 - `tests/__init__.py` tự cô lập `VSKR__PATHS__DATA_DIR` tạm và trỏ `llm.base_url` về `127.0.0.1:9`; không đọc/ghi trực tiếp vào `data/` thật.

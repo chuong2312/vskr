@@ -6,11 +6,13 @@ Có cả trường hợp ngược: lỗi khác vẫn hiện câu chung, không l
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from yt_dlp.utils import DownloadError
 
 from vskr.access import audit
+from vskr.config import load_config
 from vskr.api import handlers
 from vskr.api.handlers import job_store
 
@@ -47,6 +49,40 @@ class TestJobRefusalMessage(unittest.TestCase):
         for view in (listed, single):
             self.assertEqual(view["message"], "Tác vụ thất bại. Xem nhật ký máy chủ.")
         self.assertNotIn("/srv/secret", listed["error_detail"])
+
+    def run_document_job(self, pages, max_pages):
+        """Job tài liệu thật (PDF ``pages`` trang) với ``ingest.document_limits.max_pages`` = ``max_pages``."""
+        import pymupdf
+
+        jobs = {"job2": {"job_id": "job2", "status": "queued", "owner_id": "learner-a", "title": "Giáo trình"}}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pdf_path = Path(temp_dir) / "upload-bi-mat.pdf"
+            doc = pymupdf.open()
+            for i in range(pages):
+                doc.new_page().insert_text((72, 72), f"Trang {i + 1}")
+            doc.save(pdf_path)
+            doc.close()
+            limits = {**load_config()["ingest"]["document_limits"], "max_pages": max_pages}
+            cfg = {"paths": {"data_dir": temp_dir}, "ingest": {"document_limits": limits}}
+            with mock.patch.object(handlers.jobs, "load_config", return_value=cfg), \
+                    mock.patch.object(audit, "write_event"), mock.patch.object(job_store, "save_job"), \
+                    mock.patch.dict(handlers.runtime._jobs, jobs, clear=True), \
+                    self.assertLogs(level="ERROR"):
+                handlers.jobs._process_ingest_job("job2", {"kind": "document", "path": str(pdf_path),
+                                                            "document_id": "doc-giao-trinh"})
+                raw = dict(handlers.runtime._jobs["job2"])
+                listed = handlers.jobs.list_jobs(100, owner_id="learner-a")[0]
+                single = handlers.jobs.get_job("job2")
+            self.assertFalse((Path(temp_dir) / "documents" / "doc-giao-trinh").exists())
+        return raw, listed, single
+
+    def test_document_over_limit_is_explained_to_the_learner(self):
+        raw, listed, single = self.run_document_job(pages=3, max_pages=2)
+        self.assertEqual(raw["_error"], "DocumentLimitError")
+        for view in (listed, single):
+            self.assertEqual(view["message"], "Tệp PDF có 3 trang, vượt giới hạn 2 trang; hãy tách nhỏ tài liệu.")
+            self.assertNotIn("upload-bi-mat", view["message"])  # không lộ tên hay đường dẫn tệp tạm
+            self.assertEqual(view["error_type"], "DocumentLimitError")
 
     def test_admin_library_label_uses_the_explanation(self):
         job = {"job_id": "job1", "status": "error", "video_id": "vid1", "message": "YouTube đang chặn tải tự động.",

@@ -108,6 +108,7 @@ class TestFeedbackMigration(FeedbackTestBase):
         user_id, turn_id, _ = self.make_turn("fb-old-db")
         db = sqlite3.connect(Path(self.data_dir.name) / "accounts.sqlite3")
         db.execute("DROP TABLE answer_feedback")
+        db.execute("PRAGMA user_version = 0")  # DB cũ chưa có số phiên bản lược đồ
         db.commit()
         db.close()
         accounts.set_feedback(user_id, turn_id, -1)

@@ -107,6 +107,46 @@ class BackupTest(unittest.TestCase):
         self.assertIn("env/.env", (out2 / backup.MANIFEST).read_text(encoding="utf-8"))
         self.assertEqual(oct((out2 / "env" / ".env").stat().st_mode & 0o777), "0o600")
 
+    def _chmod_khong_tac_dung(self):
+        """Giả lập ổ Windows /mnt/* chưa bật metadata: chmod không giữ được quyền, file luôn hiện 0777."""
+        real_chmod = os.chmod
+        return mock.patch.object(backup.os, "chmod", side_effect=lambda path, _mode, **kw: real_chmod(path, 0o777, **kw))
+
+    def test_env_bi_tu_choi_khi_dich_khong_giu_quyen_0600(self):
+        env = self.tmp / "thu.env"
+        env.write_text("BI_MAT=1\n", encoding="utf-8")
+        with self._chmod_khong_tac_dung(), \
+                mock.patch.object(backup.shutil, "copy2", wraps=shutil.copy2) as copy2, \
+                self.assertRaises(backup.BackupError) as raised:
+            self.run_backup(env_path=env)
+        copy2.assert_not_called()  # bị chặn từ bước thử quyền, trước khi chép bất cứ file nào
+        self.assertIn("/etc/wsl.conf", str(raised.exception))
+        self.assertIn("metadata", str(raised.exception))
+        self.assertEqual(list(self.dest.iterdir()), [])  # không ghi gì, kể cả file thử quyền
+        self.assertEqual(list(self.dest.rglob(".env")), [])
+
+    def test_khong_kem_env_van_sao_luu_duoc_tren_o_khong_giu_quyen(self):
+        with self._chmod_khong_tac_dung():
+            out = self.run_backup(env_path=None)
+        self.assertTrue((out / "data" / "notes.txt").is_file())
+
+    def test_env_kiem_lai_quyen_sau_khi_chep(self):
+        """Lớp chặn thứ hai: kể cả khi file thử qua được, .env chép xong mà không phải 0600 thì huỷ cả bản sao."""
+        env = self.tmp / "thu.env"
+        env.write_text("BI_MAT=1\n", encoding="utf-8")
+        with mock.patch.object(backup, "_keeps_private_mode", return_value=True), \
+                self._chmod_khong_tac_dung(), self.assertRaises(backup.BackupError):
+            self.run_backup(env_path=env)
+        self.assertEqual(list(self.dest.iterdir()), [])
+        self.assertEqual(list(self.dest.rglob(".env")), [])
+
+    def test_env_thanh_cong_khong_de_lai_file_thu_quyen(self):
+        env = self.tmp / "thu.env"
+        env.write_text("BI_MAT=1\n", encoding="utf-8")
+        out = self.run_backup(env_path=env)
+        self.assertEqual(oct((out / "env" / ".env").stat().st_mode & 0o777), "0o600")
+        self.assertEqual([p.name for p in self.dest.iterdir()], [out.name])
+
     def test_keep_chi_xoa_thu_muc_do_cong_cu_tao(self):
         cu = []
         for i in range(3):

@@ -1,23 +1,27 @@
 # Trạng thái dự án (cập nhật 2026-12-18)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-18, tối): đưa các nhánh còn lại lên PR, nâng thư viện, dọn repo.** Kế hoạch `docs/plans/04-merge-upgrade-cleanup-2026-12-18.md` (ở PR #106). Chủ dự án duyệt: "Oke bạn tự chia công việc và tự làm đến hết công việc này đi nhá, đừng hỏi mình". Agent không tự gộp PR (bộ phân loại an toàn chặn; `AGENTS.md` §3.6), nên 3 PR dưới đây chờ chủ dự án gộp **theo đúng thứ tự**. #107 và #106 xây trên #105, nên gộp #105 trước thì không có xung đột.
+**Việc hiện tại (2026-12-18, khuya): chốt các việc còn lại theo khuyến nghị được cộng đồng đồng thuận.** Chủ dự án giao: "mọi người đề xuất như nào thì bạn làm như thế". Thứ tự: sửa lỗi trước khi làm tính năng mới (Joel Test, mục 5); dọn code khi chạm tới chứ không mở đợt dọn riêng (Fowler, "Opportunistic Refactoring").
+1. **PR bảo mật** (nhánh `fix/security-7-8-9`, kế hoạch `docs/plans/05-security-7-8-9-2026-12-18.md`): đóng SECURITY-REVIEW #7, #8, #9.
+   - #7: người học nạp URL cũng cần `VSKR_EGRESS_FIREWALL_CONFIRMED=true` như khách (OWASP SSRF: phòng thủ cả hai lớp); chủ dự án có thể chấp nhận rủi ro bằng `ingest.learner_url_ingest_without_firewall: true`. **Sau khi gộp, người học không dán được link YouTube** cho tới khi bật tường lửa (`sudo bash scripts/ops/egress-firewall.sh apply`, kiểm bằng `vskr doctor --egress`, rồi đặt biến xác nhận) hoặc bật khoá trên; upload file vẫn chạy.
+   - #8: giới hạn đọc tài liệu `ingest.document_limits` (PDF 2000 trang, 10 triệu ký tự, DOCX 5000 thành phần / 64 MiB mỗi thành phần / 256 MiB cả tệp; chưa đo trên file thật); người học thấy lý do khi bị từ chối.
+   - #9: `vskr backup --include-env` từ chối đích không giữ được quyền 0600 (ổ `/mnt/*` chưa bật `metadata`).
+2. **T7** (giảm bịa trong tóm tắt clip ngắn): đang đo lại trên `main` mới ở nhánh `fix/t7-clip-overview` (chấm mù, đo cả tỷ lệ bịa lẫn từ chối).
+3. **Cất nhánh cũ** (DECISIONS 2026-12-18): 9 nhánh còn commit riêng hoặc việc dở được cất thành tag `archive/<tên nhánh>` rồi xoá nhánh và worktree: `chore/codebase-cleanup` (không gộp), `docs/sync-rounds-1-2-3`, `feat/senocr-eval`, `worktree-agent-a58f73e1b9188b379`, `feat/overview-summary-tree`, `feat/prompt-grounding`, `fix/term-questions`, `feat/contextual-hyde`, `feat/answer-verify`. Ba nhánh có việc chưa commit (`feat/senocr-eval`, `feat/overview-summary-tree`, `fix/term-questions`) được commit "wip" trước khi gắn tag. Hai nhánh cuối cũng được cất thành tag trên GitHub. Khôi phục: `git checkout -b <nhánh> archive/<nhánh>`.
+4. **`python-multipart` 0.0.37:** nâng từ 2026-12-25 (chờ 7 ngày sau ngày phát hành theo hướng dẫn "cooldown" của Dependabot/Datadog), chạy lại test upload.
+5. **Để sau:** #16 gom luật chủ sở hữu/quyền xem về một chỗ (OWASP khuyên tập trung kiểm tra quyền), T5, T6, T8 bên dưới, và kế hoạch 02 (cần chủ dự án cho phép gọi Gemini thật). Các mục dễ bảo trì #17–#24 làm khi chạm tới file đó.
+
+**Việc trước (2026-12-18, tối): đưa các nhánh còn lại lên PR, nâng thư viện, dọn repo — đã gộp.** Kế hoạch `docs/plans/04-merge-upgrade-cleanup-2026-12-18.md` (ở PR #106). Chủ dự án duyệt: "Oke bạn tự chia công việc và tự làm đến hết công việc này đi nhá, đừng hỏi mình". Agent không tự gộp PR (bộ phân loại an toàn chặn; `AGENTS.md` §3.6); chủ dự án đã gộp cả 3 PR dưới đây theo đúng thứ tự #105 → #107 → #106 ngày 2026-12-18 lúc 16:36–16:37 UTC (`main` `1be8bc7`).
 1. **#105** `docs/pipeline-api-contract`: `AGENTS.md`, `GEMINI.md`, `.agents/rules/`, `.agents/hooks.json`, `docs/PIPELINE.md`, `docs/API_CONTRACT.md`, `docs/plans/_TEMPLATE.md`, `scripts/verify_edit.py` (Antigravity viết 2026-12-18). Review độc lập tìm 4 chỗ cần sửa (luật `innerHTML` trái code thật, thiếu giới hạn body 1 MiB của #104, trỏ tới file bị `.gitignore` chặn) và vài chỗ nhỏ; đã sửa. CI xanh.
 2. **#107** `feat/structured-overview-gemini`: tóm tắt tổng quan có cấu trúc + Gemini Overview (khối bên dưới); đã gộp `main` vào nhánh.
 3. **#106** `chore/libs-2026-12-18`: `yt-dlp` 2026.12.12, `yt-dlp-ejs` 0.9.0, `av` 18.1.1; file khoá khớp `.venv` (thêm `pydantic` 2.14.3, `pydantic-core` 2.50.4, `pycryptodomex` 3.24.2, `threadpoolctl` 3.8.0). `.venv` trên máy đã cài các bản này.
    - Lấy metadata (không tải) video công khai `OUlLQK_gN8k` qua đường code `pipeline/ingest.py` được 49 định dạng; bản cũ hỏng ở bước giải thử thách JS (ghi nhận 2026-12-14).
    - `faster_whisper.audio.decode_audio` chạy được qua `av` 18.1.1. Chưa chạy ASR thật trên GPU.
-- `~/vskr` đã chuyển về `main`, giữ 3 cờ T2 chưa commit. Sau khi gộp 3 PR: `git pull --ff-only --autostash` rồi khởi động lại `vskr serve`.
+- `~/vskr` đã chuyển về `main` và tiến lên `1be8bc7` (giữ 3 cờ T2 chưa commit). Cần khởi động lại `vskr serve` để code của #104–#107 có hiệu lực.
 - Dọn repo: xoá 61 worktree (43 cái trong thư mục tạm của các phiên cũ), 68 nhánh cục bộ và 53 nhánh trên GitHub. Mỗi mục đều đã kiểm: không có file chưa commit, nội dung đã nằm trong `main` (là tổ tiên, hoặc `git cherry` toàn dấu `-`). Danh sách ref kèm SHA trước khi dọn lưu ngoài repo ở `~/vskr-handoff/refs-before-cleanup-2026-12-18.txt`. Giữ lại vì còn commit riêng hoặc file làm dở: `chore/codebase-cleanup`, `docs/sync-rounds-1-2-3`, `feat/answer-verify`, `feat/contextual-hyde`, `feat/prompt-grounding`, `worktree-agent-a58f73e1b9188b379` (kiểm chi tiết, kết quả âm), `feat/overview-summary-tree` và `fix/term-questions` (có thay đổi chưa commit), `feat/senocr-eval` (2 file chưa commit), và worktree Antigravity của Gemini.
-- **Còn chờ chủ dự án:**
-  - kế hoạch 02 (Gemini đọc trọn bài; cần gọi Gemini thật);
-  - SECURITY-REVIEW #7 (người học nạp URL không qua cổng tường lửa): cần quyết định; #8, #9 chưa kiểm chứng tác động;
-  - các mục dễ bảo trì #16–#25 của báo cáo rà soát;
-  - `chore/codebase-cleanup` (98 file, chưa review, trái DECISIONS 2026-11-20);
-  - T5–T8 bên dưới;
-  - `python-multipart` 0.0.37 (đợi vài ngày).
+- Việc còn lại chuyển lên khối "Việc hiện tại (2026-12-18, khuya)" ở trên.
 
-**Tóm tắt tổng quan có cấu trúc + tóm tắt cả video qua Gemini (PR #107, nhánh `feat/structured-overview-gemini`, kế hoạch `docs/plans/01-structured-overview-gemini.md`).**
+**Tóm tắt tổng quan có cấu trúc + tóm tắt cả video qua Gemini (PR #107, đã gộp 2026-12-18, nhánh `feat/structured-overview-gemini`, kế hoạch `docs/plans/01-structured-overview-gemini.md`).**
 - **Bước 1–3 (Gemini trên Antigravity làm, hết quota ở bước 4):**
   - `b85d7a5`: `qa._escape_prompt_text` escape `&`, `<`, `>` nhưng giữ `'`/`"` (hết `&#x27;`/`&quot;` trong câu SQL/code gửi LLM); `build_time_note(..., overview=True)` yêu cầu bản tóm tắt Markdown (mở đầu, các phần `###`, thuật ngữ/lệnh, trích dẫn `[1]`, `[2]` riêng lẻ); `time_range.MAP_SYSTEM_PROMPT` ưu tiên chữ trên màn hình khi lời giảng nhận dạng sai âm, `PROMPT_VERSION` 1 → 2; thêm `time_range.group_overview_hits`.
   - `f08fa29`: test cho bước 1. `019bcd5`: `router.CANONICAL_OVERVIEW_QUESTION`, `router.overview_allowed`, `ask_gemini(note=, max_output_tokens=)`; cờ mới `gemini.overview: false`, `overview_roles`, `overview_max_sources: 24`, `overview_max_output_tokens: 4096`.

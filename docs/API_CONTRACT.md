@@ -9,7 +9,7 @@ Tóm tắt toàn bộ endpoint FastAPI, cơ chế phân quyền 3 vai trò và l
 
 ## 2. Cơ chế 3 vai trò & Quyền truy cập
 - **Admin (`access/auth.py`):** Phiên lưu SQLite `data/admin_sessions.sqlite3` (chỉ lưu SHA-256 token), bắt buộc CSRF trên request ghi, chống brute-force trong RAM. Xem toàn bộ học liệu, chọn mọi chế độ truy xuất trên `/api/admin/ask`, duyệt quyền xem và ghi `data/audit.jsonl`.
-- **Learner (`access/accounts.py`):** Phiên + tài khoản + hội thoại + feedback lưu tại `data/accounts.sqlite3`, kiểm tra same-origin & `X-CSRF-Token` cho thao tác ghi. Hạn mức `limits.user` (video 1 GiB / 2h, tài liệu 100 MB, 2 job chạy / 20 job/ngày).
+- **Learner (`access/accounts.py`):** Phiên + tài khoản + hội thoại + feedback lưu tại `data/accounts.sqlite3`, kiểm tra same-origin & `X-CSRF-Token` cho thao tác ghi. Hạn mức `limits.user` (video 1 GiB / 2h, tài liệu 100 MB, 2 job chạy / 20 job/ngày). Nạp bằng URL cần `VSKR_EGRESS_FIREWALL_CONFIRMED=true` (không thì `403`), trừ khi `ingest.learner_url_ingest_without_firewall: true`.
 - **Guest:** Cookie danh tính khách tự hết hạn sau 30 ngày không gia hạn; hạn mức thấp hơn `limits.guest` (video 100 MB / 15 phút, tài liệu 20 MB, 1 job chạy / 3 job/ngày, `time_max_windows: 8`; `guest_url_ingest_enabled: false`).
 - **Hiển thị & chế độ tìm kiếm:** `visibility.is_visible` là quy tắc duy nhất (`private` → chủ gửi `pending` → admin duyệt `public`; học liệu cũ không chủ là `public`). Learner và Guest luôn bị ép dùng `hybrid`; tham số `mode` từ client chỉ có tác dụng ở `/api/admin/ask`.
 

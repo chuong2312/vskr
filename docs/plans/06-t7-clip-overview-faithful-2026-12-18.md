@@ -3,7 +3,7 @@
 ## 1. Mục tiêu & Điều kiện hoàn thành (Definition of Done)
 - **Mục tiêu:**
   - Đo lại lỗi bịa khi tóm tắt clip ngắn `upload-00c2aee8ca28` (89 giây) trên `main` hiện tại. `main` đã có bản tóm tắt có cấu trúc của #107.
-  - Clip này đi đường đưa nguyên văn một phần. Đo 2026-12-15 với prompt cũ: khoảng 10/15 bản tóm tắt tự thêm lý do vì sao cấm AI viết comment, trong khi clip hẹn sang phần 2 mới nói (STATUS, mục T7).
+  - Ngày 2026-12-15 clip này đi đường đưa nguyên văn một phần; trên `main` hiện tại thì không còn như vậy (xem điều chỉnh 2026-12-19 ở Mục 5). Đo 2026-12-15 với prompt cũ: khoảng 10/15 bản tóm tắt tự thêm lý do vì sao cấm AI viết comment, trong khi clip hẹn sang phần 2 mới nói (STATUS, mục T7).
   - Nếu vẫn bịa thì thêm một bước kiểm (cờ tắt mặc định) và so với bản gốc trong **cùng một vòng chấm mù**.
 - **Chủ dự án giao (2026-12-18):** "làm theo khuyến nghị được cộng đồng đồng thuận".
 - **Điều kiện hoàn thành (DoD):**
@@ -33,6 +33,7 @@
   - Điều kiện: `_plan_range` trả đúng 1 phần và `time_range.chunks_fit` vừa.
   - Khi đó: `hits = time_range.chunks_to_hits(...)`, `note = complete_note` (`build_time_note(..., complete=True, overview=True)`), `answer_lcfg = self._range_llm_cfg()` (Ollama nhận `request_num_ctx` = `retrieval.time_map_num_ctx`).
 - `backend/src/vskr/service.py:579`: `answer_question(question, hits, answer_lcfg, term_weights=..., note=note)`, chạy trong khoá GPU.
+- `backend/src/vskr/service.py:277` `_answer_by_summaries`: map (`retrieval.time_map_model`) rồi reduce (`llm.model`, ngân sách `retrieval.time_answer_budget_ctx`). Clip đo thực tế đi đường này (xem điều chỉnh 2026-12-19 ở Mục 5).
 - `backend/src/vskr/qa.py`:
   - `:487` `answer_question` trả `{answer, found, cited, no_sources, source_ns}`;
   - `:347` `build_messages`; `:448` `call_ollama`; `:383` `extract_citations`; `:399` `is_not_found`; `:321` `context_char_budget`.
@@ -58,14 +59,28 @@
 - **Mỗi lượt dựng `Service` mới**, để LRU phân loại câu tổng quan và bộ đệm bản tóm tắt trong RAM không chuyển sang lượt sau. Đường nguyên văn một phần không có bộ đệm câu trả lời.
 - **Đọc thô câu trả lời `base`:** chỉ để quyết có làm candidate hay không. Đây **không phải** kết quả chấm.
 
+### Điều chỉnh 2026-12-19, sau khi đọc thô kết quả `base` (chưa chấm)
+- **Đường đi thật của clip trên `main`:** không còn đi đường nguyên văn một phần.
+  - Cả clip vừa **một phần** (`_plan_range` trả 1 phần), nhưng `time_range.chunks_fit` trả `False`: nguyên văn 10 đoạn cần 4733 ký tự, mà chỉ còn khoảng 4300. Nguyên nhân là ghi chú tổng quan có cấu trúc của #107 dài 1015 ký tự.
+  - Vì vậy câu trả lời đi `_answer_by_summaries`: `gemma4:e4b` tóm tắt 1 phần, rồi `qwen3.5:9b` trả lời từ bản tóm tắt đó (nguồn `[1]`).
+- **Đọc thô (không phải chấm):**
+  - Bản tóm tắt của bước map không có lý do nào cho lệnh cấm comment.
+  - Khoảng 5/15 câu trả lời cuối tự gắn lý do hoặc mục đích ("để tránh làm rối mã nguồn", "để đảm bảo chất lượng"). Thêm 3 câu nữa ở mức ranh giới, gắn lệnh cấm vào "để tránh kiến trúc khó sửa".
+  - Vậy vượt ngưỡng 2/15 nên làm candidate.
+- **Phạm vi bước kiểm được sửa cho khớp:** chạy khi câu tổng quan có cả video vừa **một phần** (`len(plan) == 1`), dù trả lời từ nguyên văn hay từ một bản tóm tắt.
+  - Bằng chứng đưa vào là nguyên văn các đoạn của phần đó (toàn bộ clip), ghi theo mốc thời gian, **không đánh số nguồn**. Nhờ vậy số `[n]` trong bản nháp (trỏ tới nguồn của lần trả lời) giữ nguyên nghĩa.
+  - Ngân sách lấy `context_char_budget(retrieval.time_answer_budget_ctx)`, như lần trả lời cuối của map-reduce.
+  - Cấu hình gọi là `_range_llm_cfg()` (cùng `llm.model` và cửa sổ `time_map_num_ctx` với lần trả lời, nên Ollama không nạp lại model), `temperature` 0.
+- Tiêu chí ở Mục 8 giữ nguyên.
+
 ### Bước 2: Candidate (chỉ khi đọc thô thấy bịa ở ≥ 2/15 câu trả lời)
 - **2a.**
   - File: `backend/src/vskr/qa.py`, `tests/test_overview_verify.py`.
-  - Thêm `verify_overview_answer`: một lần gọi LLM thứ hai, đưa toàn văn các đoạn nguồn (đã escape, bọc khối UNTRUSTED) và bản nháp. Yêu cầu xoá câu hoặc ý không có chỗ dựa trong nguồn, giữ nguyên số nguồn `[n]` và định dạng, không thêm ý mới. Nguồn nêu một điều mà chưa giải thích (hoặc hẹn phần sau) thì được ghi ngắn là video chưa nói.
+  - Thêm `verify_overview_answer`: một lần gọi LLM thứ hai, đưa toàn văn các đoạn của video (đã escape, bọc khối UNTRUSTED, ghi theo mốc thời gian) và bản nháp. Yêu cầu xoá câu hoặc ý không có chỗ dựa trong nguồn, giữ nguyên số nguồn `[n]` và định dạng, không thêm ý mới. Nguồn nêu một điều mà chưa giải thích (hoặc hẹn phần sau) thì được ghi ngắn là video chưa nói.
 - **2b.**
   - File: `backend/src/vskr/service.py`, `configs/models.yaml`.
-  - Gọi hàm trên khi `retrieval.overview_verify` bật, câu là câu tổng quan, đi đường nguyên văn một phần và bản nháp có nội dung.
-  - Ghi `timing.overview_verify` (`changed` / `unchanged` / `kept_draft`) và `timing.verify_s`.
+  - Gọi hàm trên khi `retrieval.overview_verify` bật, câu là câu tổng quan, cả video vừa một phần và bản nháp có nội dung.
+  - Ghi `timing.overview_verify` (`changed` / `unchanged` / `kept_draft:<lý do>`) và `timing.verify_s`.
 - **2c.**
   - File: `tests/test_overview_verify.py`.
   - Test tích hợp `Service.ask` với LLM giả: cờ tắt thì chỉ gọi LLM một lần; cờ bật thì gọi hai lần; các nhánh an toàn.
@@ -75,7 +90,7 @@
     - kết quả rỗng hoặc chỉ là câu "không tìm thấy";
     - kết quả dẫn số nguồn không có trong bản nháp;
     - bản nháp có trích dẫn mà kết quả mất hết trích dẫn;
-    - yêu cầu kiểm vượt ngân sách `context_char_budget(retrieval.time_map_num_ctx)`.
+    - yêu cầu kiểm vượt ngân sách `context_char_budget(retrieval.time_answer_budget_ctx)`.
   - Lý do: cờ này không được làm câu trả lời tệ hơn hôm nay. Đóng theo hướng từ chối sẽ làm tăng số lần từ chối, đúng lỗi DECISIONS 2026-12-07 đã gặp.
 - **Nguồn phương pháp:**
   - Anthropic, "Reduce hallucinations": "Verify with citations": sau khi viết, tìm đoạn chứng minh cho từng ý; không tìm được thì rút ý đó.

@@ -15,6 +15,7 @@ from typing import Optional
 from fastapi import File, Form, HTTPException, UploadFile
 
 from ...config import data_dir, index_dir, load_config, role_limit, video_dir, videos_dir
+from ...pipeline.documents import DocumentLimitError
 from ...pipeline.ingest import check_duration, explain_download_error, ingest, ingest_file, probe_duration
 from ...util import fmt_time, read_json, write_json
 from ...access import audit, accounts
@@ -26,6 +27,8 @@ from .runtime import (
 )
 
 GENERIC_ERROR_MESSAGE = "Tác vụ thất bại. Xem nhật ký máy chủ."
+# Loại lỗi mà người dùng tự xử lý được nên hiện nguyên lời giải thích (không chứa đường dẫn hay chi tiết nội bộ).
+SHOWN_ERRORS = (job_store.SOURCE_REFUSED_ERROR, DocumentLimitError.__name__)
 
 
 def _forget_jobs(kind, item_id):
@@ -279,11 +282,13 @@ def _process_ingest_job(job_id, source):
     except Exception as exc:
         logging.exception("Ingest pipeline job %s failed", job_id)
         refused = explain_download_error(exc)  # YouTube chặn/không cho tải: người dùng tự xử lý được, nên nói rõ
+        # Tài liệu vượt giới hạn đọc (ingest.document_limits): người dùng tự tách nhỏ được, nên cũng nói rõ lý do.
+        limited = str(exc) if isinstance(exc, DocumentLimitError) else None
         _update_job(
             job_id,
             status="error",
             phase="error",
-            message=refused or GENERIC_ERROR_MESSAGE,
+            message=refused or limited or GENERIC_ERROR_MESSAGE,
             _error=job_store.SOURCE_REFUSED_ERROR if refused else type(exc).__name__,
             _error_detail=_safe_diagnostic(exc),
         )
@@ -654,9 +659,9 @@ async def upload_document(file: UploadFile = File(...), owner_id=None, project_i
 
 
 def error_message(job):
-    """Thông báo cho job lỗi: lời giải thích khi nguồn từ chối cho tải, còn lại là câu chung (chi tiết lỗi chỉ ở
-    nhật ký máy chủ và trong ``error_detail`` đã làm sạch)."""
-    if job.get("_error") == job_store.SOURCE_REFUSED_ERROR and job.get("message"):
+    """Thông báo cho job lỗi: lời giải thích khi nguồn từ chối cho tải hoặc tài liệu vượt giới hạn đọc, còn lại là
+    câu chung (chi tiết lỗi chỉ ở nhật ký máy chủ và trong ``error_detail`` đã làm sạch)."""
+    if job.get("_error") in SHOWN_ERRORS and job.get("message"):
         return job["message"]
     return GENERIC_ERROR_MESSAGE
 

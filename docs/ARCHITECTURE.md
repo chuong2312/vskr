@@ -182,10 +182,10 @@ stateDiagram-v2
 | Người dùng | Đăng nhập | Lưu ở đâu | Quyền, hạn mức |
 |---|---|---|---|
 | Admin | tài khoản trong `.env`, mật khẩu băm Argon2id; có CSRF, chặn khi đăng nhập sai nhiều lần | phiên trong `data/admin_sessions.sqlite3` (băm token) | xem và đổi trạng thái mọi học liệu |
-| Người học | tự đăng ký (giới hạn số lần theo IP), giữ phiên bằng cookie | `data/accounts.sqlite3`: tài khoản, phiên, hội thoại, đánh giá 👍/👎 (bảng `answer_feedback`, xoá theo hội thoại, không lưu IP); tối đa 120 lần đánh giá mỗi giờ | video 1 GiB, dài 2 giờ; tài liệu 100 MB; 2 job cùng lúc, 20 job mỗi ngày |
+| Người học | tự đăng ký (giới hạn số lần theo IP), giữ phiên bằng cookie | `data/accounts.sqlite3`: tài khoản, phiên, hội thoại, đánh giá 👍/👎 (bảng `answer_feedback`, xoá theo hội thoại, không lưu IP); tối đa 120 lần đánh giá mỗi giờ | video 1 GiB, dài 2 giờ; tài liệu 100 MB; 2 job cùng lúc, 20 job mỗi ngày; nạp bằng URL cần xác nhận firewall egress (hoặc chủ dự án bật `ingest.learner_url_ingest_without_firewall`) |
 | Khách | không cần tài khoản, nhận diện bằng cookie khách | cookie trên trình duyệt; không lưu lịch sử hội thoại | chỉ tải file lên, chưa được nạp bằng URL; video 100 MB, dài 15 phút; tài liệu 20 MB; 1 job cùng lúc, 3 job mỗi ngày |
 
-Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ nạp được URL khi bật `ingest.guest_url_ingest_enabled` và đã xác nhận có firewall chặn kết nối ra mạng nội bộ.
+Hạn mức lấy từ mục `limits` trong `configs/models.yaml`. Khách chỉ nạp được URL khi bật `ingest.guest_url_ingest_enabled` và đã xác nhận có firewall chặn kết nối ra mạng nội bộ. Người học nạp URL cũng cần xác nhận firewall đó, trừ khi chủ dự án bật `ingest.learner_url_ingest_without_firewall` (chấp nhận rủi ro); upload file không bị ảnh hưởng. Tài liệu tải lên bị giới hạn khi đọc theo `ingest.document_limits`.
 
 ## Thư mục
 

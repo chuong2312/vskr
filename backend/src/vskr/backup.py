@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -31,6 +32,11 @@ DB_LOCK_TIMEOUT_S = 30.0  # tổng thời gian chờ tối đa khi CSDL nguồn 
 JOBS_BUSY_TIMEOUT_S = 1.0
 RACY_WINDOW_S = 2.0  # file sửa gần lúc sao lưu thì không ghi dấu nhận biết (kiểu "racy git")
 STALE_DAYS = 7
+ENV_UNSAFE_DEST = (
+    "Ổ đích không giữ được quyền 0600 (thường là ổ Windows /mnt/* chưa bật metadata), nên không chép .env "
+    "(chứa khoá bí mật) vào đó. Bật metadata trong /etc/wsl.conf: [automount] options = \"metadata\", rồi chạy "
+    "wsl --shutdown trên Windows; hoặc chọn thư mục đích nằm trong Linux; hoặc bỏ --include-env."
+)
 
 
 class BackupError(Exception):
@@ -160,6 +166,27 @@ def _git_commit(repo_root):
 def _signature(st):
     """Dấu nhận biết file nguồn: kích thước, mtime_ns, ctime_ns, inode. ctime không đặt lại được bằng utime."""
     return [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+
+
+def _keeps_private_mode(directory):
+    """Thư mục có giữ được quyền 0600 không: tạo một file thử, ``chmod 0o600``, đọc lại quyền rồi xoá file thử.
+
+    Ổ Windows ``/mnt/*`` (DrvFs) chưa bật ``metadata`` thì ``chmod`` không có tác dụng (Microsoft Learn, "File
+    permissions for WSL"), nên file chép vào đó vẫn đọc được bởi người khác.
+    """
+    try:
+        fd, probe = tempfile.mkstemp(prefix=".vskr-thu-quyen-", dir=directory)
+    except OSError as exc:
+        raise BackupError(f"Không thử được quyền file ở thư mục đích {directory}: {exc.strerror or exc}")
+    try:
+        os.close(fd)
+        os.chmod(probe, 0o600)
+        return (os.stat(probe).st_mode & 0o077) == 0
+    finally:
+        try:
+            os.unlink(probe)
+        except OSError:
+            pass
 
 
 def _mkdir_private(path):
@@ -300,6 +327,8 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
         env_path = Path(env_path)
         if not env_path.is_file():
             raise BackupError(f"Không thấy file .env: {env_path}")
+        if not _keeps_private_mode(dest):  # thử trước khi ghi bất cứ gì: không để bí mật nằm ở nơi ai cũng đọc được
+            raise BackupError(ENV_UNSAFE_DEST)
     free = _free_bytes(dest)
     if free < need + SPACE_MARGIN:
         raise BackupError(f"Ổ đích không đủ chỗ: cần khoảng {(need + SPACE_MARGIN) / 1e6:.0f} MB, còn {free / 1e6:.0f} MB.")
@@ -365,6 +394,8 @@ def create_backup(data, dest, env_path=None, keep=None, repo_root=ROOT, log=prin
             _mkdir_private(partial / "env")
             shutil.copy2(env_path, partial / "env" / ".env")
             os.chmod(partial / "env" / ".env", 0o600)
+            if os.stat(partial / "env" / ".env").st_mode & 0o077:  # lớp chặn thứ hai; khối except xoá cả .partial
+                raise BackupError(ENV_UNSAFE_DEST)
             manifest["env/.env"] = _sha256(partial / "env" / ".env")
         lines = "".join(f"{h}  {rel}\n" for rel, h in sorted(manifest.items()))
         (partial / MANIFEST).write_text(lines, encoding="utf-8")

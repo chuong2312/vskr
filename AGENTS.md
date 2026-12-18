@@ -16,7 +16,7 @@ VSKR (Video Semantic Knowledge Retrieval) là đồ án hỏi đáp bài giảng
 
 ## 2. Verification Commands
 
-### Fast check (chạy sau mỗi lần sửa file, < 10 giây — dùng trong `.agents/hooks.json`)
+### Fast check (chạy sau mỗi lần sửa file, < 15 giây; hook `.agents/hooks.json` chỉ tự chạy trong Antigravity, agent khác chạy tay)
 - **Tự động theo file vừa sửa (Python & JS):**
   ```bash
   python3 scripts/verify_edit.py <đường-dẫn-file>
@@ -56,7 +56,7 @@ VSKR (Video Semantic Knowledge Retrieval) là đồ án hỏi đáp bài giảng
 - **Kế hoạch bắt buộc trước khi sửa:** Mọi tính năng mới hoặc thay đổi chạm từ 3 file trở lên bắt buộc phải lập kế hoạch tại `docs/plans/NN-ten-task.md` (theo mẫu [docs/plans/_TEMPLATE.md](docs/plans/_TEMPLATE.md)) và chờ chủ dự án duyệt trước khi sửa code. Đây là vị trí chuẩn duy nhất cho mọi kế hoạch mới.
 - **Thực thi từng bước nhỏ:** Chia kế hoạch thành các bước tối đa 1–2 file mỗi bước; hoàn thành bước nào chạy xanh `Verification Commands` và commit bước đó trước khi sang bước mới. Hỏi duyệt trước khi xóa file, tái cấu trúc lớn hoặc đổi hướng; tác vụ chỉ đọc kết thúc ở báo cáo.
 - **Cập nhật lịch sử nâng cấp:** Sau mỗi đợt nâng cấp hoặc thay đổi kiến trúc đáng kể, bắt buộc cập nhật [docs/STATUS.md](docs/STATUS.md) (ngày, PR/commit, module thay đổi, lý do và chỉ số trước–sau nếu có đo thực nghiệm, không bịa số).
-- **Phân vai 3 nơi lưu trạng thái:** [docs/STATUS.md](docs/STATUS.md) giữ mốc nâng cấp & số liệu phục vụ NCKH; [.ai/HANDOFF.md](.ai/HANDOFF.md) chỉ giữ trạng thái phiên làm dở hiện tại (ngắn gọn, ghi đè sạch khi chuyển phiên); `Engram` lưu quyết định kỹ thuật / lỗi đặc thù để chủ động `mem_search` khi cần.
+- **Phân vai 3 nơi lưu trạng thái:** [docs/STATUS.md](docs/STATUS.md) giữ mốc nâng cấp & số liệu phục vụ NCKH; `.ai/HANDOFF.md` (file cục bộ, không có trong repo) chỉ giữ trạng thái phiên làm dở hiện tại (ngắn gọn, ghi đè sạch khi chuyển phiên); `Engram` lưu quyết định kỹ thuật / lỗi đặc thù để chủ động `mem_search` khi cần.
 - **Bản đồ tài liệu (Progressive Disclosure — chỉ mở file đúng lĩnh vực đang làm):**
   - [docs/PIPELINE.md](docs/PIPELINE.md): luồng ingestion đa phương thức, slide/code_text, chỉ mục, truy xuất lai, KG, reranker.
   - [docs/API_CONTRACT.md](docs/API_CONTRACT.md): hợp đồng endpoint FastAPI (`public.py`, `admin.py`), 3 vai trò và luồng gọi API Vanilla JS.
@@ -64,4 +64,4 @@ VSKR (Video Semantic Knowledge Retrieval) là đồ án hỏi đáp bài giảng
   - [docs/DECISIONS.md](docs/DECISIONS.md): quyết định kỹ thuật đã chốt (không tự suy diễn ngược lại).
   - [docs/ACCESS_MATRIX.md](docs/ACCESS_MATRIX.md): ma trận quyền theo từng route (mọi route `/api/*` mới phải phân loại tại đây).
   - [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md): các phát hiện bảo mật đang mở.
-  - [docs/STATUS.md](docs/STATUS.md) (> 50 KB — chỉ dùng `rg` hoặc đọc mục "Đang làm dở"); [docs/ROADMAP.md](docs/ROADMAP.md); [.ai/HANDOFF.md](.ai/HANDOFF.md).
+  - [docs/STATUS.md](docs/STATUS.md) (> 50 KB — chỉ dùng `rg` hoặc đọc mục "Đang làm dở"); [docs/ROADMAP.md](docs/ROADMAP.md); `.ai/HANDOFF.md` (cục bộ).

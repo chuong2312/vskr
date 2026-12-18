@@ -122,14 +122,21 @@ def library():
 
 
 def _rebuild_or_clear():
-    """Dựng lại chỉ mục sau khi xoá; không còn nội dung nào thì xoá hẳn chỉ mục. Sau đó nạp lại service."""
+    """Dựng lại chỉ mục sau khi xoá; không còn nội dung nào thì xoá hẳn chỉ mục. Sau đó nạp lại service.
+
+    Trả ``None`` nếu nạp lại thành công, hoặc câu cảnh báo tiếng Việt nếu chỉ mục đã dựng trên đĩa nhưng chưa nạp
+    được (nội dung đã xoá rồi nên không coi là lỗi xoá).
+    """
     try:
         _rebuild_index()
     except RuntimeError as exc:
         if "Không có nội dung để lập chỉ mục" not in str(exc):
             raise
         shutil.rmtree(index_dir(load_config()), ignore_errors=True)
-    _init_service(force=True)
+    if _init_service(force=True):
+        return None
+    logging.error("Đã xoá nội dung nhưng chưa nạp lại được chỉ mục: %s", state["error"])
+    return "Đã xoá, nhưng chưa nạp lại được chỉ mục mới; hãy bấm \"Tải lại chỉ mục\" và xem nhật ký máy chủ."
 
 
 def _invalidate_video_summaries(cfg, video_id: str) -> None:
@@ -167,7 +174,7 @@ def delete_video(video_id: str):
         tombstone = trash / f"video-{uuid.uuid4().hex}"
         os.replace(target, tombstone)
         try:
-            _rebuild_or_clear()
+            reload_warning = _rebuild_or_clear()
         except Exception as exc:
             logging.exception("Failed to remove video %s", video_id)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -176,7 +183,8 @@ def delete_video(video_id: str):
         shutil.rmtree(tombstone, ignore_errors=True)
         _forget_jobs("video", video_id)
         _invalidate_video_summaries(cfg, video_id)
-    return {"deleted": video_id, "already_absent": False, "ready": state["service"] is not None}
+    return {"deleted": video_id, "already_absent": False, "ready": state["service"] is not None,
+            "reload_warning": reload_warning}
 
 
 def delete_document(document_id: str):
@@ -197,7 +205,7 @@ def delete_document(document_id: str):
         tombstone = trash / f"document-{uuid.uuid4().hex}"
         os.replace(target, tombstone)
         try:
-            _rebuild_or_clear()
+            reload_warning = _rebuild_or_clear()
         except Exception as exc:
             logging.exception("Failed to remove document %s", document_id)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -205,7 +213,8 @@ def delete_document(document_id: str):
             raise HTTPException(500, "Chưa xóa được tài liệu; dữ liệu gốc đã được giữ lại. Hãy kiểm tra nhật ký máy chủ.") from exc
         shutil.rmtree(tombstone, ignore_errors=True)
         _forget_jobs("document", document_id)
-    return {"deleted": document_id, "already_absent": False, "ready": state["service"] is not None}
+    return {"deleted": document_id, "already_absent": False, "ready": state["service"] is not None,
+            "reload_warning": reload_warning}
 
 
 def _log_admin_view(cfg, meta, kind: str, item_id: str, admin: bool) -> None:

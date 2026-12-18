@@ -227,9 +227,21 @@ def _process_ingest_job(job_id, source):
         if context_warning:
             warnings.append(context_warning)
         _update_job(job_id, phase="reload", message="Đang nạp lại chỉ mục…")
-        _init_service(force=True)
-        if state["service"] is None:
-            raise RuntimeError(state["error"] or "Không nạp được chỉ mục mới.")
+        if not _init_service(force=True):
+            # Chỉ mục mới đã dựng xong trên đĩa nhưng chưa nạp được (service cũ, nếu có, vẫn đang chạy).
+            reload_error = state["error"] or "Không nạp được chỉ mục mới."
+            logging.error("Job %s: chỉ mục đã dựng nhưng chưa nạp được: %s", job_id, reload_error)
+            _update_job(
+                job_id,
+                status="error",
+                phase="error",
+                message=("Chỉ mục trên đĩa đã dựng xong nhưng chưa nạp được: "
+                         f"{_safe_diagnostic(reload_error)}. Admin hãy bấm \"Tải lại chỉ mục\" sau khi sửa lỗi."),
+                _error="IndexReloadError",
+                _error_detail=_safe_diagnostic(reload_error),
+            )
+            audit.write_event("ingest.complete", target_id=job_id, kind=source["kind"], result="error")
+            return
         message = "Nội dung đã sẵn sàng để hỏi đáp."
         if warnings:
             message += " " + " ".join(warnings)

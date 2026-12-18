@@ -14,7 +14,7 @@ from .retrieval.embedder import Embedder
 from .retrieval.hyde import generate_passage
 from . import qa as qa_module
 from . import time_range
-from .qa import answer_question, build_time_note
+from .qa import answer_question, build_time_note, verify_overview_answer
 from .retrieval import question_intent
 from .retrieval.question_intent import OverviewGate, is_overview_question
 from .retrieval.retriever import Retriever
@@ -444,6 +444,9 @@ class Service:
         ``intent="overview"`` (nút "Tóm tắt video") coi câu hỏi là tổng quan mà không cần nhận diện (vẫn cần cờ
         ``retrieval.overview_route``); câu gõ tay được nhận diện bằng luật, cổng cosine rồi LLM phân loại (``_check_overview``).
         ``timing.route_check`` ghi lớp nào quyết định: ``intent``, ``rule``, ``router_gate_skip``, ``llm_yes``, ``llm_no``, ``llm_error``.
+        ``retrieval.overview_verify`` (mặc định tắt): câu tổng quan có cả video vừa một phần (clip ngắn) thì câu trả lời
+        được kiểm thêm một lần với nguyên văn cả video (``qa.verify_overview_answer``); ``timing.overview_verify`` ghi
+        ``changed``, ``unchanged`` hoặc ``kept_draft:<lý do>``, ``timing.verify_s`` là thời gian kiểm.
 
         ``hyde`` bật/tắt HyDE cho riêng lời gọi này (``None`` theo ``retrieval.hyde``). HyDE chỉ chạy với câu hỏi
         thường (không có mốc thời gian) ở chế độ ``hybrid``: lời gọi Ollama sinh đoạn giả định chạy dưới ``llm_lock``
@@ -504,6 +507,7 @@ class Service:
         note = None
         answer_lcfg = self.cfg["llm"]
         plan = None
+        single_part_chunks = None  # câu tổng quan có cả video vừa một phần: nguyên văn cho bước kiểm bản nháp
         hyde_s = None
         answered_by = "local"
         gemini_info = None
@@ -540,6 +544,8 @@ class Service:
                     return self._range_too_long(window, len(plan), mode, t0, guest=guest, overview=overview,
                                            route_timing=route_timing)
                 if plan is not None and len(plan) == 1:
+                    if overview:
+                        single_part_chunks = plan[0].chunks
                     # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
                     complete_note = build_time_note(start, end, ranges, complete=True, overview=overview)
                     if time_range.chunks_fit(question, plan[0].chunks, int(self.cfg["llm"]["num_ctx"]), complete_note):
@@ -578,6 +584,14 @@ class Service:
                     # IDF của BM25 trên toàn chỉ mục giúp qa giữ đúng phần liên quan khi phải rút gọn nguồn.
                     res = answer_question(question, hits, answer_lcfg, term_weights=retriever.index.bm25.idf,
                                           note=note)
+                if (single_part_chunks is not None and self.cfg["retrieval"].get("overview_verify", False)
+                        and res["found"] and not res.get("no_sources")):
+                    # Kiểm bản nháp với nguyên văn cả video (đường nguyên văn hay một bản tóm tắt đều vậy), vẫn trong khoá GPU.
+                    t_verify = time.time()
+                    res, extra_timing["overview_verify"] = verify_overview_answer(
+                        res, single_part_chunks, self._range_llm_cfg(),
+                        int(self.cfg["retrieval"]["time_answer_budget_ctx"]))
+                    extra_timing["verify_s"] = round(time.time() - t_verify, 2)
             finally:
                 if llm_lock is not None:
                     llm_lock.release()

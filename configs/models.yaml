@@ -234,6 +234,10 @@ retrieval:
   overview_classifier_num_predict: 8   # token tối đa của lần phân loại (một từ)
   overview_gate_retry_s: 60            # dựng cổng cosine lỗi thì thử lại sau chừng này giây (giữa chừng coi mọi câu rơi qua luật là câu thường)
   overview_cache_size: 256             # LRU quyết định của LLM theo câu hỏi chuẩn hoá (chỉ nhớ câu LLM trả lời được)
+  # Kiểm bản nháp câu tổng quan (T7, docs/plans/06; mặc định tắt). Khi cả video vừa một phần (clip ngắn), gọi llm.model
+  # thêm một lần (temperature 0) với nguyên văn cả video để xoá ý không có chỗ dựa (lý do, mục đích... video không nói),
+  # theo cách "verify with citations" và Chain-of-Verification rút gọn. Lỗi hoặc kết quả đáng ngờ thì giữ bản nháp.
+  overview_verify: false
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng

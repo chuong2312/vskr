@@ -188,18 +188,20 @@ def _call(section, provider, messages, transport):
             "usage": data.get("usage") or {}}
 
 
-def generate(cfg, build_messages, *, budget, allow_repack, transport=None):
+def generate(cfg, build_messages, *, budget, allow_repack, overrides=None, transport=None):
     """Thử lần lượt các bên phụ; trả ``(kết quả, thông tin)`` của bên đầu tiên trả lời được.
 
     ``build_messages(num_ctx)`` dựng tin nhắn theo ngân sách nguồn (token). ``budget`` là ngân sách bên gọi yêu cầu;
     ``allow_repack`` cho phép gói lại theo ``min(budget, providers[].num_ctx)``. Khi không cho gói lại (tóm tắt cả video, ghi
     chú "toàn bộ nội dung" chỉ đúng với đúng ngân sách đó), bên có ``num_ctx`` nhỏ hơn ``budget`` bị bỏ qua mà không cooldown.
+    ``overrides`` (``max_output_tokens``, ``timeout_s``) thay khoá cùng tên của từng bên cho riêng lần gọi này.
     Thông tin gồm ``provider``, ``model``, ``tried`` (``[{"provider", "outcome"}]``, không có khoá). ``transport`` thay
     transport của ``httpx`` trong test.
     """
     section = settings(cfg)
     tried = []
     for provider in active_providers(cfg):
+        provider = {**provider, **(overrides or {})}
         name = provider["name"]
         left = cooling(name)
         if left > 0:

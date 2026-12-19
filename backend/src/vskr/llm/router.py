@@ -14,20 +14,26 @@ Hạn chế đã biết: chỉ kiểm số trích dẫn, chưa kiểm nội dung
 riêng, chưa gộp); câu Gemini diễn đạt kiểu "tài liệu không đề cập… [1]" vẫn được coi là trả lời. Trích dẫn dạng
 "[1-3]" không được đọc (giống ``qa.extract_citations``).
 """
+import logging
 import re
 
 from .. import qa
-from . import gemini
+from . import fallback, gemini
 
 ROLES = ("admin", "user", "guest")
 CANONICAL_OVERVIEW_QUESTION = "Hãy tóm tắt có cấu trúc toàn bộ nội dung chính của video bài giảng này."
 _CITE_NUMBERS = re.compile(r"\[\s*(?:Nguồn\s*)?(\d+(?:\s*[,;]\s*(?:Nguồn\s*)?\d+)*)\s*\]", re.IGNORECASE)
 
 
+def external_available(cfg):
+    """Có đường ngoài máy sẵn sàng: Gemini (bật + có khoá) hoặc, khi ``llm_fallback.enabled``, một bên phụ có khoá."""
+    return gemini.available(cfg) or fallback.available(cfg)
+
+
 def escalation_reason(cfg, res, hits, *, role, deep=False):
     """Lý do chuyển câu hỏi lên Gemini (``"deep"``, ``"local_refused"``) hoặc ``None``."""
     gcfg = cfg.get("gemini") or {}
-    if role == "guest" or not gemini.available(cfg):
+    if role == "guest" or not external_available(cfg):
         return None
     if deep and role in (gcfg.get("deep_roles") or []):
         return "deep"
@@ -39,7 +45,7 @@ def escalation_reason(cfg, res, hits, *, role, deep=False):
 def overview_allowed(cfg, *, role):
     """``True`` khi Gemini sẵn sàng, ``gemini.overview`` bật và ``role`` nằm trong ``gemini.overview_roles``."""
     gcfg = cfg.get("gemini") or {}
-    return bool(gcfg.get("overview")) and role in (gcfg.get("overview_roles") or []) and gemini.available(cfg)
+    return bool(gcfg.get("overview")) and role in (gcfg.get("overview_roles") or []) and external_available(cfg)
 
 
 def _cited_numbers(text):
@@ -47,7 +53,7 @@ def _cited_numbers(text):
 
 
 def ask_gemini(cfg, question, hits, *, term_weights=None, note=None, max_output_tokens=None, num_ctx=None,
-               timeout_s=None, generate=None):
+               timeout_s=None, generate=None, fallback_transport=None):
     """Hỏi Gemini với ``hits`` (đã lọc chỉ còn nguồn công khai). Trả ``(kết quả kiểu answer_question hoặc None, info)``.
 
     Prompt giống hệt lần hỏi Ollama (``qa.build_messages``), nhưng ngân sách nguồn theo ``gemini.num_ctx`` (cửa sổ lớn
@@ -57,6 +63,11 @@ def ask_gemini(cfg, question, hits, *, term_weights=None, note=None, max_output_
     ``num_ctx`` thay ``gemini.num_ctx`` làm ngân sách nguồn; ``max_output_tokens`` và ``timeout_s`` thay khoá cùng tên
     của ``gemini`` cho riêng lần gọi này, ghi đè trên bản sao (``cfg`` không đổi). Tóm tắt cả video dùng chúng để có
     ngân sách, trần trả lời và thời gian chờ riêng.
+
+    Khi ``llm_fallback.enabled`` bật và Gemini lỗi/hết lượt/chưa sẵn sàng thì thử lần lượt các bên phụ (``llm.fallback``);
+    ``num_ctx`` do bên gọi đặt (tóm tắt cả video) thì bên phụ có ngữ cảnh nhỏ hơn bị bỏ qua thay vì gói lại, vì ghi chú
+    "toàn bộ nội dung" chỉ đúng với đúng ngân sách đó. ``info["provider"]``/``info["model"]`` ghi bên đã trả lời.
+    Cờ tắt thì đường chạy y như trước.
     """
     generate = generate or gemini.generate
     budget = int(cfg["gemini"]["num_ctx"] if num_ctx is None else num_ctx)
@@ -69,9 +80,29 @@ def ask_gemini(cfg, question, hits, *, term_weights=None, note=None, max_output_
     if timeout_s is not None:
         overrides["timeout_s"] = float(timeout_s)
     call_cfg = {**cfg, "gemini": {**cfg["gemini"], **overrides}} if overrides else cfg
-    out = generate(call_cfg, messages)
+    provider = "gemini"
+    tried = None
+    if not fallback.enabled(cfg):
+        out = generate(call_cfg, messages)
+    else:
+        try:
+            if not gemini.available(cfg):
+                raise gemini.GeminiError("Gemini chưa sẵn sàng (tắt hoặc thiếu khoá).")
+            out = generate(call_cfg, messages)
+        except gemini.GeminiError as primary_exc:
+            logging.warning("Gemini không trả lời được, thử đường phụ: %s", primary_exc)
+
+            def build(n):
+                return qa.build_messages(question, hits, num_ctx=n, packing=cfg["llm"].get("context_packing", "extract"),
+                                         term_weights=term_weights, note=note)
+
+            out, fb_info = fallback.generate(cfg, build, budget=budget, allow_repack=num_ctx is None,
+                                             overrides=overrides, transport=fallback_transport)
+            provider, tried = fb_info["provider"], fb_info["tried"]
     text = qa.strip_think(out["text"]).strip()
     info = {"model": out.get("model"), "cached": bool(out.get("cached")), "n_sources": len(hits)}
+    if tried is not None:
+        info.update(provider=provider, tried=tried)
     if qa.is_not_found(text):
         info["status"] = "refused"
         return None, info

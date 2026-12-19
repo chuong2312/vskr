@@ -1,6 +1,6 @@
 # Kế hoạch: 07 — Gom luật "chủ sở hữu / quyền xem" về một chỗ (mục #16 của đợt rà soát 2026-12-18)
 
-- **Nhánh:** `refactor/visibility-owner-rule`, từ main 1be8bc7, rebase lên 7021d28.
+- **Nhánh:** `refactor/visibility-owner-rule`, từ main 1be8bc7, rebase lên 7021d28, rồi lên 1b531df (main đã gộp #110, #111).
 - **Giao việc:** Chủ dự án giao 2026-12-18/19: làm theo khuyến nghị được cộng đồng đồng thuận (OWASP: tập trung kiểm tra quyền).
 - **Nguồn khuyến nghị:** OWASP Authorization Cheat Sheet ("Enforce Least Privileges", "Deny by Default", "Validate the Permissions on Every Request", kiểm thử mọi điểm vào) và OWASP Authorization Patterns (đặt logic phân quyền ở một thành phần dùng chung). Bản sao luật viết mỗi nơi một kiểu sẽ lệch nhau dần và thành lỗi phân quyền.
 
@@ -168,7 +168,7 @@ Cả bốn số bằng 0 nghĩa là hành vi trên dữ liệu thật không đ�
 - **Cách rollback:** `git revert <commit>` từng bước (mỗi bước một commit, độc lập theo thứ tự ngược).
 
 ## 10. Kết quả (2026-12-19)
-- **Đã làm:** bước 1–6, mỗi bước một commit trên nhánh `refactor/visibility-owner-rule`. Chưa push, chưa mở PR.
+- **Đã làm:** bước 1–6, mỗi bước một commit trên nhánh `refactor/visibility-owner-rule`.
 - **Soát bảo mật độc lập 2026-12-19: không thấy lỗi.** Làm thêm theo góp ý của lần soát, mỗi việc một commit:
   - `owned_by` trả `False` khi người xem không có danh tính, kèm test (§5).
   - Test đầu-cuối đường gửi Gemini (`TestGeminiEgressEndToEnd`): chỉ mục thật, meta công khai thiếu chủ, đoạn ghi chủ. Câu bị local từ chối (`local_refused`), câu hỏi sâu (`deep`) và tóm tắt video (`_overview_by_gemini`) đều trả `not_public`; `gemini.generate` (giả, không gọi mạng) không được gọi. Mỗi test có đối chứng: meta có dấu admin đã duyệt thì `generate` được gọi đúng một lần.
@@ -176,6 +176,7 @@ Cả bốn số bằng 0 nghĩa là hành vi trên dữ liệu thật không đ�
 - **Kiểm chứng:**
   - Trên nền 1be8bc7: full verify từ 1175 lên 1194 test OK, 7 lệnh JS exit 0.
   - Sau rebase lên 7021d28: 1215 test OK. Sau ba commit bổ sung: 1221 test OK, 7 lệnh JS exit 0.
+  - Sau rebase lên 1b531df (main đã có #110, #111): 1228 test OK, 7 lệnh JS exit 0. Đây cũng là lần chạy thử ba thay đổi cùng nhau.
   - `tests/access/test_owner_rule.py` có 20 test mới; `tests/access/test_visibility.py` có 5 test mới.
 - **Test ghim thay đổi hành vi:** chạy lại các test D1–D4 trên mã cũ (chép tạm `library.py`/`public.py` của 1be8bc7) thì đỏ, trên mã mới thì xanh.
   - `TestLibraryEntryPoints`: 8 lỗi trên mã cũ.
@@ -190,8 +191,7 @@ Cả bốn số bằng 0 nghĩa là hành vi trên dữ liệu thật không đ�
     - Các đường nạp tìm bằng `rg` đều ghi `visibility` (`pipeline/ingest.py`, `pipeline/documents.py`, `api/handlers/jobs.py`), nên hai bên chỉ lệch với meta cũ hoặc meta sửa tay.
   - `pipeline/chapters.py:270` (`_gemini_allowed`, dùng ở `:326`): gọi `shareable_outside(meta)` mà không truyền `chunk_owner`.
     - Với dữ liệu kiểu D1 nhưng công khai (meta thiếu chủ, đoạn ghi chủ), lệnh `vskr chapters` (chỉ gọi từ `cli.py:158`) có thể gửi lời giảng lên Gemini. Hỏi đáp và tóm tắt video thì đã chặn.
-    - Dữ liệu do code hiện tại sinh ra không có trường hợp này (§4). Số D1 ở §8 bằng 0 thì dữ liệu thật cũng không có.
+    - Dữ liệu do code hiện tại sinh ra không có trường hợp này (§4), và dữ liệu thật hiện cũng không có (§8: D1 = 0).
   - `access/accounts.py:356` (`_migrate_legacy_visibility`): đọc khoá chủ thô trong migration một lần. Cố ý giữ vì migration phải đọc đúng dạng dữ liệu cũ.
-- **Chưa kiểm:**
-  - Số nguồn bị ảnh hưởng trên `data/` thật. Agent không đọc `data/`; chủ dự án chạy lệnh ở §8.
-  - Chưa chạy với server thật hay Gemini thật. Test dùng `generate` giả, không gọi mạng.
+- **Kiểm trên dữ liệu thật (§8):** ngày 2026-12-19, Claude chạy lệnh §8 ở phiên chính. Lệnh chỉ đọc, chỉ in số, không in id hay chủ; agent viết code không đọc `data/`. Kết quả: 4 nguồn trong chỉ mục, 4 meta; D1 = D2 = D3 = D4 = 0, nên hành vi trên dữ liệu thật không đổi.
+- **Chưa kiểm:** chưa chạy với server thật hay Gemini thật. Test dùng `generate` giả, không gọi mạng.

@@ -136,7 +136,7 @@ const state = {
   uploadLimits: null, maxQuestionChars: 500,
   sourcesByTurn: new Map(), answersByTurn: new Map(), activeTurnId: null, activeSourceKey: null, turnCounter: 0,
   conversationLoadToken: 0, preferredConversationVideoId: null,
-  retryUntil: 0, retryInterval: null, retryPanel: null, retryButton: null, retryTurn: null,
+  retryUntil: 0, retryInterval: null, retryTimer: null, retryPanel: null, retryButton: null, retryTurn: null, retryNotice: "",
   asking: false, summarizing: false,
   conversationSource: { source_id: null, source_type: "library", title: "Cả thư viện" },
   drafts: new Map(), draftId: "draft-1", segmentContext: null, segmentVideoId: null,
@@ -371,16 +371,20 @@ const findAll = (node) => (node.children || []).flatMap((c) => typeof c === "str
   await api.submitQuestion("Câu hỏi chờ GPU lần hai");
   const secondTimer = timers.at(-1);
   nextAskError = new ApiError("Mô hình đang bận", 503, 5);
+  const timersBeforeSecondRetry = timers.length;
   secondTimer.fn();
   await new Promise((r) => setTimeout(r, 10));
-  out.autoRetryOnce = { timersAfter: timers.length, hasManualRetry: Boolean(state.retryButton) };
+  out.autoRetryOnce = { newTimers: timers.length - timersBeforeSecondRetry, hasManualRetry: Boolean(state.retryButton) };
 
-  // 11. Gửi câu khác trong lúc chờ thì huỷ hẹn giờ; 503 không có Retry-After thì không hẹn giờ.
+  // 11. Gửi câu khác trong lúc chờ thì huỷ hẹn giờ và lượt cũ hiện lại thông báo bận (không treo "Đang chờ…");
+  //     503 không có Retry-After thì không hẹn giờ.
   nextAskError = new ApiError("Mô hình đang bận", 503, 5);
   await api.submitQuestion("Câu sẽ bị thay");
   const pendingTimer = timers.at(-1);
+  const replacedTurn = $("#conversation").children.at(-1);
   await api.submitQuestion("Câu khác");
   out.cancelOnNewQuestion = pendingTimer.cancelled;
+  out.cancelledTurnText = statusText(replacedTurn);
   const timersBeforeNoHeader = timers.length;
   nextAskError = new ApiError("Mô hình đang bận", 503, 0);
   await api.submitQuestion("Câu không có Retry-After");
@@ -461,10 +465,11 @@ class TestOverviewButtonBehavior(unittest.TestCase):
         self.assertEqual(auto["sentWhileWaiting"], 1)
         self.assertEqual(auto["sentAfterTimer"], 2)
         self.assertTrue(auto["sameQuestion"])
-        self.assertEqual(self.out["autoRetryOnce"], {"timersAfter": self.out["autoRetryOnce"]["timersAfter"], "hasManualRetry": True})
+        self.assertEqual(self.out["autoRetryOnce"], {"newTimers": 0, "hasManualRetry": True})
 
     def test_503_khong_tu_thu_lai_khi_gui_cau_khac_hoac_thieu_retry_after(self):
         self.assertTrue(self.out["cancelOnNewQuestion"])
+        self.assertEqual(self.out["cancelledTurnText"], ["Mô hình đang bận"])
         self.assertTrue(self.out["noHeaderNoTimer"])
 
     def test_regenerate_and_503_retry_keep_intent_and_draft_while_edit_and_normal_omit_intent(self):

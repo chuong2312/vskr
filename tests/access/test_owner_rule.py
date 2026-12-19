@@ -3,10 +3,15 @@
 Quyền xem chỉ đọc metadata của học liệu (``visibility.is_visible``); chủ ghi trên đoạn đã lập chỉ mục không mở thêm
 quyền. Đường gửi ra ngoài (Gemini) vẫn coi chủ ghi trên đoạn là có chủ.
 """
+import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from vskr.api import handlers
 from vskr.service import Service
 
 # Mỗi mục ghi rõ khác biệt của kế hoạch 07 mà nó ghim.
@@ -107,6 +112,88 @@ class TestServiceGeminiEgress(unittest.TestCase):
                 _, _, ask = self._ask_gemini(meta, chunk)
                 ask.assert_called_once()
                 self.assertEqual(ask.call_args.args[2], [{"chunk": chunk}])
+
+
+DOCUMENTS = {
+    "d-mine": {"document_id": "d-mine", "title": "Tài liệu của u1", "owner_id": "u1", "visibility": "private"},
+    "d-legacy": {"document_id": "d-legacy", "title": "Tài liệu meta thiếu chủ", "visibility": "private"},  # D1
+    "d-oldkey": {"document_id": "d-oldkey", "title": "Tài liệu khoá owner cũ", "owner": "u1",
+                 "visibility": "private"},  # D3
+}
+DOCUMENT_CHUNKS = [
+    {"document_id": "d-mine", "owner_id": "u1"},
+    {"document_id": "d-legacy", "owner_id": "u1"},
+    {"document_id": "d-oldkey"},
+]
+DOCUMENTS_SEEN = {"u1": {"d-mine", "d-oldkey"}, "u2": set(), "khach": set(), "admin": set(DOCUMENTS)}
+
+
+class TestLibraryEntryPoints(unittest.TestCase):
+    """Thư viện, ``indexed_and_visible`` và ``source_is_visible`` cho cùng kết quả với tìm kiếm."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        for document_id, meta in DOCUMENTS.items():
+            root = Path(self.temp.name) / "documents" / document_id
+            root.mkdir(parents=True)
+            (root / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            (root / "sections.json").write_text(json.dumps({"chunks": [{"section": 1}]}), encoding="utf-8")
+        self.service = fake_service(document_meta=DOCUMENTS, chunks=CHUNKS + DOCUMENT_CHUNKS)
+        for patcher in (mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": self.temp.name}),
+                        mock.patch.dict(handlers.runtime.state, {"service": self.service})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_catalog_lists_exactly_what_search_allows(self):
+        for name, ((owner_id, shared_only, admin), expected) in VIEWERS.items():
+            with self.subTest(viewer=name):
+                catalog = handlers.library.public_catalog(owner_id=owner_id, shared_only=shared_only, admin=admin)
+                self.assertEqual({item["video_id"] for item in catalog["videos"]}, expected)
+                self.assertEqual({item["document_id"] for item in catalog["documents"]}, DOCUMENTS_SEEN[name])
+                self.assertEqual(self.service._visible_sources(owner_id, shared_only, admin, None),
+                                 expected | DOCUMENTS_SEEN[name])
+
+    def test_indexed_and_visible_and_source_check_agree_with_the_catalog(self):
+        for name, ((owner_id, shared_only, admin), expected) in VIEWERS.items():
+            for kind, ids, seen in (("video", VIDEOS, expected), ("document", DOCUMENTS, DOCUMENTS_SEEN[name])):
+                for source_id in ids:
+                    with self.subTest(viewer=name, kind=kind, source=source_id):
+                        self.assertEqual(handlers.library.indexed_and_visible(
+                            kind, source_id, owner_id, shared_only=shared_only, admin=admin), source_id in seen)
+                        if not admin:  # source_is_visible không có quyền admin
+                            self.assertEqual(handlers.library.source_is_visible(
+                                kind, source_id, owner_id, shared_only=shared_only), source_id in seen)
+
+    def test_owner_written_only_on_chunks_is_not_listed_or_opened(self):
+        """D1, D2: trước đây thư viện hiện ``legacy``/``d-legacy`` cho u1 (và ``multi`` cho một trong hai chủ) nhưng mở thì 404."""
+        catalog = handlers.library.public_catalog(owner_id="u1")
+        self.assertNotIn("legacy", {item["video_id"] for item in catalog["videos"]})
+        self.assertNotIn("d-legacy", {item["document_id"] for item in catalog["documents"]})
+        for viewer in ("u1", "u2"):
+            self.assertNotIn("multi", {item["video_id"] for item in handlers.library.public_videos(owner_id=viewer)})
+            self.assertFalse(handlers.library.indexed_and_visible("video", "multi", viewer))
+
+    def test_mine_scope_follows_the_owner_in_metadata(self):
+        """D3: tab "Của tôi" so chủ ghi trong meta (kể cả khoá cũ ``owner``, chủ dạng ``u:``), không so chủ của đoạn."""
+        mine = handlers.library.public_catalog(owner_id="u1", owned_only=True)
+        self.assertEqual({item["video_id"] for item in mine["videos"]}, {"mine", "oldkey", "uprefix"})
+        self.assertEqual({item["document_id"] for item in mine["documents"]}, {"d-mine", "d-oldkey"})
+        self.assertEqual(handlers.library.public_catalog(owner_id="u2", owned_only=True),
+                         {"videos": [], "documents": []})
+
+    def test_review_fields_go_to_the_owner_in_metadata_only(self):
+        mine = {item["video_id"]: item for item in handlers.library.public_videos(owner_id="u1")}
+        self.assertEqual(mine["oldkey"]["visibility"], "private")
+        self.assertEqual(mine["uprefix"]["visibility"], "private")
+        self.assertNotIn("visibility", mine["pub"])
+        admin_view = {item["video_id"]: item for item in handlers.library.public_videos(admin=True)}
+        self.assertNotIn("visibility", admin_view["mine"])
+
+    def test_material_missing_from_the_index_is_hidden_even_for_admin(self):
+        self.service.meta["chua-xong"] = {"video_id": "chua-xong", "visibility": "public", "url": "https://youtu.be/x"}
+        self.assertNotIn("chua-xong", {item["video_id"] for item in handlers.library.public_videos(admin=True)})
+        self.assertFalse(handlers.library.indexed_and_visible("video", "chua-xong", None, admin=True))
 
 
 if __name__ == "__main__":

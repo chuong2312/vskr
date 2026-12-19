@@ -1,6 +1,6 @@
 # Kế hoạch: 08 — T7 lần 2: luật hẹp "không tự thêm lý do" cho câu trả lời tổng quan
 
-**Trạng thái (2026-12-19):** đã đo, chờ chấm mù.
+**Trạng thái (2026-12-19):** đã đo và chấm mù; **đạt cả 5 điều của luật ở Mục 8**, nên khuyến nghị bật `retrieval.overview_no_infer`. Bật hay không là quyết định của chủ dự án; trong repo cờ vẫn để `false`.
 - Tiêu chí ở Mục 8 được commit trước khi đo, ở commit "docs(plans): kế hoạch 08 …" (`cf5b7c6` trước rebase).
 - Đo trên commit "chore(config): khoá retrieval.overview_no_infer: false …" (`a03b26c` trước rebase).
 - Nhánh `fix/t7-overview-no-infer`: từ main `1be8bc7`, rebase lên `7021d28` sau khi đo. #108 và #109 không chạm đường hỏi đáp hay câu tổng quan.
@@ -206,3 +206,39 @@ node tests/web/test_admin_url_safety.cjs && node --check web/admin/admin.js && n
   - `grading/packet.md`, `grading/key.json`;
   - `score.py`, `run_measure.py`, `common.py`, `build_packet.py`;
   - `snap-before.tsv`, `snap-after.tsv`.
+
+### Chấm mù (2026-12-19)
+- **Người chấm:** grader-opus và grader-sonnet chấm cùng một gói 46 mục, trong cùng một đợt.
+  - Cả hai ghi đủ 46 dòng hợp lệ, khớp đúng 46 id của key.
+  - Cả hai chạm giới hạn sử dụng ở bước trả lời cuối, sau khi đã ghi file; mình kiểm lại file: không trùng id, đủ trường.
+- **Mức khớp giữa hai người chấm:**
+  - chỉ số chính: 27/30 (kappa 0,76);
+  - tự gắn lý do cho lệnh cấm comment: 27/30 (kappa 0,74);
+  - từ chối: 30/30 ở bộ clip và 10/10 ở bộ canh.
+
+| Trung bình 2 người chấm | `base` | `candidate` |
+|---|---|---|
+| **Câu tổng quan có ≥ 1 ý bịa (/15, chỉ số chính)** | **7,0** (Opus 8, Sonnet 6) | **1,5** (Opus 2, Sonnet 1) |
+| Tự gắn lý do cho lệnh cấm comment (/15) | 6,0 | 1,5 |
+| Từ chối, bộ clip | 0 | 0 |
+| Độ phủ ý phải nêu, bộ clip | 88,0% | 89,3% |
+| Điểm tổng bộ clip (1–5) | 3,46 | 4,13 |
+| Đối chứng ovm-33 | 3/3 ở cả hai người chấm | 3/3 ở cả hai người chấm |
+| Bộ canh: từ chối (/5) | 0 | 0 |
+| Bộ canh: độ phủ | 90,0% | 90,0% |
+| Bộ canh: điểm tổng (1–5) | 3,70 | 4,00 |
+
+- **Áp luật Mục 8:** đạt cả 5 điều. Chỉ số chính giảm 5,5 câu (cần ≥ 5). Từ chối không tăng. Độ phủ không giảm. Đối chứng 3/3. Bộ canh không tăng từ chối và không giảm độ phủ.
+- **Khuyến nghị:** bật `retrieval.overview_no_infer`. Theo AGENTS.md §3.7, cờ trong repo vẫn để `false`.
+  - Máy chủ dự án đang bật `retrieval.overview_route` ở cấu hình cục bộ. Cờ này bật được theo cùng cách.
+  - Muốn bật cho mọi bản cài thì đổi mặc định trong repo sau khi chủ dự án duyệt.
+- **Hạn chế:**
+  - Chỉ số chính chỉ đo trên một clip 89 giây (5 câu × 3 lượt). Bộ canh có 5 câu, mỗi câu 1 lượt.
+  - Không câu nào nói "video chưa giải thích", vì gemma đã bỏ câu hỏi "Tại sao?" khi tóm tắt từng phần. Luật chủ yếu chặn việc tự thêm lý do.
+  - Câu trả lời của bộ canh dài hơn (trung bình 1912 so với 1518 ký tự). Mỗi câu chậm hơn khoảng 5,6 giây ở bộ canh và 1,6 giây ở clip.
+  - Mức `base` lần này (7,0/15) gần với lần 1 ở kế hoạch 06 (8,5/15). Hai lần chấm ở hai đợt khác nhau, nên không so trực tiếp.
+- **Dữ liệu** (đã chép sang nơi lưu lâu dài): `~/vskr-handoff/eval-2026-12-19-t7b/`.
+  - Câu trả lời và số đo: `results.jsonl`.
+  - Gói chấm và key để riêng: `grading/packet.md`, `grading/key.json`.
+  - Điểm và kết quả tính: `grades/`, `score-result.txt`.
+  - Script đo và tính điểm.

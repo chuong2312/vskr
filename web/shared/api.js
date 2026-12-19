@@ -12,6 +12,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Số giây tối đa app người học còn tự thử lại khi máy bận GPU; lớn hơn thì để người dùng tự bấm "Thử lại". */
+export const GPU_AUTO_RETRY_MAX_S = 30;
+
+/** Đọc header Retry-After dạng số giây nguyên không âm; thiếu, rỗng, dạng ngày HTTP hoặc không hợp lệ thì trả 0. */
+export function retryAfterSeconds(raw) {
+  const text = String(raw ?? "").trim();
+  return /^\d+$/.test(text) ? Number(text) : 0;
+}
+
+/** Thời gian (ms) chờ trước khi tự thử lại 1 lần; trả null nếu Retry-After ngoài 1..GPU_AUTO_RETRY_MAX_S giây. */
+export function gpuAutoRetryDelayMs(retryAfter) {
+  const seconds = Number(retryAfter);
+  return Number.isInteger(seconds) && seconds >= 1 && seconds <= GPU_AUTO_RETRY_MAX_S ? seconds * 1000 : null;
+}
+
 /**
  * Gửi request tới API và trả về JSON; lỗi HTTP ném ApiError với thông báo `detail` của server.
  * @param {string} path Đường dẫn API, ví dụ "/api/ask".
@@ -31,7 +46,7 @@ export async function request(path, options = {}) {
   try { body = await response.json(); } catch { /* Một số file tải về và lỗi máy chủ không có body JSON. */ }
   if (!response.ok) {
     const message = typeof body?.detail === "string" ? body.detail : `Yêu cầu thất bại (${response.status}).`;
-    throw new ApiError(message, response.status, Number(response.headers.get("Retry-After") || 0));
+    throw new ApiError(message, response.status, retryAfterSeconds(response.headers.get("Retry-After")));
   }
   return body;
 }

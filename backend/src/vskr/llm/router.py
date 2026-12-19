@@ -46,20 +46,29 @@ def _cited_numbers(text):
     return [int(n) for m in _CITE_NUMBERS.finditer(text) for n in re.findall(r"\d+", m.group(1))]
 
 
-def ask_gemini(cfg, question, hits, *, term_weights=None, note=None, max_output_tokens=None, generate=None):
+def ask_gemini(cfg, question, hits, *, term_weights=None, note=None, max_output_tokens=None, num_ctx=None,
+               timeout_s=None, generate=None):
     """Hỏi Gemini với ``hits`` (đã lọc chỉ còn nguồn công khai). Trả ``(kết quả kiểu answer_question hoặc None, info)``.
 
     Prompt giống hệt lần hỏi Ollama (``qa.build_messages``), nhưng ngân sách nguồn theo ``gemini.num_ctx`` (cửa sổ lớn
     nên ít phải cắt nguồn). ``None`` khi Gemini cũng từ chối, bị cắt giữa chừng, không trích dẫn hoặc trích số nguồn
     không có. Ném ``gemini.GeminiError`` / ``gemini.QuotaExceeded`` để bên gọi giữ câu trả lời local.
+
+    ``num_ctx`` thay ``gemini.num_ctx`` làm ngân sách nguồn; ``max_output_tokens`` và ``timeout_s`` thay khoá cùng tên
+    của ``gemini`` cho riêng lần gọi này, ghi đè trên bản sao (``cfg`` không đổi). Tóm tắt cả video dùng chúng để có
+    ngân sách, trần trả lời và thời gian chờ riêng.
     """
     generate = generate or gemini.generate
-    messages = qa.build_messages(question, hits, num_ctx=int(cfg["gemini"]["num_ctx"]),
+    budget = int(cfg["gemini"]["num_ctx"] if num_ctx is None else num_ctx)
+    messages = qa.build_messages(question, hits, num_ctx=budget,
                                  packing=cfg["llm"].get("context_packing", "extract"), term_weights=term_weights,
                                  note=note)
-    call_cfg = cfg
+    overrides = {}
     if max_output_tokens is not None:
-        call_cfg = {**cfg, "gemini": {**cfg["gemini"], "max_output_tokens": int(max_output_tokens)}}
+        overrides["max_output_tokens"] = int(max_output_tokens)
+    if timeout_s is not None:
+        overrides["timeout_s"] = float(timeout_s)
+    call_cfg = {**cfg, "gemini": {**cfg["gemini"], **overrides}} if overrides else cfg
     out = generate(call_cfg, messages)
     text = qa.strip_think(out["text"]).strip()
     info = {"model": out.get("model"), "cached": bool(out.get("cached")), "n_sources": len(hits)}

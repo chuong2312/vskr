@@ -6,10 +6,10 @@
 - **Mục tiêu:** Đường Gemini Overview (kế hoạch 01) đưa **nguyên văn toàn bộ** đoạn của video vào một lần gọi khi vừa ngân sách, theo khuyến nghị "vừa cửa sổ ngữ cảnh thì đưa nguyên văn, không vừa mới map-reduce" (LangChain summarization tutorial; BooookScore, ICLR 2024: gộp tầng làm rơi chi tiết). Hiện `gemini.num_ctx: 32768` chỉ cho khoảng 65 nghìn ký tự, trong khi video PostgreSQL 99 phút (`OUlLQK_gN8k`, công khai, không có chủ) có 162 đoạn, khoảng 315 nghìn ký tự. Vì vậy chỉ khoảng 20% nội dung được gửi (bị `qa._pack_extract` rút gọn), mà ghi chú lại nói là "toàn bộ bài giảng".
 - **Không làm:** tóm tắt sẵn lúc nạp video (T3 đã bỏ, 2026-12-18). Map theo chương để ở một kế hoạch sau, chỉ làm sau khi có `chapters.json` thật và mốc chương chuẩn.
 - **Điều kiện hoàn thành (DoD):**
-  - [ ] Thêm `gemini.overview_num_ctx` và `gemini.overview_timeout_s` vào `configs/models.yaml`; tính năng vẫn sau cờ `gemini.overview: false`.
-  - [ ] `router.ask_gemini` nhận thêm `num_ctx=` và `timeout_s=`, ghi đè trên **bản sao** cấu hình (giống `max_output_tokens`).
-  - [ ] `Service._overview_by_gemini` dùng `overview_num_ctx`. Khi mọi phần gộp vừa ngân sách thì ghi chú nói "toàn bộ nội dung" (`complete=True`); không vừa thì ghi chú nói "lấy mẫu" (`complete=False`). `payload["gemini"]["complete"]` cho biết trường hợp nào đã xảy ra.
-  - [ ] Có test cho cả hai trường hợp vừa / không vừa và cho phần ghi đè cấu hình ở router.
+  - [x] Thêm `gemini.overview_num_ctx` và `gemini.overview_timeout_s` vào `configs/models.yaml`; tính năng vẫn sau cờ `gemini.overview: false`.
+  - [x] `router.ask_gemini` nhận thêm `num_ctx=` và `timeout_s=`, ghi đè trên **bản sao** cấu hình (giống `max_output_tokens`).
+  - [x] `Service._overview_by_gemini` dùng `overview_num_ctx`. Khi mọi phần gộp vừa ngân sách thì ghi chú nói "toàn bộ nội dung" (`complete=True`); không vừa thì ghi chú nói "lấy mẫu" (`complete=False`). `payload["gemini"]["complete"]` cho biết trường hợp nào đã xảy ra.
+  - [x] Có test cho cả hai trường hợp vừa / không vừa và cho phần ghi đè cấu hình ở router.
   - [ ] **Đo thật (cần chủ dự án duyệt riêng, xem Bước 4):** so `num_ctx` 32768 với `overview_num_ctx` trên video 99 phút. Ghi `usage` token thật, thời gian, và chấm mù độc lập (grader-opus + grader-sonnet) theo dàn ý `~/vskr-handoff/eval-2026-12-15/ref-OUlLQK_gN8k.md`.
   - [ ] Toàn bộ lệnh kiểm chứng tổng thể ở Mục 6 trả về exit code `0`.
 

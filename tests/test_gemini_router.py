@@ -11,7 +11,7 @@ from unittest import mock
 
 from tests.retrieval.test_hyde import HydeEmbedder
 from vskr.config import load_config, video_dir
-from vskr.llm import gemini, router
+from vskr.llm import fallback, gemini, router
 from vskr.retrieval import index as index_mod
 from vskr.util import write_json
 
@@ -242,6 +242,39 @@ class TestServiceRouting(unittest.TestCase):
         generate.assert_not_called()
         self.assertEqual(result["answered_by"], "local")
 
+    def _enable_fallback(self):
+        fallback.reset_state()
+        self.cfg["llm_fallback"] = {**self.cfg["llm_fallback"], "enabled": True}
+        self.cfg["llm_fallback"]["providers"] = [{**p, "enabled": True} for p in self.cfg["llm_fallback"]["providers"]]
+        env = mock.patch.dict(os.environ, {"GROQ_API_KEY": "kg", "OPENROUTER_API_KEY": "ko"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_gemini_quota_goes_to_fallback_provider_and_is_recorded(self):
+        self._enable_fallback()
+        out = {"text": "Khoá chính xác định bản ghi duy nhất [1].", "finish_reason": "STOP", "model": "gpt-oss-x",
+               "usage": {}}
+        with mock.patch.object(fallback, "_call", return_value=out) as call:
+            result, _ = self._ask(gemini_error=gemini.QuotaExceeded("429"), owner_id="u1")
+        self.assertEqual((result["answered_by"], result["answered_model"]), ("groq", "gpt-oss-x"))
+        self.assertEqual(result["gemini"]["provider"], "groq")
+        self.assertEqual([s["video_id"] for s in result["sources"]], ["pub"])
+        self.assertNotIn("BÍ MẬT", str(call.call_args.args[2]))  # chỉ nguồn công khai được gửi
+
+    def test_all_providers_fail_keeps_local_answer(self):
+        self._enable_fallback()
+        with mock.patch.object(fallback, "_call", side_effect=fallback.ProviderError("hỏng")):
+            result, _ = self._ask(gemini_error=gemini.QuotaExceeded("429"), owner_id="u1")
+        self.assertEqual((result["answered_by"], result["gemini"]["status"]), ("local", "error"))
+        self.assertNotIn("answered_model", result)
+
+    def test_guest_never_reaches_fallback(self):
+        self._enable_fallback()
+        with mock.patch.object(fallback, "_call") as call:
+            result, _ = self._ask(gemini_error=gemini.QuotaExceeded("429"), guest=True)
+        call.assert_not_called()
+        self.assertEqual(result["answered_by"], "local")
+
     def test_deep_admin_replaces_a_local_answer(self):
         result, generate = self._ask(local=ANSWERED, gemini_out=_out("Giải thích kỹ hơn [1]."), admin=True, deep=True)
         self.assertEqual((result["answered_by"], result["gemini"]["reason"]), ("gemini", "deep"))
@@ -280,6 +313,20 @@ class TestPublicAnsweredBy(unittest.TestCase):
             body = client.post("/api/ask", json={"question": "Hỏi bài"}).json()
         self.assertEqual(body["answered_by"], "gemini")
         self.assertNotIn("gemini", body)
+
+    def test_other_provider_shows_only_external_label(self):
+        from tests.asgi_client import ASGITestClient
+        from vskr.api import app
+
+        fake = {"answer": "Đáp [1]", "found": True, "cited": True, "no_sources": False, "answered_by": "groq",
+                "answered_model": "gpt-oss-x", "gemini": {"provider": "groq", "status": "answered"},
+                "sources": [{"n": 1, "source_type": "video", "video_id": "pub", "title": "T", "start": 0, "end": 5,
+                             "label": "00:00-00:05", "text": "đoạn", "link": "https://example.com/v"}]}
+        with mock.patch("vskr.api.public.handlers.ask.ask", return_value=fake), ASGITestClient(app) as client:
+            body = client.post("/api/ask", json={"question": "Hỏi bài"}).json()
+        self.assertEqual(body["answered_by"], "external")
+        self.assertNotIn("groq", str(body))
+        self.assertNotIn("answered_model", body)
 
 
 if __name__ == "__main__":

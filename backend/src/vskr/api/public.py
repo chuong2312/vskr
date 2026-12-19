@@ -692,6 +692,8 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
         }
         if result.get("answered_by") == "gemini" and not no_sources:
             response["answered_by"] = "gemini"  # giao diện ghi chú "do Gemini trả lời"; chi tiết Gemini chỉ admin thấy
+        elif result.get("answered_by") not in (None, "local") and not no_sources:
+            response["answered_by"] = "external"  # bên phụ (kế hoạch 09): người học chỉ biết "dịch vụ ngoài máy"
         if not no_sources and result.get("part_summaries"):
             part_summaries = []
             for part in result["part_summaries"]:

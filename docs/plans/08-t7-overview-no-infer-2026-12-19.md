@@ -242,3 +242,21 @@ node tests/web/test_admin_url_safety.cjs && node --check web/admin/admin.js && n
   - Gói chấm và key để riêng: `grading/packet.md`, `grading/key.json`.
   - Điểm và kết quả tính: `grades/`, `score-result.txt`.
   - Script đo và tính điểm.
+
+## 10. Bật mặc định (2026-12-19)
+- **Duyệt:** chủ dự án được hỏi có mở PR đổi mặc định của luật này không, và trả lời "làm tiếp hết mấy công việc còn giang dở đi".
+- **Thay đổi:** `retrieval.overview_no_infer: true` trong `configs/models.yaml`. Code không đổi.
+- **Test dựa vào mặc định cũ:** bật thử cờ thì 4 test trong `tests/test_service_overview.py` đỏ.
+  - 3 test so phần "cờ tắt" với phần "cờ bật", nhưng lấy phần "cờ tắt" từ cấu hình mặc định.
+  - `test_overview_runs_map_per_window_then_reduce_once` tính số phần mà không tính dòng luật trong ghi chú. Ghi chú dài thêm một dòng nên mỗi phần ít chỗ hơn, và video mẫu chia thành 14 phần thay vì 13. Đây là tác động thật của luật, đã nằm trong mức chậm thêm đo ở Mục 9.
+  - Sửa: `TestOverviewRoute` và `TestOverviewMapReduce` tự đặt `overview_no_infer: False` làm nền; các test về luật vẫn bật cờ tường minh như cũ.
+- **Các bước** (mỗi bước chạy kiểm chứng Mục 6 rồi commit):
+  1. Mục này.
+  2. `tests/test_service_overview.py`: hai lớp test tự đặt cờ tắt làm nền.
+  3. `configs/models.yaml` (`true`, sửa comment) và `docs/PIPELINE.md`.
+  4. `docs/STATUS.md` và `docs/DECISIONS.md`.
+- **Ảnh hưởng khi chạy:** chỉ câu trả lời tổng quan trên đường local thay đổi.
+  - Ghi chú có thêm một dòng luật; video dài có thể bị chia thêm một phần tóm tắt.
+  - Mỗi câu chậm hơn khoảng 1,6 giây ở clip và 5,6 giây ở video dài, câu trả lời dài hơn (Mục 9).
+  - Đường Gemini, câu hỏi thường và câu hỏi theo khoảng thời gian không đổi.
+- **Rollback:** đặt lại `false` trong cấu hình cục bộ, hoặc `git revert` commit của bước 3.

@@ -145,12 +145,16 @@ const state = {
 const questionInput = $("#question-input");
 const compactPlayerQuery = { get matches() { return compactMobile; } };
 
+const timers = [];
 const context = {
   document: { createElement: (tag) => new El(tag) },
   navigator: { onLine: true },
   sessionStorage: { removeItem() {}, setItem() {} },
   $, state, questionInput, compactPlayerQuery, ApiError,
   setInterval: () => 1, clearInterval: () => {},
+  setTimeout: (fn, ms) => { timers.push({ fn, ms, cancelled: false }); return timers.length; },
+  clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].cancelled = true; },
+  gpuAutoRetryDelayMs: (value) => (Number.isInteger(value) && value >= 1 && value <= 30 ? value * 1000 : null),
   Date, Math, Number, String, Boolean, Array, Object, JSON, Map, Set,
   updateQuestionInput: () => {
     const count = questionInput.value.length;
@@ -319,7 +323,7 @@ const findAll = (node) => (node.children || []).flatMap((c) => typeof c === "str
 
   // 6. Gặp 503 khi tóm tắt rồi bấm "Thử lại": giữ nguyên cả intent="overview" lẫn nháp câu hỏi đang gõ dở.
   questionInput.value = "Nháp không bị ghi đè khi 503";
-  nextAskError = new ApiError("Mô hình đang bận", 503, 5);
+  nextAskError = new ApiError("Mô hình đang bận", 503, 0);
   await api.summarizeCurrentVideo();
   state.retryButton.click();
   await new Promise((r) => setTimeout(r, 10));
@@ -348,6 +352,39 @@ const findAll = (node) => (node.children || []).flatMap((c) => typeof c === "str
   const beforeOff = askPayloads.length;
   await api.summarizeCurrentVideo();
   out.sentWhenFlagOff = askPayloads.length - beforeOff;
+
+  // 9. 503 kèm Retry-After 5 giây: hiện trạng thái chờ máy, hẹn giờ 5 giây rồi tự gửi lại đúng 1 lần.
+  const statusText = (turn) => findAll(turn).filter((el) => String(el.className).includes("request-status")).map((el) => el.textContent);
+  const sentBeforeAuto = askPayloads.length;
+  nextAskError = new ApiError("Mô hình đang bận", 503, 5);
+  await api.submitQuestion("Câu hỏi chờ GPU");
+  const waitingTurn = $("#conversation").children.at(-1);
+  const autoTimer = timers.at(-1);
+  out.autoRetry = { waitText: statusText(waitingTurn), delayMs: autoTimer.ms, sentWhileWaiting: askPayloads.length - sentBeforeAuto };
+  autoTimer.fn();
+  await new Promise((r) => setTimeout(r, 10));
+  out.autoRetry.sentAfterTimer = askPayloads.length - sentBeforeAuto;
+  out.autoRetry.sameQuestion = askPayloads.at(-1).question === "Câu hỏi chờ GPU";
+
+  // 10. Lần thử lại tự động mà vẫn 503: không hẹn giờ nữa, hiện nút "Thử lại" thủ công.
+  nextAskError = new ApiError("Mô hình đang bận", 503, 5);
+  await api.submitQuestion("Câu hỏi chờ GPU lần hai");
+  const secondTimer = timers.at(-1);
+  nextAskError = new ApiError("Mô hình đang bận", 503, 5);
+  secondTimer.fn();
+  await new Promise((r) => setTimeout(r, 10));
+  out.autoRetryOnce = { timersAfter: timers.length, hasManualRetry: Boolean(state.retryButton) };
+
+  // 11. Gửi câu khác trong lúc chờ thì huỷ hẹn giờ; 503 không có Retry-After thì không hẹn giờ.
+  nextAskError = new ApiError("Mô hình đang bận", 503, 5);
+  await api.submitQuestion("Câu sẽ bị thay");
+  const pendingTimer = timers.at(-1);
+  await api.submitQuestion("Câu khác");
+  out.cancelOnNewQuestion = pendingTimer.cancelled;
+  const timersBeforeNoHeader = timers.length;
+  nextAskError = new ApiError("Mô hình đang bận", 503, 0);
+  await api.submitQuestion("Câu không có Retry-After");
+  out.noHeaderNoTimer = timers.length === timersBeforeNoHeader;
 
   process.stdout.write(JSON.stringify(out));
 })().catch((err) => { console.error(err); process.exit(1); });
@@ -416,6 +453,19 @@ class TestOverviewButtonBehavior(unittest.TestCase):
         self.assertTrue(recovered["bannerHidden"])
         self.assertEqual(recovered["payload"]["source_id"], "v-3")
         self.assertEqual(recovered["payload"]["intent"], "overview")
+
+    def test_503_voi_retry_after_tu_thu_lai_dung_mot_lan(self):
+        auto = self.out["autoRetry"]
+        self.assertEqual(auto["waitText"], ["Đang chờ máy xử lý video…"])
+        self.assertEqual(auto["delayMs"], 5000)
+        self.assertEqual(auto["sentWhileWaiting"], 1)
+        self.assertEqual(auto["sentAfterTimer"], 2)
+        self.assertTrue(auto["sameQuestion"])
+        self.assertEqual(self.out["autoRetryOnce"], {"timersAfter": self.out["autoRetryOnce"]["timersAfter"], "hasManualRetry": True})
+
+    def test_503_khong_tu_thu_lai_khi_gui_cau_khac_hoac_thieu_retry_after(self):
+        self.assertTrue(self.out["cancelOnNewQuestion"])
+        self.assertTrue(self.out["noHeaderNoTimer"])
 
     def test_regenerate_and_503_retry_keep_intent_and_draft_while_edit_and_normal_omit_intent(self):
         self.assertEqual(self.out["regenerateOverviewPayload"]["intent"], "overview")

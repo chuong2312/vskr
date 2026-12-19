@@ -14,6 +14,7 @@
 - `web/shared/api.js` — thêm hàm thuần `retryAfterSeconds`, `gpuAutoRetryDelayMs`; `request()` dùng `retryAfterSeconds`.
 - `tests/web/test_retry_after.cjs` (mới) — test Node cho hai hàm trên; thêm lệnh vào `.github/workflows/tests.yml`.
 - `web/user/app.js` — trạng thái chờ GPU và tự thử lại 1 lần trong `submitQuestion`.
+- `tests/web/test_user_overview_button.py` — bộ nạp `app.js` trong Node cần thêm `setTimeout`/`gpuAutoRetryDelayMs`; kịch bản 503 cũ đổi sang `Retry-After` 0 (đường thủ công), thêm kịch bản tự thử lại.
 - `web/user/sw.js`, `web/user/index.html`, `tests/web/test_user_bundle.py` — tăng đồng bộ phiên bản PWA (`app.js`, `api.js` đổi).
 - `web/admin/admin.js` — hiện `gpu_waiting`; `adminFetch` dùng `retryAfterSeconds` của `shared/api.js` cho 429/503.
 - `web/admin/index.html` — chỉ nếu cần thêm một phần tử hiển thị `gpu_waiting`.

@@ -250,8 +250,9 @@ retrieval:
   overview_cache_size: 256             # LRU quyết định của LLM theo câu hỏi chuẩn hoá (chỉ nhớ câu LLM trả lời được)
   # Luật hẹp thêm vào ghi chú câu trả lời tổng quan của đường local (qa.OVERVIEW_NO_INFER_RULE): chỉ nêu điều video nói; video
   # hẹn giải thích ở phần sau mà chưa giải thích thì ghi rõ là chưa giải thích, không tự thêm lý do, mục đích hay lợi ích.
-  # Đường Gemini không đổi. Tắt = ghi chú như cũ. Tiêu chí và kết quả đo: docs/plans/08-t7-overview-no-infer-2026-12-19.md.
-  overview_no_infer: false
+  # Đường Gemini không đổi. Tắt = ghi chú như cũ. Bật mặc định từ 2026-12-19 (chủ dự án duyệt) vì đạt cả 5 điều của luật
+  # đặt trước; mỗi câu tổng quan chậm thêm khoảng 1,6–5,6 giây. Tiêu chí và kết quả đo: docs/plans/08-t7-overview-no-infer-2026-12-19.md.
+  overview_no_infer: true
   time_window_s: 120         # hỏi theo một mốc (vd. "Tại 38:50"): chỉ xét đoạn của video đang chọn trong ±chừng này giây quanh mốc
   time_max_s: 86400          # mốc giây tối đa API /api/ask nhận (time_from, time_to)
   time_max_code_ranges: 10   # số khoảng màn hình code tối đa ghi chú vào yêu cầu gửi LLM khi hỏi theo khoảng

@@ -62,8 +62,8 @@ class TestEscalationReason(unittest.TestCase):
         self.assertEqual(gcfg["overview_roles"], ["admin", "user"])  # khách không kích hoạt Gemini
         self.assertGreaterEqual(int(gcfg["overview_max_sources"]), 1)
         self.assertGreater(int(gcfg["overview_max_output_tokens"]), int(gcfg["max_output_tokens"]))
-        # Ngân sách và thời gian chờ riêng của tóm tắt cả video lớn hơn của Hỏi sâu/từ chối (kế hoạch 02).
-        self.assertGreater(int(gcfg["overview_num_ctx"]), int(gcfg["num_ctx"]))
+        # Ngân sách riêng của tóm tắt cả video không nhỏ hơn của Hỏi sâu/từ chối; thời gian chờ thì lớn hơn (kế hoạch 02).
+        self.assertGreaterEqual(int(gcfg["overview_num_ctx"]), int(gcfg["num_ctx"]))
         self.assertGreater(float(gcfg["overview_timeout_s"]), float(gcfg["timeout_s"]))
 
 

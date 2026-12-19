@@ -1,6 +1,6 @@
 # Kế hoạch: 02 — Tóm tắt cả video qua Gemini bằng nguyên văn (một lần gọi, không rút gọn)
 
-**Trạng thái:** đang làm 2026-12-19: bước 1–3 trên nhánh `feat/gemini-overview-full-context` (từ main 1be8bc7, rebase lên 7021d28); bước 4 chờ chủ dự án thêm `GEMINI_API_KEY` vào `~/vskr/.env`; chủ dự án đã đồng ý gọi thật khoảng 4 lần với video công khai.
+**Trạng thái:** đang làm 2026-12-19: bước 1–3 trên nhánh `feat/gemini-overview-full-context` (từ main 1be8bc7, rebase lên 7021d28); chủ dự án đã thêm `GEMINI_API_KEY` vào `~/vskr/.env` và đồng ý gọi thật khoảng 4 lần với video công khai; luật quyết định của bước 4 viết trước khi gọi.
 
 ## 1. Mục tiêu & Điều kiện hoàn thành (Definition of Done)
 - **Mục tiêu:** Đường Gemini Overview (kế hoạch 01) đưa **nguyên văn toàn bộ** đoạn của video vào một lần gọi khi vừa ngân sách, theo khuyến nghị "vừa cửa sổ ngữ cảnh thì đưa nguyên văn, không vừa mới map-reduce" (LangChain summarization tutorial; BooookScore, ICLR 2024: gộp tầng làm rơi chi tiết). Hiện `gemini.num_ctx: 32768` chỉ cho khoảng 65 nghìn ký tự, trong khi video PostgreSQL 99 phút (`OUlLQK_gN8k`, công khai, không có chủ) có 162 đoạn, khoảng 315 nghìn ký tự. Vì vậy chỉ khoảng 20% nội dung được gửi (bị `qa._pack_extract` rút gọn), mà ghi chú lại nói là "toàn bộ bài giảng".
@@ -68,6 +68,16 @@
 - Ghi lại: `usage` token đầu vào/ra, thời gian, `complete`, câu trả lời.
 - Chấm mù độc lập bằng grader-opus và grader-sonnet theo `ref-OUlLQK_gN8k.md`: số ý phải nhắc được phủ, số câu không có trong nguồn, cấu trúc. Người chấm không biết điều kiện nào là C0 hay C1.
 - Nếu token thật vượt hạn mức mỗi phút, Google trả 429, hệ thống quay về local (video này sẽ nhận câu báo "quá dài"). Khi đó hạ `overview_num_ctx` theo số đo.
+- **Luật quyết định (viết 2026-12-19, trước lần gọi thật đầu tiên; không sửa sau khi có số):**
+  - Chỉ số chính: tỉ lệ ý phải nhắc trong `ref-OUlLQK_gN8k.md` được câu trả lời phủ, lấy trung bình 2 người chấm × 2 lượt cho mỗi điều kiện.
+  - Chốt `overview_num_ctx: 180000` (C1) khi đủ **cả 4** điều kiện:
+    1. Cả 2 lượt C1 chạy xong: không gặp 429 sau 1 lần thử lại, không quá `overview_timeout_s`. Cả 2 lượt C1 có `complete = true`, cả 2 lượt C0 có `complete = false`.
+    2. Độ phủ của C1 cao hơn C0 ít nhất 15 điểm phần trăm.
+    3. Trung bình số ý không có trong nguồn mỗi câu trả lời của C1 không vượt C0 quá 0,5.
+    4. Điểm tổng (1–5) trung bình của C1 không thấp hơn C0.
+  - Thiếu một điều kiện thì đặt `overview_num_ctx: 32768`, tức giữ hành vi cũ. Ghi kết quả vào STATUS và Engram (`eval/failed-experiments`).
+  - Mỗi điều kiện chỉ có 2 lượt, nên kết quả chỉ dùng để chọn cấu hình, chưa đủ để kết luận thống kê.
+  - Dù kết quả thế nào, cờ `gemini.overview` vẫn tắt. Bật cho người dùng là quyết định riêng của chủ dự án.
 
 ### Bước 5: Ghi kết quả
 - **File cần sửa:** `docs/STATUS.md`, `docs/DECISIONS.md`

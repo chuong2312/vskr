@@ -5,14 +5,21 @@ quyền. Đường gửi ra ngoài (Gemini) vẫn coi chủ ghi trên đoạn l�
 """
 import json
 import os
+import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from tests.retrieval.test_hyde import HydeEmbedder
 from vskr.api import handlers
+from vskr.config import load_config, video_dir
+from vskr.llm import gemini
+from vskr.retrieval import index as index_mod
 from vskr.service import Service
+from vskr.util import write_json
 
 # Mỗi mục ghi rõ khác biệt của kế hoạch 07 mà nó ghim.
 VIDEOS = {
@@ -112,6 +119,99 @@ class TestServiceGeminiEgress(unittest.TestCase):
                 _, _, ask = self._ask_gemini(meta, chunk)
                 ask.assert_called_once()
                 self.assertEqual(ask.call_args.args[2], [{"chunk": chunk}])
+
+
+class TestGeminiEgressEndToEnd(unittest.TestCase):
+    """Chạy thật chỉ mục, ``Service`` và ``llm.router``; chỉ giả lập ``gemini.generate`` và câu trả lời local (không gọi
+    mạng hay Ollama). Video công khai có meta thiếu chủ nhưng đoạn ghi chủ ``u1``: không đường Gemini nào được gửi."""
+
+    LEGACY = {"video_id": "legacy", "title": "Meta cũ thiếu chủ", "duration": 60, "url": "u", "visibility": "public"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cfg = load_config()
+        cfg["paths"]["data_dir"] = str(cls.tmp)
+        cfg["chunk"]["min_chars"] = 5
+        cfg["chunk"]["contextual"] = False
+        cfg["knowledge_graph"]["extract_relations"] = False
+        cfg["retrieval"]["rerank"] = {**cfg["retrieval"]["rerank"], "enabled": False}
+        cfg["retrieval"]["overview_route"] = True
+        cfg["gemini"] = {**cfg["gemini"], "enabled": True, "overview": True, "overview_roles": ["admin", "user"],
+                         "escalate_on_refusal_roles": ["admin", "user"], "deep_roles": ["admin"]}
+        meta_path = video_dir(cfg, "legacy") / "meta.json"
+        # Lập chỉ mục khi meta còn ghi chủ để đoạn mang owner_id (index.py chép từ meta), rồi ghi lại meta không có chủ.
+        write_json(meta_path, {**cls.LEGACY, "owner_id": "u1"})
+        write_json(video_dir(cfg, "legacy") / "transcript.json",
+                   {"segments": [{"start": 0, "end": 30, "text": "khoá chính xác định bản ghi duy nhất"}]})
+        with mock.patch("sys.stdout"):
+            index_mod.build(cfg, HydeEmbedder())
+        write_json(meta_path, cls.LEGACY)
+        with mock.patch("vskr.service.Embedder", return_value=HydeEmbedder()):
+            cls.service = Service(cfg)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"GEMINI_API_KEY": "k"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.assertNotIn("owner_id", self.service.meta["legacy"])
+        self.assertTrue(all(c.get("owner_id") == "u1" for c in self.service.index.chunks))
+
+    def _ask(self, question, local, *, approved=False, **kwargs):
+        """Hỏi qua ``Service.ask``; ``approved`` cho meta dấu admin đã duyệt (đối chứng: lúc đó phải gửi được)."""
+        generate = mock.Mock(return_value={"text": "Khoá chính [1].", "finish_reason": "STOP", "model": "gemini-x",
+                                           "cached": False, "usage": {}})
+        meta = {**self.LEGACY, "visibility_set_by": "admin"} if approved else dict(self.LEGACY)
+        # Câu hỏi thường không qua cổng nhận diện tổng quan (cổng đó gọi LLM phân loại).
+        overview_route = kwargs.get("intent") == "overview"
+        with mock.patch.dict(self.service.meta, {"legacy": meta}), \
+                mock.patch.dict(self.service.cfg["retrieval"], {"overview_route": overview_route}), \
+                mock.patch("vskr.service.answer_question", return_value=dict(local)), \
+                mock.patch("vskr.qa.call_ollama", side_effect=AssertionError("Không được gọi Ollama thật")), \
+                mock.patch.object(gemini, "generate", generate):
+            result = self.service.ask(question, llm_lock=threading.Lock(), **kwargs)
+        return result, generate
+
+    def test_refused_question_is_not_escalated(self):
+        refused = {"answer": "Không tìm thấy.", "found": False, "cited": False, "no_sources": True, "source_ns": []}
+        result, generate = self._ask("khoá chính là gì", refused, owner_id="u2")
+        generate.assert_not_called()
+        self.assertEqual((result["answered_by"], result["gemini"]["reason"], result["gemini"]["status"]),
+                         ("local", "local_refused", "not_public"))
+        result, generate = self._ask("khoá chính là gì", refused, owner_id="u2", approved=True)
+        generate.assert_called_once()  # đối chứng: đường này thật sự chạy tới Gemini khi được phép
+        self.assertEqual(result["answered_by"], "gemini")
+
+    def test_deep_question_is_not_sent(self):
+        answered = {"answer": "Khoá chính [1].", "found": True, "cited": True, "no_sources": False, "source_ns": [1]}
+        result, generate = self._ask("khoá chính là gì", answered, admin=True, deep=True)
+        generate.assert_not_called()
+        self.assertEqual((result["answered_by"], result["gemini"]["reason"], result["gemini"]["status"]),
+                         ("local", "deep", "not_public"))
+        result, generate = self._ask("khoá chính là gì", answered, admin=True, deep=True, approved=True)
+        generate.assert_called_once()
+        self.assertEqual(result["answered_by"], "gemini")
+
+    def test_video_overview_is_not_sent(self):
+        direct_generate = mock.Mock()
+        with mock.patch.object(gemini, "generate", direct_generate):
+            res, hits, info = self.service._overview_by_gemini(self.service.retriever, "legacy", 0.0, 30.0, [],
+                                                               {"legacy"}, "user")
+        direct_generate.assert_not_called()
+        self.assertEqual((res, hits, info), (None, None, {"reason": "overview", "status": "not_public"}))
+        answered = {"answer": "Tổng quan [1].", "found": True, "cited": True, "no_sources": False, "source_ns": [1]}
+        result, generate = self._ask("Tóm tắt video này", answered, owner_id="u2", time_video_id="legacy",
+                                     intent="overview")
+        generate.assert_not_called()
+        self.assertEqual((result["answered_by"], result["gemini"]["status"]), ("local", "not_public"))
+        result, generate = self._ask("Tóm tắt video này", answered, owner_id="u2", time_video_id="legacy",
+                                     intent="overview", approved=True)
+        generate.assert_called_once()
+        self.assertEqual(result["answered_by"], "gemini")
 
 
 DOCUMENTS = {

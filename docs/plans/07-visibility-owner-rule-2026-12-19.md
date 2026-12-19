@@ -7,12 +7,12 @@
 ## 1. Mục tiêu & Điều kiện hoàn thành (Definition of Done)
 - **Mục tiêu:** Mọi chỗ đọc chủ sở hữu, so chủ với người xem và xét quyền xem đều gọi cùng các hàm ở `access/visibility.py`. Nhờ vậy thư viện, tìm kiếm, mở file và hỏi theo nguồn cho cùng một câu trả lời.
 - **Điều kiện hoàn thành (DoD):**
-  - [ ] `access/visibility.py` có `owner_of(meta)` và `owned_by(owner, viewer_id)`. `is_visible` và `shareable_outside` dùng hai hàm này. `shareable_outside` nhận thêm `chunk_owner` cho đường gửi ra ngoài.
-  - [ ] Không còn biểu thức `meta.get("owner") or meta.get("owner_id")` hay `{viewer, f"u:{viewer}"}` viết tay trong `service.py`, `api/handlers/library.py`, `api/public.py`.
-  - [ ] Bỏ luật "meta thiếu chủ thì mượn `owner_id` của đoạn" khi xét quyền XEM. Vẫn giữ chủ ghi trên đoạn làm bằng chứng thêm ở đường gửi Gemini (§4, D1).
-  - [ ] `tests/access/test_owner_rule.py` kiểm từng điểm vào trên cùng bộ dữ liệu mẫu. Có một test kiểm thư viện, `indexed_and_visible` và tập nguồn của `Service.ask` luôn trùng nhau.
-  - [ ] Mỗi khác biệt hành vi (§4) có test ghim hành vi đã chọn.
-  - [ ] Toàn bộ lệnh kiểm chứng ở Mục 6 trả về exit code `0` sau mỗi bước.
+  - [x] `access/visibility.py` có `owner_of(meta)` và `owned_by(owner, viewer_id)`. `is_visible` và `shareable_outside` dùng hai hàm này. `shareable_outside` nhận thêm `chunk_owner` cho đường gửi ra ngoài.
+  - [x] Không còn biểu thức `meta.get("owner") or meta.get("owner_id")` hay `{viewer, f"u:{viewer}"}` viết tay trong `service.py`, `api/handlers/library.py`, `api/public.py`.
+  - [x] Bỏ luật "meta thiếu chủ thì mượn `owner_id` của đoạn" khi xét quyền XEM. Vẫn giữ chủ ghi trên đoạn làm bằng chứng thêm ở đường gửi Gemini (§4, D1).
+  - [x] `tests/access/test_owner_rule.py` kiểm từng điểm vào trên cùng bộ dữ liệu mẫu. Có một test kiểm thư viện, `indexed_and_visible` và tập nguồn của `Service.ask` luôn trùng nhau.
+  - [x] Mỗi khác biệt hành vi (§4) có test ghim hành vi đã chọn.
+  - [x] Toàn bộ lệnh kiểm chứng ở Mục 6 trả về exit code `0` sau mỗi bước.
 
 ## 2. Phạm vi file được phép sửa (Allowlist)
 - `backend/src/vskr/access/visibility.py`: nơi duy nhất đặt luật.
@@ -166,3 +166,14 @@ Cả bốn số bằng 0 nghĩa là hành vi trên dữ liệu thật không đ�
   - Không đổi chỉ mục, DB, cấu hình hay giao diện.
 - **Mốc commit trước khi sửa:** `1be8bc7`.
 - **Cách rollback:** `git revert <commit>` từng bước (mỗi bước một commit, độc lập theo thứ tự ngược).
+
+## 10. Kết quả (2026-12-19)
+- **Đã làm:** bước 1–6, mỗi bước một commit trên nhánh `refactor/visibility-owner-rule`. Chưa push, chưa mở PR.
+- **Kiểm chứng:**
+  - Trên nền 1be8bc7: full verify từ 1175 lên 1194 test OK, 7 lệnh JS exit 0.
+  - `tests/access/test_owner_rule.py` có 15 test mới; `tests/access/test_visibility.py` có 4 test mới.
+- **Test ghim thay đổi hành vi:** chạy lại các test D1–D4 trên mã cũ (chép tạm `library.py`/`public.py` của 1be8bc7) thì đỏ, trên mã mới thì xanh.
+  - `TestLibraryEntryPoints`: 8 lỗi trên mã cũ.
+  - `TestOwnerActions`: 1 lỗi trên mã cũ.
+- **Khác so với dự kiến:** `tests/access/test_accounts.py:330-361` ghim luật mượn chủ của đoạn qua dữ liệu mẫu. Đã sửa dữ liệu mẫu và bổ sung vào Mục 2.
+- **Chưa kiểm:** số nguồn bị ảnh hưởng trên `data/` thật. Agent không đọc `data/`; chủ dự án chạy lệnh ở §8.

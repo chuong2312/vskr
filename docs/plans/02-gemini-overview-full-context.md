@@ -1,6 +1,6 @@
 # Kế hoạch: 02 — Tóm tắt cả video qua Gemini bằng nguyên văn (một lần gọi, không rút gọn)
 
-**Trạng thái:** bản nháp, chưa thực hiện. Chờ chủ dự án duyệt kế hoạch và cho phép gọi Gemini thật (Bước 4).
+**Trạng thái:** đang làm 2026-12-19: bước 1–3 trên nhánh `feat/gemini-overview-full-context` (từ main 1be8bc7, rebase lên 7021d28); bước 4 chờ chủ dự án thêm `GEMINI_API_KEY` vào `~/vskr/.env`; chủ dự án đã đồng ý gọi thật khoảng 4 lần với video công khai.
 
 ## 1. Mục tiêu & Điều kiện hoàn thành (Definition of Done)
 - **Mục tiêu:** Đường Gemini Overview (kế hoạch 01) đưa **nguyên văn toàn bộ** đoạn của video vào một lần gọi khi vừa ngân sách, theo khuyến nghị "vừa cửa sổ ngữ cảnh thì đưa nguyên văn, không vừa mới map-reduce" (LangChain summarization tutorial; BooookScore, ICLR 2024: gộp tầng làm rơi chi tiết). Hiện `gemini.num_ctx: 32768` chỉ cho khoảng 65 nghìn ký tự, trong khi video PostgreSQL 99 phút (`OUlLQK_gN8k`, công khai, không có chủ) có 162 đoạn, khoảng 315 nghìn ký tự. Vì vậy chỉ khoảng 20% nội dung được gửi (bị `qa._pack_extract` rút gọn), mà ghi chú lại nói là "toàn bộ bài giảng".
@@ -19,7 +19,7 @@
 - `backend/src/vskr/service.py` — `_overview_by_gemini` dùng ngân sách riêng, tính `complete`.
 - `tests/test_gemini_router.py`, `tests/test_service_overview.py` — test mới.
 - `docs/STATUS.md`, `docs/DECISIONS.md` — ghi kết quả đo thật (không bịa số).
-- Script đo để ngoài repo (scratchpad). Kết quả đo lưu ở `~/vskr-handoff/eval-2026-12-18/`.
+- Script đo để ngoài repo (scratchpad). Kết quả đo lưu ở `~/vskr-handoff/eval-<ngày đo>-gemini-overview/`.
 
 ## 3. Phạm vi cấm đụng (Denylist)
 - Không sửa ngoài Mục 2; không đổi `gemini.num_ctx` của đường "Hỏi sâu"/từ chối (vẫn 32768).
@@ -31,12 +31,12 @@
 - `backend/src/vskr/llm/router.py:49` — `ask_gemini(cfg, question, hits, *, term_weights=None, note=None, max_output_tokens=None, generate=None)`.
 - `backend/src/vskr/llm/gemini.py:171,231` — `maxOutputTokens` và `timeout=float(gcfg["timeout_s"])` đọc từ `cfg["gemini"]`. Kết quả `generate` có `usage` (để ghi số token thật).
 - `backend/src/vskr/qa.py:321,342` — `context_char_budget(num_ctx)` (ước 2 ký tự/token), `source_chars_left(question, n_sources, num_ctx, note)`, `_escape_prompt_text`.
-- `backend/src/vskr/service.py:371` — `_overview_by_gemini(...)`; `backend/src/vskr/time_range.py:443` — `group_overview_hits`.
+- `backend/src/vskr/service.py:371` — `_overview_by_gemini(...)`; `backend/src/vskr/time_range.py:443` — `group_overview_hits`; `backend/src/vskr/time_range.py:437` — `chunks_fit` (đúng phép so "tổng độ dài nguyên văn sau escape ≤ `source_chars_left`" mà đường local đang dùng).
 - Khoá mới (giá trị đề xuất, chỉnh lại theo số đo):
   - `gemini.overview_num_ctx: 180000`: khoảng 360 nghìn ký tự theo ước 2 ký tự/token, vừa video 99 phút. Theo báo cáo cộng đồng (Google không công bố chính thức), gói miễn phí Flash cho khoảng 250 nghìn token đầu vào mỗi phút, 5 lượt mỗi phút, 20 lượt mỗi ngày. Chủ dự án nên xem số thật trong AI Studio.
   - `gemini.overview_timeout_s: 180`: yêu cầu khoảng 100–160 nghìn token có thể mất hơn 60 giây.
 
-## 5. Các bước thực thi (tối đa 1–2 file mỗi bước, trên nhánh `feat/structured-overview-gemini`, worktree `.agents/worktrees/structured-overview-gemini`, chưa push)
+## 5. Các bước thực thi (tối đa 1–2 file mỗi bước, trên nhánh `feat/gemini-overview-full-context`, worktree `.agents/worktrees/gemini-overview-full`, chưa push)
 
 ### Bước 1: Cấu hình + router
 - **File cần sửa:** `configs/models.yaml`, `backend/src/vskr/llm/router.py`
@@ -84,5 +84,5 @@ node tests/web/test_admin_url_safety.cjs && node --check web/admin/admin.js && n
   - Một lần gọi khoảng 100–160 nghìn token có thể chạm hạn mức token mỗi phút của gói miễn phí (429), nhất là khi hai video được tóm tắt liền nhau. Cache đĩa của Gemini giúp mỗi video chỉ tốn một lượt.
   - Ước 2 ký tự/token là ước dè dặt; số token thật lấy từ `usage` ở Bước 4.
   - Đổi ngân sách làm đổi nội dung yêu cầu, nên bản cache Gemini cũ (nếu có) không còn trúng. Không ảnh hưởng chỉ mục hay `summary_cache.sqlite3`.
-- **Mốc commit trước khi sửa:** `00acfde` (`feat/structured-overview-gemini`).
+- **Mốc commit trước khi sửa:** `1be8bc7` (main sau khi gộp #107), rebase lên `7021d28` (main sau #108, #109).
 - **Cách rollback:** `git revert <commit>`; hoặc đặt `overview_num_ctx` bằng `num_ctx` để quay về hành vi cũ.

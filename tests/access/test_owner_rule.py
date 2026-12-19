@@ -196,5 +196,62 @@ class TestLibraryEntryPoints(unittest.TestCase):
         self.assertFalse(handlers.library.indexed_and_visible("video", "chua-xong", None, admin=True))
 
 
+class TestOwnerActions(unittest.TestCase):
+    """Xoá nội dung của mình và đổi quyền xem dùng cùng luật "chủ" với quyền xem (D4)."""
+
+    def setUp(self):
+        from fastapi import HTTPException
+
+        from vskr.api import public
+
+        self.public, self.HTTPException = public, HTTPException
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.meta_path = Path(self.temp.name) / "videos" / "v1" / "meta.json"
+        self.meta_path.parent.mkdir(parents=True)
+        for patcher in (mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": self.temp.name}),
+                        mock.patch.dict(handlers.runtime.state, {"service": None})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _write(self, **owner):
+        self.meta_path.write_text(json.dumps({"video_id": "v1", "visibility": "pending", **owner}), encoding="utf-8")
+
+    def _request(self, user):
+        payload = self.public.VisibilityPayload(visibility="private")
+        return self.public.request_visibility("video", "v1", payload, user=user)
+
+    def test_legacy_u_prefixed_owner_can_withdraw_and_delete_own_content(self):
+        """Trước đây người học "1" xem được nội dung riêng tư của chủ ``u:1`` nhưng rút về riêng tư hay xoá thì 404."""
+        self._write(owner_id="u:1")
+        self.assertEqual(self._request({"user_id": "1"}), {"id": "v1", "visibility": "private"})
+        with mock.patch.object(handlers.library, "delete_video", return_value={"deleted": True}) as delete:
+            self.assertEqual(self.public.delete_my_content("video", "v1", user={"user_id": "1"}), {"deleted": True})
+        delete.assert_called_once_with("v1")
+
+    def test_other_identities_and_unowned_material_stay_404(self):
+        cases = [({"owner_id": "u:1"}, {"user_id": "2"}),
+                 ({"owner_id": "learner-a"}, {"guest": True, "user_id": None, "owner": "g:h:khach"}),
+                 ({}, {"user_id": "1"})]  # không có chủ (admin nạp): không người học nào là chủ
+        for owner, user in cases:
+            with self.subTest(owner=owner, user=user):
+                self._write(**owner)
+                with self.assertRaises(self.HTTPException) as ctx:
+                    self._request(user)
+                self.assertEqual(ctx.exception.status_code, 404)
+                with mock.patch.object(handlers.library, "delete_video") as delete, \
+                        self.assertRaises(self.HTTPException) as ctx:
+                    self.public.delete_my_content("video", "v1", user=user)
+                self.assertEqual(ctx.exception.status_code, 404)
+                delete.assert_not_called()
+
+    def test_guest_owner_and_legacy_owner_key_still_match(self):
+        for owner, user in (({"owner_id": "g:h:khach"}, {"guest": True, "user_id": None, "owner": "g:h:khach"}),
+                            ({"owner": "learner-a"}, {"user_id": "learner-a"})):
+            with self.subTest(owner=owner):
+                self._write(**owner)
+                self.assertEqual(self._request(user)["visibility"], "private")
+
+
 if __name__ == "__main__":
     unittest.main()

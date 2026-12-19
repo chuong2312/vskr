@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from ..access import accounts, audit, auth
+from ..access.visibility import owned_by, owner_of
 from ..config import ROOT, data_dir, load_config, role_limit
 from ..util import is_youtube_host, read_json, write_json
 from . import handlers
@@ -568,7 +569,10 @@ def my_jobs(user=Depends(accounts.require_learner_or_guest)):
 
 @router.delete("/api/my/content/{kind}/{item_id}")
 def delete_my_content(kind: str, item_id: str, user=Depends(accounts.require_learner_or_guest)):
-    """Xoá video/tài liệu do chính người gọi tạo; nội dung của người khác trả 404."""
+    """Xoá video/tài liệu do chính người gọi tạo; nội dung của người khác trả 404.
+
+    "Chủ" theo cùng luật với quyền xem (``visibility.owned_by``, nhận cả chủ dạng cũ ``u:<id>``; kế hoạch 07, D4).
+    """
     cfg = load_config()
     root = data_dir(cfg) / ("videos" if kind == "video" else "documents")
     meta_path = root / item_id / "meta.json"
@@ -576,7 +580,7 @@ def delete_my_content(kind: str, item_id: str, user=Depends(accounts.require_lea
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta = read_json(meta_path)
     owner = user.get("owner") or user.get("user_id")
-    if (meta.get("owner") or meta.get("owner_id")) != owner:
+    if not owned_by(owner_of(meta), owner):
         raise HTTPException(404, "Không tìm thấy nội dung.")
     return handlers.library.delete_video(item_id) if kind == "video" else handlers.library.delete_document(item_id)
 
@@ -584,7 +588,10 @@ def delete_my_content(kind: str, item_id: str, user=Depends(accounts.require_lea
 @router.post("/api/my/content/{kind}/{item_id}/visibility")
 def request_visibility(kind: str, item_id: str, payload: VisibilityPayload,
                        user=Depends(accounts.require_learner_or_guest)):
-    """Chủ sở hữu đặt học liệu về ``private`` hoặc đề nghị công khai (``pending``); chỉ admin mới duyệt thành ``public``."""
+    """Chủ sở hữu đặt học liệu về ``private`` hoặc đề nghị công khai (``pending``); chỉ admin mới duyệt thành ``public``.
+
+    "Chủ" theo cùng luật với quyền xem (``visibility.owned_by``; kế hoạch 07, D4).
+    """
     if payload.visibility not in {"private", "pending"}:
         raise HTTPException(422, "Chỉ có thể đặt private hoặc pending.")
     cfg = load_config()
@@ -593,7 +600,7 @@ def request_visibility(kind: str, item_id: str, payload: VisibilityPayload,
     if kind not in {"video", "document"} or not meta_path.is_file():
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta = read_json(meta_path)
-    if (meta.get("owner") or meta.get("owner_id")) != (user.get("owner") or user.get("user_id")):
+    if not owned_by(owner_of(meta), user.get("owner") or user.get("user_id")):
         raise HTTPException(404, "Không tìm thấy nội dung.")
     meta["visibility"] = payload.visibility
     meta["visibility_set_by"] = "owner"

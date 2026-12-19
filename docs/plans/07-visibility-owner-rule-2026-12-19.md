@@ -34,7 +34,7 @@
 - Không sửa `data/eval/questions.jsonl`, `backend/requirements/*.txt`, `backend/pyproject.toml`, `configs/models.yaml`.
 - Không đổi cách lấy danh tính người gọi (`user.get("owner") or user.get("user_id")` ở `public.py`). Đó là luật danh tính người gọi, đã ghi trong ACCESS_MATRIX theo từng route (khách chỉ xem phần dùng chung ở route đọc), không phải luật chủ của học liệu.
 - Không đụng lớp kiểm thứ hai của `document_section`/`video_outline`/`uploaded_video_file`. Lớp này đọc meta trên đĩa và cố ý không dựa vào chỉ mục (`tests/api/test_video_outline.py:171-181`).
-- Không đụng `admin.py:49,80` (đọc chủ để hiển thị và bắt buộc ghi lý do, không xét quyền xem), `accounts.py:356` (migration một lần) và `retrieval/index.py:287,346` (chép `owner_id` của meta xuống đoạn lúc lập chỉ mục).
+- Không đụng `admin.py:49,80` (đọc chủ để hiển thị và bắt buộc ghi lý do, không xét quyền xem), `pipeline/chapters.py:270` (cổng gửi Gemini của `vskr chapters`), `accounts.py:356` (migration một lần) và `retrieval/index.py:287,346` (chép `owner_id` của meta xuống đoạn lúc lập chỉ mục). Ba chỗ đầu ghi ở §10, mục "Việc để sau".
 
 ## 4. Kiểm kê các bản sao (đếm dòng ở main 1be8bc7) và khác biệt
 
@@ -79,7 +79,7 @@
 
 ## 5. Interface / hàm dùng chung (`access/visibility.py`)
 - `owner_of(meta) -> str | None`: chủ ghi trong meta (`owner`, rồi tới `owner_id`), đúng biểu thức cũ.
-- `owned_by(owner, viewer_id) -> bool`: `owner is not None and owner in {viewer_id, f"u:{viewer_id}"}`, đúng biểu thức cũ của `is_visible`.
+- `owned_by(owner, viewer_id) -> bool`: `owner is not None and owner in {viewer_id, f"u:{viewer_id}"}`, đúng biểu thức cũ của `is_visible`. Thêm sau soát bảo mật: người xem không có danh tính (`None` hoặc rỗng) luôn trả `False`. Biểu thức cũ để meta ghi chủ `"u:None"` khớp người xem `None`.
 - `is_visible(meta, viewer_id=None, *, shared_only=False, admin=False)`: giữ nguyên chữ ký và kết quả, dùng hai hàm trên.
 - `shareable_outside(meta, chunk_owner=None)`: thêm tham số tuỳ chọn. Chủ là `owner_of(meta) or chunk_owner`. Không truyền thì như cũ.
 - Không thêm bảng "chủ theo nguồn" dựng sẵn trong `Service`. Nhiều test dựng service giả bằng `SimpleNamespace(meta, document_meta, index)` hoặc `object.__new__(Service)` không có thuộc tính mới. Lợi ích chỉ là tốc độ: không quét `index.chunks` mỗi request, kể cả `video_end` ở `service.py:116,203`. Để việc này ở đợt khác.
@@ -169,11 +169,29 @@ Cả bốn số bằng 0 nghĩa là hành vi trên dữ liệu thật không đ�
 
 ## 10. Kết quả (2026-12-19)
 - **Đã làm:** bước 1–6, mỗi bước một commit trên nhánh `refactor/visibility-owner-rule`. Chưa push, chưa mở PR.
+- **Soát bảo mật độc lập 2026-12-19: không thấy lỗi.** Làm thêm theo góp ý của lần soát, mỗi việc một commit:
+  - `owned_by` trả `False` khi người xem không có danh tính, kèm test (§5).
+  - Test đầu-cuối đường gửi Gemini (`TestGeminiEgressEndToEnd`): chỉ mục thật, meta công khai thiếu chủ, đoạn ghi chủ. Câu bị local từ chối (`local_refused`), câu hỏi sâu (`deep`) và tóm tắt video (`_overview_by_gemini`) đều trả `not_public`; `gemini.generate` (giả, không gọi mạng) không được gọi. Mỗi test có đối chứng: meta có dấu admin đã duyệt thì `generate` được gọi đúng một lần.
+  - Test khung video, file video và mục tài liệu với meta cũ thiếu chủ (`TestLegacyMetaContentRoutes`, D1). Qua route và gọi thẳng hàm xử lý: chủ ghi trên đoạn và người học khác đều nhận 404, giống hệt khi học liệu không tồn tại; admin nhận 200.
 - **Kiểm chứng:**
   - Trên nền 1be8bc7: full verify từ 1175 lên 1194 test OK, 7 lệnh JS exit 0.
-  - `tests/access/test_owner_rule.py` có 15 test mới; `tests/access/test_visibility.py` có 4 test mới.
+  - Sau rebase lên 7021d28: 1215 test OK. Sau ba commit bổ sung: 1221 test OK, 7 lệnh JS exit 0.
+  - `tests/access/test_owner_rule.py` có 20 test mới; `tests/access/test_visibility.py` có 5 test mới.
 - **Test ghim thay đổi hành vi:** chạy lại các test D1–D4 trên mã cũ (chép tạm `library.py`/`public.py` của 1be8bc7) thì đỏ, trên mã mới thì xanh.
   - `TestLibraryEntryPoints`: 8 lỗi trên mã cũ.
   - `TestOwnerActions`: 1 lỗi trên mã cũ.
+- **Test bổ sung có bắt được lỗi không (đột biến tạm, không commit):**
+  - Bỏ chủ ghi trên đoạn khỏi `Service._shareable_outside`: cả 3 test đầu-cuối Gemini đỏ.
+  - Cho thư viện mượn chủ của đoạn khi meta thiếu chủ: đúng 6 trường hợp của chủ ghi trên đoạn đỏ (3 route, 3 hàm xử lý).
 - **Khác so với dự kiến:** `tests/access/test_accounts.py:330-361` ghim luật mượn chủ của đoạn qua dữ liệu mẫu. Đã sửa dữ liệu mẫu và bổ sung vào Mục 2.
-- **Chưa kiểm:** số nguồn bị ảnh hưởng trên `data/` thật. Agent không đọc `data/`; chủ dự án chạy lệnh ở §8.
+- **Việc để sau (ngoài phạm vi kế hoạch này, chưa sửa):**
+  - `api/admin.py:49,80`: đọc chủ viết tay (`meta.get("owner") or meta.get("owner_id")`) để hiện chủ trong danh sách duyệt (`:49-52`) và để bắt ghi lý do khi trả nội dung về cho chủ (`:80`). Chỉ phục vụ hiển thị, không xét quyền xem (admin thấy hết). Có thể đổi sang `owner_of` ở đợt sau.
+    - Cùng chỗ, `:53` hiện `public` khi meta thiếu cả `visibility` lẫn chủ, còn `is_visible` coi thiếu `visibility` là `private`.
+    - Các đường nạp tìm bằng `rg` đều ghi `visibility` (`pipeline/ingest.py`, `pipeline/documents.py`, `api/handlers/jobs.py`), nên hai bên chỉ lệch với meta cũ hoặc meta sửa tay.
+  - `pipeline/chapters.py:270` (`_gemini_allowed`, dùng ở `:326`): gọi `shareable_outside(meta)` mà không truyền `chunk_owner`.
+    - Với dữ liệu kiểu D1 nhưng công khai (meta thiếu chủ, đoạn ghi chủ), lệnh `vskr chapters` (chỉ gọi từ `cli.py:158`) có thể gửi lời giảng lên Gemini. Hỏi đáp và tóm tắt video thì đã chặn.
+    - Dữ liệu do code hiện tại sinh ra không có trường hợp này (§4). Số D1 ở §8 bằng 0 thì dữ liệu thật cũng không có.
+  - `access/accounts.py:356` (`_migrate_legacy_visibility`): đọc khoá chủ thô trong migration một lần. Cố ý giữ vì migration phải đọc đúng dạng dữ liệu cũ.
+- **Chưa kiểm:**
+  - Số nguồn bị ảnh hưởng trên `data/` thật. Agent không đọc `data/`; chủ dự án chạy lệnh ở §8.
+  - Chưa chạy với server thật hay Gemini thật. Test dùng `generate` giả, không gọi mạng.

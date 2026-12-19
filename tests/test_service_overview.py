@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.test_integration import FakeEmbedder
-from vskr import time_range
+from vskr import qa, time_range
 from vskr.retrieval.question_intent import OverviewGate, is_overview_question
 from vskr.config import load_config, video_dir
 from vskr.llm import gemini, router
@@ -559,6 +559,33 @@ class TestOverviewGemini(unittest.TestCase):
         self.assertEqual(result["sources"][0]["start"], 0)
         self.assertEqual((self.map_calls, self.reduce_calls), ([], []))
         lock.acquire.assert_not_called()  # không giữ khoá GPU local khi Gemini trả lời
+
+    def test_whole_video_within_budget_is_sent_verbatim_and_note_says_complete(self):
+        self.cfg["gemini"]["overview_num_ctx"] = 200000
+        found = self.service.retriever.range_chunks("pub", 0.0, float(self.DURATION), allowed_sources={"pub"})
+        result, generate, _ = self._ask(gemini_out=_gemini_out("### Tổng quan\n- Cơ sở dữ liệu [1]."))
+        generate.assert_called_once()
+        call_cfg, messages = generate.call_args.args
+        sent = messages[1]["content"]
+        self.assertIs(result["gemini"]["complete"], True)
+        for hit in found:  # mọi đoạn của video có nguyên văn trong yêu cầu gửi đi
+            self.assertIn(qa._escape_prompt_text(hit["chunk"]["text"]), sent)
+        self.assertIn("toàn bộ nội dung bài giảng", sent)
+        self.assertEqual(call_cfg["gemini"]["timeout_s"], float(self.cfg["gemini"]["overview_timeout_s"]))
+        self.assertEqual(result["answered_by"], "gemini")
+
+    def test_budget_too_small_shortens_sources_and_note_does_not_claim_complete(self):
+        # Khoảng 4 nghìn ký tự cho nguồn, trong khi nguyên văn video thử khoảng 23 nghìn ký tự.
+        self.cfg["gemini"]["overview_num_ctx"] = 4000
+        found = self.service.retriever.range_chunks("pub", 0.0, float(self.DURATION), allowed_sources={"pub"})
+        result, generate, _ = self._ask(gemini_out=_gemini_out("### Tổng quan\n- Cơ sở dữ liệu [1]."))
+        generate.assert_called_once()
+        sent = generate.call_args.args[1][1]["content"]
+        self.assertIs(result["gemini"]["complete"], False)
+        self.assertFalse(all(qa._escape_prompt_text(hit["chunk"]["text"]) in sent for hit in found))
+        self.assertNotIn("toàn bộ nội dung bài giảng", sent)
+        self.assertIn("lấy mẫu", sent)
+        self.assertEqual(result["answered_by"], "gemini")
 
     def test_video_over_window_cap_is_still_summarized_by_gemini(self):
         self.cfg["retrieval"]["time_max_windows"] = 1

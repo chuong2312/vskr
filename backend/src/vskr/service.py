@@ -375,6 +375,10 @@ class Service:
         Gửi câu hỏi chuẩn ``router.CANONICAL_OVERVIEW_QUESTION`` thay cho chữ người hỏi gõ để không gửi văn bản người
         dùng ra ngoài máy và mọi lần tóm tắt cùng một video trúng chung cache đĩa. Trả ``(res, hits, info)``; ``res`` là
         ``None`` khi tắt cờ, video chưa công khai hoặc Gemini lỗi/hết lượt (bên gọi tự quay về đường local).
+
+        Ngân sách nguồn là ``gemini.overview_num_ctx`` (thời gian chờ ``gemini.overview_timeout_s``). Nguyên văn mọi phần
+        vừa ngân sách thì gửi hết và ghi chú nói "toàn bộ nội dung"; không vừa thì ``qa.build_messages`` rút gọn nguồn
+        nên ghi chú nói "lấy mẫu". ``info["complete"]`` cho biết trường hợp nào đã xảy ra.
         """
         if not router.overview_allowed(self.cfg, role=role):
             return None, None, None
@@ -386,8 +390,15 @@ class Service:
             info["status"] = "not_public"
             return None, None, info
         gcfg = self.cfg["gemini"]
+        num_ctx = int(gcfg["overview_num_ctx"])
         grouped_hits = time_range.group_overview_hits(found, int(gcfg["overview_max_sources"]))
-        overview_note = build_time_note(start, end, ranges, complete=True, overview=True)
+        # Ghi chú phải đúng sự thật: chỉ nói "toàn bộ" khi nguyên văn mọi phần vừa ngân sách (không bị rút gọn).
+        complete_note = build_time_note(start, end, ranges, complete=True, overview=True)
+        complete = time_range.chunks_fit(router.CANONICAL_OVERVIEW_QUESTION, [hit["chunk"] for hit in grouped_hits],
+                                         num_ctx, complete_note)
+        overview_note = complete_note if complete else build_time_note(start, end, ranges, complete=False,
+                                                                       overview=True)
+        info["complete"] = complete
         try:
             g_res, g_info = router.ask_gemini(
                 self.cfg,
@@ -396,6 +407,8 @@ class Service:
                 term_weights=retriever.index.bm25.idf,
                 note=overview_note,
                 max_output_tokens=int(gcfg["overview_max_output_tokens"]),
+                num_ctx=num_ctx,
+                timeout_s=float(gcfg["overview_timeout_s"]),
             )
         except gemini.QuotaExceeded as exc:
             info.update(status="quota", error=str(exc))

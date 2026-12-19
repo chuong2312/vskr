@@ -354,6 +354,37 @@ gemini:
   overview_num_ctx: 32768
   overview_timeout_s: 180              # đo 2026-12-19: một lượt 32768 mất 86 giây, quá timeout_s chung (60 giây)
 
+# Chuỗi nhà cung cấp LLM miễn phí làm đường phụ cho Gemini (kế hoạch 09), TẮT mặc định. Gemini hết lượt (429), lỗi 5xx
+# hoặc quá thời gian chờ thì thử lần lượt các bên trong providers; hết mọi bên thì về Ollama. Mỗi bên đúng MỘT khoá, đặt
+# trong .env theo tên ở api_key_env (không ghi khoá ở đây). Chỉ nguồn qua visibility.shareable_outside được gửi đi và
+# khách không kích hoạt (vai trò giữ ở gemini.*_roles). Từng bên tắt cho tới khi đo xong (docs/plans/09, mục 5).
+llm_fallback:
+  enabled: false
+  cooldown_default_s: 60       # nghỉ khi 429 không có Retry-After
+  cooldown_error_s: 30         # nghỉ khi 5xx, quá thời gian chờ hoặc lỗi mạng
+  daily_threshold_s: 3600      # Retry-After từ số giây này trở lên coi là hết lượt trong ngày: nghỉ tới nửa đêm
+  providers:
+    - name: groq               # hạn mức theo console.groq.com/docs/rate-limits (2026-12-19): gpt-oss-120b 10 RPM, 100 RPD, 8K TPM
+      enabled: false
+      base_url: https://api.groq.com/openai/v1
+      api_key_env: GROQ_API_KEY
+      model: openai/gpt-oss-120b
+      temperature: 0.1
+      max_output_tokens: 2048
+      timeout_s: 60
+      num_ctx: 5000            # nguồn + trả lời phải lọt 8K token/phút
+      reset_tz: UTC
+    - name: openrouter         # model :free, 20 RPM và 50-1000 RPD tuỳ số credit đã mua (openrouter.ai/docs/api-reference/limits)
+      enabled: false
+      base_url: https://openrouter.ai/api/v1
+      api_key_env: OPENROUTER_API_KEY
+      model: openai/gpt-oss-120b:free   # chưa kiểm tên còn tồn tại: xác nhận trên openrouter.ai/models trước khi bật
+      temperature: 0.1
+      max_output_tokens: 2048
+      timeout_s: 90
+      num_ctx: 16000
+      reset_tz: UTC
+
 # Chia chương video (thử nghiệm, chạy tay bằng `vskr chapters`, chưa nối vào ingest): lời giảng + chữ slide có mốc
 # thời gian đưa cho LLM, LLM trả các mốc bắt đầu chương (Chapter-Llama, Ventura và cộng sự, CVPR 2025).
 chapters:

@@ -4,7 +4,7 @@
  * Toàn bộ trạng thái giao diện nằm trong `state`. Giao diện được dựng bằng DOM (make(), textContent),
  * không dùng innerHTML, nên nội dung từ server không thể chèn mã HTML/JS vào trang.
  */
-import { ApiError, request } from "/shared/api.js";
+import { ApiError, gpuAutoRetryDelayMs, request } from "/shared/api.js";
 
 const $ = (selector) => document.querySelector(selector);
 /** Trạng thái duy nhất của giao diện: thư viện, video đang xem, nguồn của từng lượt, hội thoại, tác vụ. */
@@ -14,8 +14,8 @@ const state = {
   signedIn: false, overviewRouteEnabled: false,
   uploadLimits: null, maxQuestionChars: 500, jobs: [], jobPollTimer: null, jobPollInFlight: false, toastTimer: null,
   sourcesByTurn: new Map(), answersByTurn: new Map(), activeTurnId: null, activeSourceKey: null, turnCounter: 0,
-  youtubePromise: null, pendingJump: null, retryUntil: 0, retryInterval: null,
-  retryPanel: null, retryButton: null, retryTurn: null,
+  youtubePromise: null, pendingJump: null, retryUntil: 0, retryInterval: null, retryTimer: null,
+  retryPanel: null, retryButton: null, retryTurn: null, retryNotice: "",
   installPrompt: null, asking: false, summarizing: false, conversationLoadToken: 0, renameConversationId: null,
   preferredConversationVideoId: null, conversationSource: { source_id: null, source_type: "library", title: "Cả thư viện" },
   drafts: new Map(), draftId: "draft-new", sourcePickerMode: "new",
@@ -584,6 +584,13 @@ async function renderLibraryDialog(scope = libraryDialogScope) {
 }
 
 function clearRetry() {
+  if (state.retryTimer) {
+    clearTimeout(state.retryTimer);
+    // Huỷ lần tự gửi lại đang hẹn (gửi câu khác, đổi hội thoại): lượt chờ hiện lại thông báo bận của server như
+    // đường thủ công, không treo mãi "Đang chờ máy xử lý video…".
+    if (state.retryTurn?.isConnected) setTurnStatus(state.retryTurn, state.retryNotice, "error");
+  }
+  state.retryTimer = null;
   if (state.retryInterval) clearInterval(state.retryInterval);
   state.retryInterval = null;
   state.retryUntil = 0;
@@ -591,6 +598,40 @@ function clearRetry() {
   state.retryPanel = null;
   state.retryButton = null;
   state.retryTurn = null;
+  state.retryNotice = "";
+}
+
+/**
+ * Máy đang bận GPU (503 kèm Retry-After): hiện "Đang chờ máy xử lý video…" rồi tự gửi lại đúng 1 lần sau
+ * Retry-After. Không gửi lại nếu người dùng đã gửi câu khác hoặc đổi cuộc hội thoại/nguồn (clearRetry huỷ hẹn giờ và
+ * hiện lại `message` của server); nếu điều kiện đổi mà hẹn giờ vẫn nổ thì quay về nút "Thử lại" thủ công.
+ */
+function waitForGpuThenRetry(delayMs, question, message, turn, { intent = null, preserveComposer = false } = {}) {
+  clearRetry();
+  setTurnStatus(turn, "Đang chờ máy xử lý video…");
+  state.retryTurn = turn;
+  state.retryNotice = message;
+  const conversationId = state.activeConversationId;
+  const source = state.conversationSource;
+  state.retryTimer = setTimeout(() => {
+    state.retryTimer = null;
+    if (!turn.isConnected) return;
+    const sameThread = state.activeConversationId === conversationId
+      && state.conversationSource.source_id === source.source_id
+      && state.conversationSource.source_type === source.source_type;
+    if (!sameThread || isConversationBusy()) {
+      waitBeforeRetry(1, question, message, turn, { intent, preserveComposer });
+      return;
+    }
+    // Người dùng đang gõ câu khác trong khung chat thì không để lần gửi lại xoá nó.
+    const typed = questionInput.value.trim();
+    submitQuestion(question, {
+      retryTurn: turn,
+      autoRetried: true,
+      preserveComposer: preserveComposer || (typed !== "" && typed !== question),
+      ...(intent ? { intent } : {}),
+    });
+  }, delayMs);
 }
 
 /** Khi server báo quá tải (429/503): hiện đếm ngược theo Retry-After và nút gửi lại câu hỏi. */
@@ -1636,6 +1677,10 @@ async function submitQuestion(question = $("#question-input").value.trim(), opti
       setTurnStatus(turn, "Bạn đang ngoại tuyến. Kết nối lại internet rồi thử gửi lại câu hỏi.", "error");
     } else if (error instanceof ApiError && error.status === 429) {
       waitBeforeRetry(error.retryAfter || 60, question, "Bạn đã gửi nhiều câu hỏi trong thời gian ngắn.", turn, { intent, preserveComposer });
+    } else if (error instanceof ApiError && error.status === 503 && !options.autoRetried
+        && gpuAutoRetryDelayMs(error.retryAfter) !== null) {
+      waitForGpuThenRetry(gpuAutoRetryDelayMs(error.retryAfter), question,
+        error.message || "Hệ thống đang xử lý nhiều câu hỏi cùng lúc, bạn thử lại sau vài giây.", turn, { intent, preserveComposer });
     } else if (error instanceof ApiError && error.status === 503) {
       waitBeforeRetry(error.retryAfter || 10, question, error.message || "Hệ thống đang xử lý nhiều câu hỏi cùng lúc, bạn thử lại sau vài giây.", turn, { intent, preserveComposer });
     } else if (error instanceof ApiError && error.status >= 500) {

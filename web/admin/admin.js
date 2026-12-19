@@ -33,7 +33,31 @@ async function adminFetch(input, init = {}) {
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) headers.set("X-CSRF-Token", adminCsrf);
   const response = await nativeFetch(input, { ...init, headers, credentials: "same-origin" });
   if (response.status === 401) location.replace("/admin/login?expired=1");
+  if (response.status === 429 || response.status === 503) return withRetryHint(response);
   return response;
+}
+
+/**
+ * Thêm "Thử lại sau N giây." vào `detail` của lỗi 429/503 theo Retry-After, dùng chung cách đọc header với
+ * shared/api.js (admin là script thường nên nạp module bằng import() động). Lỗi nạp hoặc body không phải JSON
+ * thì giữ nguyên response gốc.
+ */
+async function withRetryHint(response) {
+  try {
+    const { retryAfterSeconds } = await import("/shared/api.js");
+    const seconds = retryAfterSeconds(response.headers.get("Retry-After"));
+    const body = await response.clone().json();
+    if (!seconds || typeof body?.detail !== "string") return response;
+    return new Response(JSON.stringify({ ...body, detail: `${body.detail} Thử lại sau ${seconds} giây.` }), {
+      status: response.status, statusText: response.statusText, headers: response.headers,
+    });
+  } catch { return response; }
+}
+
+/** Chữ hiển thị hàng chờ GPU từ `gpu_waiting` của /api/admin/status ({interactive, batch}). */
+function gpuWaitingLabel(waiting) {
+  const asks = Number(waiting?.interactive) || 0, steps = Number(waiting?.batch) || 0;
+  return asks || steps ? `Đang chờ GPU: ${asks} câu hỏi · ${steps} bước nền` : "Không có gì đang chờ GPU";
 }
 
 const $ = (s) => document.querySelector(s);
@@ -107,6 +131,7 @@ async function loadDashboard() {
     $("#system-ready").textContent = system.ready ? "Sẵn sàng" : "Chưa sẵn sàng";
     $("#system-phase").textContent = system.phase ? `Đang chạy: ${system.phase}` : "Không có pipeline đang chạy";
     $("#system-gpu").textContent = system.gpu_busy ? "Đang bận" : "Sẵn sàng";
+    $("#system-gpu-waiting").textContent = gpuWaitingLabel(system.gpu_waiting);
     $("#system-videos").textContent = String(ready.filter((item) => item.kind === "video").length);
     $("#system-documents").textContent = String(ready.filter((item) => item.kind === "document").length);
     $("#system-ollama").textContent = system.ollama_connected ? "Đã kết nối" : "Chưa kết nối";

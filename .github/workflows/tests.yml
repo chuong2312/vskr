@@ -56,6 +56,7 @@ jobs:
       - name: Chạy test Node
         run: |
           node tests/web/test_admin_url_safety.cjs
+          node tests/web/test_retry_after.cjs
           node --check web/admin/admin.js
           node --check web/admin/url-safety.js
           node --check web/user/app.js

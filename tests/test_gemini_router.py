@@ -1,5 +1,6 @@
 """Bộ chọn đường local/Gemini (llm.router): khi nào hỏi Gemini, chỉ gửi nguồn công khai, kiểm trích dẫn, lỗi thì giữ
 câu trả lời local. Không gọi Ollama hay Google thật (Gemini và answer_question đều được giả lập)."""
+import copy
 import os
 import shutil
 import tempfile
@@ -61,6 +62,9 @@ class TestEscalationReason(unittest.TestCase):
         self.assertEqual(gcfg["overview_roles"], ["admin", "user"])  # khách không kích hoạt Gemini
         self.assertGreaterEqual(int(gcfg["overview_max_sources"]), 1)
         self.assertGreater(int(gcfg["overview_max_output_tokens"]), int(gcfg["max_output_tokens"]))
+        # Ngân sách và thời gian chờ riêng của tóm tắt cả video lớn hơn của Hỏi sâu/từ chối (kế hoạch 02).
+        self.assertGreater(int(gcfg["overview_num_ctx"]), int(gcfg["num_ctx"]))
+        self.assertGreater(float(gcfg["overview_timeout_s"]), float(gcfg["timeout_s"]))
 
 
 class TestAskGemini(unittest.TestCase):
@@ -119,6 +123,24 @@ class TestOverviewRouter(unittest.TestCase):
         self.assertIn(router.CANONICAL_OVERVIEW_QUESTION, messages[1]["content"])
         router.ask_gemini(cfg, "Khoá chính là gì?", HITS, generate=generate)
         self.assertIs(generate.call_args.args[0], cfg)  # không truyền trần token thì dùng nguyên cấu hình
+
+    def test_ask_gemini_overrides_budget_and_timeout_on_a_copy(self):
+        cfg = _cfg(num_ctx=4096, timeout_s=60)  # còn khoảng 5,6 nghìn ký tự cho 2 nguồn khoảng 6,6 nghìn ký tự mỗi nguồn
+        long_hits = [{"chunk": {"text": f"khoá chính đoạn {i} " + "cơ sở dữ liệu quan hệ " * 300}, "score": 1.0}
+                     for i in range(2)]
+        before = copy.deepcopy(cfg["gemini"])
+        generate = mock.Mock(return_value=_out("Khoá chính [1]."))
+        router.ask_gemini(cfg, "Khoá chính là gì?", long_hits, generate=generate)
+        self.assertIs(generate.call_args.args[0], cfg)
+        self.assertNotIn(long_hits[0]["chunk"]["text"], generate.call_args.args[1][1]["content"])  # bị rút gọn
+        res, info = router.ask_gemini(cfg, "Khoá chính là gì?", long_hits, max_output_tokens=4096, num_ctx=100000,
+                                      timeout_s=180, generate=generate)
+        self.assertEqual(info["status"], "answered")
+        call_cfg, messages = generate.call_args.args
+        for hit in long_hits:  # ngân sách riêng đủ lớn: nguồn giữ nguyên văn
+            self.assertIn(hit["chunk"]["text"], messages[1]["content"])
+        self.assertEqual((call_cfg["gemini"]["timeout_s"], call_cfg["gemini"]["max_output_tokens"]), (180.0, 4096))
+        self.assertEqual(cfg["gemini"], before)  # cấu hình gốc không bị đổi
 
 
 class TestServiceRouting(unittest.TestCase):

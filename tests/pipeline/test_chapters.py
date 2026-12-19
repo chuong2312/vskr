@@ -116,6 +116,44 @@ class LlmRoutingTests(unittest.TestCase):
                 self.assertTrue(res["llm"].startswith("ollama:"))
                 self.assertIn("không công khai", res["fallback"]["reason"])
 
+    def write_chunks(self, owner_id, video_id="v1"):
+        """Ghi ``index/chunks.json`` giả: một đoạn của ``video_id`` ghi chủ ``owner_id`` (hoặc không chủ)."""
+        idir = Path(self.tmp.name) / "index"
+        idir.mkdir(parents=True, exist_ok=True)
+        chunk = {"video_id": video_id, "text": "x"}
+        if owner_id:
+            chunk["owner_id"] = owner_id
+        (idir / "chunks.json").write_text(json.dumps([{"video_id": "khac", "owner_id": "u2"}, chunk]),
+                                          encoding="utf-8")
+
+    def run_with_gemini(self):
+        with mock.patch.object(chapters.gemini, "available", return_value=True), \
+                mock.patch.object(chapters.gemini, "generate",
+                                  return_value={"text": "00:00 | Mở đầu", "model": "g"}) as gen, \
+                mock.patch.object(chapters.qa, "call_ollama", return_value="00:00 | Một"):
+            res = chapters.run(self.cfg, "v1")
+        return res, gen
+
+    def test_public_meta_without_owner_but_chunks_with_owner_is_not_sent(self):
+        write_video(self.tmp.name)
+        self.write_chunks("u1")
+        res, gen = self.run_with_gemini()
+        gen.assert_not_called()
+        self.assertTrue(res["llm"].startswith("ollama:"))
+
+    def test_chunk_owner_does_not_block_admin_approved_video(self):
+        write_video(self.tmp.name, visibility_set_by="admin")
+        self.write_chunks("u1")
+        res, gen = self.run_with_gemini()
+        self.assertEqual(gen.call_count, 1)
+        self.assertTrue(res["llm"].startswith("gemini:"))
+
+    def test_chunks_of_other_videos_or_without_owner_do_not_block(self):
+        write_video(self.tmp.name)
+        self.write_chunks(None)  # đoạn của v1 không chủ; đoạn của video khác có chủ u2 không được tính
+        res, gen = self.run_with_gemini()
+        self.assertEqual(gen.call_count, 1)
+
     def test_explicit_gemini_on_private_video_is_refused(self):
         write_video(self.tmp.name, visibility="private")
         with mock.patch.object(chapters.gemini, "available", return_value=True), \

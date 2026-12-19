@@ -1,6 +1,41 @@
 import unittest
 
-from vskr.access.visibility import is_visible, shareable_outside
+from vskr.access.visibility import is_visible, owned_by, owner_of, shareable_outside
+
+
+class TestOwnerHelpers(unittest.TestCase):
+    def test_owner_of_reads_legacy_owner_key_then_owner_id(self):
+        cases = [
+            ({"owner": "a", "owner_id": "b"}, "a"),
+            ({"owner_id": "b"}, "b"),
+            ({"owner": "", "owner_id": "b"}, "b"),
+            ({"visibility": "private"}, None),
+        ]
+        for meta, expected in cases:
+            with self.subTest(meta=meta):
+                self.assertEqual(owner_of(meta), expected)
+
+    def test_owned_by_accepts_legacy_u_prefix_only_for_the_same_viewer(self):
+        self.assertTrue(owned_by("42", "42"))
+        self.assertTrue(owned_by("u:42", "42"))
+        self.assertTrue(owned_by("g:h:abc", "g:h:abc"))
+        self.assertFalse(owned_by("u:42", "43"))
+        self.assertFalse(owned_by("42", None))
+        self.assertFalse(owned_by(None, None))
+
+    def test_owned_by_never_matches_a_viewer_without_identity(self):
+        """Trước đây ``owner in {None, "u:None"}`` khớp meta ghi chủ đúng chuỗi "u:None" (soát bảo mật 2026-12-19)."""
+        for owner in ("u:None", "None", "", "u:"):
+            for viewer in (None, ""):
+                with self.subTest(owner=owner, viewer=viewer):
+                    self.assertFalse(owned_by(owner, viewer))
+        self.assertFalse(is_visible({"owner_id": "u:None", "visibility": "private"}, None))
+
+    def test_owner_written_only_on_chunks_does_not_open_private_content(self):
+        """Quyền xem chỉ đọc meta: meta thiếu chủ thì nội dung riêng tư chỉ admin thấy (kế hoạch 07, D1)."""
+        legacy = {"video_id": "v1", "visibility": "private"}
+        self.assertFalse(is_visible(legacy, "u1"))
+        self.assertTrue(is_visible(legacy, None, admin=True))
 
 
 class TestVisibilityMatrix(unittest.TestCase):
@@ -42,6 +77,14 @@ class TestShareableOutside(unittest.TestCase):
         for meta, expected in cases:
             with self.subTest(meta=meta):
                 self.assertEqual(shareable_outside(meta), expected)
+
+    def test_owner_written_on_the_chunk_blocks_sending_unless_admin_approved(self):
+        """Đường gửi ra ngoài chặt hơn quyền xem: chủ ghi trên đoạn cũng tính là có chủ."""
+        unowned_public = {"visibility": "public"}
+        self.assertTrue(shareable_outside(unowned_public, chunk_owner=None))
+        self.assertFalse(shareable_outside(unowned_public, chunk_owner="u1"))
+        self.assertTrue(shareable_outside({**unowned_public, "visibility_set_by": "admin"}, chunk_owner="u1"))
+        self.assertFalse(shareable_outside({"visibility": "private"}, chunk_owner=None))
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ from ...pipeline.ingest import resolve_source
 from ...time_range import SummaryCache
 from ...util import is_youtube_host, read_json
 from ...access import audit
-from ...access.visibility import is_visible
+from ...access.visibility import is_visible, owned_by, owner_of
 from .runtime import _index_build_lock, _init_service, _jobs, _jobs_lock, state
 from .jobs import _forget_jobs, _rebuild_index, error_message
 
@@ -238,7 +238,7 @@ def document_section(document_id: str, section: int, owner_id=None, *, shared_on
     if not meta_path.is_file() or not sections_path.is_file():
         raise HTTPException(404, "Không tìm thấy tài liệu.")
     meta = read_json(meta_path)
-    if not _meta_is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
+    if not is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
         raise HTTPException(404, "Không tìm thấy mục tài liệu.")
     chunks = read_json(sections_path).get("chunks", [])
     match = next((c for c in chunks if c.get("section") == section), None)
@@ -347,7 +347,7 @@ def video_outline(video_id: str, owner_id=None, *, shared_only=False, admin=Fals
     if not meta_path.is_file():
         raise HTTPException(404, "Không tìm thấy video.")
     meta = read_json(meta_path)
-    if not _meta_is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
+    if not is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
         raise HTTPException(404, "Không tìm thấy video.")
     outline = {
         "video_id": video_id,
@@ -370,7 +370,7 @@ def uploaded_video_file(video_id: str, owner_id=None, *, shared_only=False, admi
     if not meta_path.is_file():
         raise HTTPException(404, "Không tìm thấy video.")
     meta = read_json(meta_path)
-    if not _meta_is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
+    if not is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
         raise HTTPException(404, "Không tìm thấy video.")
     if meta.get("source_type") != "upload" or not meta.get("has_video_file"):
         raise HTTPException(404, "Video này không có file upload để phát trực tiếp.")
@@ -382,27 +382,18 @@ def uploaded_video_file(video_id: str, owner_id=None, *, shared_only=False, admi
     return FileResponse(source_path, media_type=media_type)
 
 
-def _meta_is_visible(meta, owner_id=None, *, shared_only=False, admin=False):
-    return is_visible(meta, owner_id, shared_only=shared_only, admin=admin)
-
-
 def indexed_and_visible(kind: str, source_id: str, owner_id=None, *, shared_only=False, admin=False) -> bool:
     """Học liệu (``kind`` là "video" hoặc "document") đã có trong chỉ mục và người xem được phép thấy (admin thấy hết).
 
-    Metadata cũ chưa ghi chủ sở hữu thì lấy ``owner_id`` từ đoạn đã lập chỉ mục.
+    Quyền xem chỉ đọc metadata (``visibility.is_visible``); chủ ghi trên đoạn không mở thêm quyền (kế hoạch 07, D1).
     """
     service = state["service"]
     if not service:
         return False
     id_key = "video_id" if kind == "video" else "document_id"
     item = (service.meta if kind == "video" else service.document_meta).get(source_id, {})
-    has_owner = bool(item.get("owner") or item.get("owner_id"))
-    return any(
-        chunk.get(id_key) == source_id
-        and _meta_is_visible(item if has_owner else {**item, "owner_id": chunk.get("owner_id")},
-                             owner_id, shared_only=shared_only, admin=admin)
-        for chunk in service.index.chunks
-    )
+    return (is_visible(item, owner_id, shared_only=shared_only, admin=admin)
+            and any(chunk.get(id_key) == source_id for chunk in service.index.chunks))
 
 
 def source_is_visible(source_type: str, source_id: str | None, owner_id=None, *, shared_only=False) -> bool:
@@ -413,12 +404,12 @@ def source_is_visible(source_type: str, source_id: str | None, owner_id=None, *,
         return False
     if source_type == "video":
         meta = (state["service"].meta if state["service"] else {}).get(source_id)
-        return bool(meta and _meta_is_visible(meta, owner_id, shared_only=shared_only)
+        return bool(meta and is_visible(meta, owner_id, shared_only=shared_only)
                     and indexed_and_visible("video", source_id, owner_id, shared_only=shared_only))
     from ...pipeline.documents import list_documents
     item = next((entry for entry in list_documents(load_config())
                  if entry.get("document_id") == source_id), None)
-    return bool(item and _meta_is_visible(item, owner_id, shared_only=shared_only)
+    return bool(item and is_visible(item, owner_id, shared_only=shared_only)
                 and indexed_and_visible("document", source_id, owner_id, shared_only=shared_only))
 
 
@@ -440,7 +431,7 @@ def sync_service_meta(kind: str, item_id: str, meta: dict) -> None:
 
 def _owner_review_fields(meta: dict, item_owner, owner_id) -> dict:
     """Trạng thái duyệt chỉ trả cho chủ sở hữu: quyền xem hiện tại và lý do admin trả lại (nếu có)."""
-    if not owner_id or item_owner not in {owner_id, f"u:{owner_id}"}:
+    if not owner_id or not owned_by(item_owner, owner_id):
         return {}
     fields = {"visibility": meta.get("visibility", "private")}
     if meta.get("review_note"):
@@ -449,37 +440,30 @@ def _owner_review_fields(meta: dict, item_owner, owner_id) -> dict:
 
 
 def public_videos(owner_id=None, *, shared_only=False, owned_only=False, project_id=None, admin=False):
-    """Video người xem được thấy (admin thấy hết), kèm link phát (file tải lên, YouTube hoặc URL gốc đã làm sạch); lọc theo chủ sở hữu hoặc project nếu cần."""
+    """Video người xem được thấy (admin thấy hết), kèm link phát (file tải lên, YouTube hoặc URL gốc đã làm sạch); lọc theo chủ sở hữu hoặc project nếu cần.
+
+    Chủ và quyền xem chỉ đọc metadata (``visibility``), như khi tìm kiếm và mở file; chỉ mục chỉ cho biết video đã
+    sẵn sàng chưa. "Của tôi" (``owned_only``) so chủ ghi trong meta (kế hoạch 07, D3).
+    """
     if state["service"] is None:
         _init_service()
     service = state["service"]
     if service is None:
         return []
-    video_owners = {}
-    for chunk in service.index.chunks:
-        video_id = chunk.get("video_id")
-        if video_id:
-            video_owners.setdefault(video_id, set()).add(chunk.get("owner_id"))
+    indexed = {chunk.get("video_id") for chunk in service.index.chunks if chunk.get("video_id")}
     result = []
     cfg = load_config()
     for meta in service.meta.values():
         video_id = meta.get("video_id")
-        owners = video_owners.get(video_id, set())
-        item_owner = meta.get("owner") or meta.get("owner_id") or next(
-            (owner for owner in owners if owner), None
-        )
-        visibility_meta = meta if (meta.get("owner") or meta.get("owner_id")) else {
-            **meta, "owner_id": item_owner,
-        }
-        if not _meta_is_visible(visibility_meta, owner_id, shared_only=shared_only, admin=admin):
+        item_owner = owner_of(meta)
+        if not is_visible(meta, owner_id, shared_only=shared_only, admin=admin):
             continue
         item_project = meta.get("project_id")
         if project_id and item_owner and item_project != project_id:
             continue
-        if owned_only and (not owner_id or not owners or
-                           any(item_owner not in {owner_id, f"u:{owner_id}"} for item_owner in owners)):
+        if owned_only and (not owner_id or not owned_by(item_owner, owner_id)):
             continue
-        if not owners:
+        if video_id not in indexed:
             continue
         is_upload = meta.get("source_type") == "upload" and bool(meta.get("has_video_file"))
         host = (urlsplit(meta.get("url") or "").hostname or "").lower()
@@ -510,30 +494,20 @@ def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, projec
 
     documents = []
     service = state["service"]
-    document_owners = {}
+    indexed = set()
     if service:
-        for chunk in service.index.chunks:
-            document_id = chunk.get("document_id")
-            if document_id:
-                document_owners.setdefault(document_id, set()).add(chunk.get("owner_id"))
+        indexed = {chunk.get("document_id") for chunk in service.index.chunks if chunk.get("document_id")}
     for item in list_documents(cfg):
         document_id = item.get("document_id")
-        owners = document_owners.get(document_id, set())
-        item_owner = item.get("owner") or item.get("owner_id") or next(
-            (owner for owner in owners if owner), None
-        )
-        visibility_meta = item if (item.get("owner") or item.get("owner_id")) else {
-            **item, "owner_id": item_owner,
-        }
-        if not _meta_is_visible(visibility_meta, owner_id, shared_only=shared_only, admin=admin):
+        item_owner = owner_of(item)
+        if not is_visible(item, owner_id, shared_only=shared_only, admin=admin):
             continue
         item_project = item.get("project_id")
         if project_id and item_owner and item_project != project_id:
             continue
-        if owned_only and (not owner_id or not owners or
-                           any(item_owner not in {owner_id, f"u:{owner_id}"} for item_owner in owners)):
+        if owned_only and (not owner_id or not owned_by(item_owner, owner_id)):
             continue
-        if not owners:
+        if document_id not in indexed:
             continue
         section_file = data_dir(cfg) / "documents" / document_id / "sections.json"
         count = len(read_json(section_file).get("chunks", [])) if section_file.is_file() else 0
@@ -544,6 +518,6 @@ def public_catalog(owner_id=None, *, shared_only=False, owned_only=False, projec
             # Loại file (PDF, DOCX, …) cho nhãn ở ảnh nhỏ của thẻ tài liệu; không có tên file thì None.
             "file_type": _file_type(item.get("filename")),
             "project_id": item_project,
-            **_owner_review_fields(visibility_meta, item_owner, owner_id),
+            **_owner_review_fields(item, item_owner, owner_id),
         })
     return {"videos": videos, "documents": documents}

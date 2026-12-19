@@ -79,26 +79,6 @@ class Service:
             self.summary_cache.prune_unknown_videos(set(self.meta))
         else:
             self.summary_cache = time_range.SummaryCache(cache_size)
-        self.indexed_video_ids = {c.get("video_id") for c in self.index.chunks if c.get("video_id")}
-        self.indexed_document_ids = {c.get("document_id") for c in self.index.chunks if c.get("document_id")}
-
-    def videos(self):
-        """Danh sách video trong chỉ mục; file tải lên có link phát ``/api/videos/<id>/file``."""
-        return [
-            {
-                "video_id": m["video_id"],
-                "title": m.get("title"),
-                "duration": m.get("duration"),
-                "url": m.get("url"),
-                "source_type": m.get("source_type", "url"),
-                "file_url": (
-                    f"/api/videos/{m['video_id']}/file"
-                    if m.get("source_type") == "upload" and m.get("has_video_file")
-                    else None
-                ),
-            }
-            for m in self.meta.values()
-        ]
 
     def _time_window(self, question, video_id, time_from, time_to):
         """``(start, end, câu để xếp hạng)`` nếu câu hỏi có mốc áp dụng được cho ``video_id``, ngược lại ``None``."""
@@ -338,17 +318,32 @@ class Service:
                 llm_lock.release()
 
     def _source_metadata(self, chunk):
-        """Metadata của video/tài liệu chứa ``chunk`` (đoạn cũ chưa có chủ trong meta thì lấy ``owner_id`` của đoạn)."""
+        """Metadata của video/tài liệu chứa ``chunk`` (rỗng nếu không có); quyền xem chỉ đọc từ đây."""
         source_id = chunk.get("video_id") or chunk.get("document_id")
-        metadata = (self.meta if chunk.get("video_id") else self.document_meta).get(source_id, {})
-        if not metadata.get("owner") and not metadata.get("owner_id") and chunk.get("owner_id"):
-            metadata = {**metadata, "owner_id": chunk["owner_id"]}
-        return metadata
+        return (self.meta if chunk.get("video_id") else self.document_meta).get(source_id, {})
+
+    def _visible_sources(self, owner_id, shared_only, admin, project_id):
+        """Id các video/tài liệu trong chỉ mục mà người hỏi được xem (``visibility.is_visible`` trên metadata).
+
+        Có ``project_id`` thì chỉ tính đoạn thuộc dự án đó. Chủ ghi trên đoạn không mở thêm quyền xem (kế hoạch 07, D1).
+        """
+        visible = set()
+        for chunk in self.index.chunks:
+            source_id = chunk.get("video_id") or chunk.get("document_id")
+            if not source_id or (project_id is not None and chunk.get("project_id") != project_id):
+                continue
+            if is_visible(self._source_metadata(chunk), owner_id, shared_only=shared_only, admin=admin):
+                visible.add(source_id)
+        return visible
+
+    def _shareable_outside(self, chunk):
+        """``chunk`` có được gửi ra ngoài không: ``visibility.shareable_outside`` với cả chủ ghi trên đoạn."""
+        return shareable_outside(self._source_metadata(chunk), chunk_owner=chunk.get("owner_id"))
 
     def _ask_gemini(self, question, res, hits, reason, *, term_weights=None):
         """Hỏi Gemini với các nguồn được gửi ra ngoài trong ``hits`` (``visibility.shareable_outside``); trả
         ``(res, hits, info)``. Mọi lỗi ở bước này đều giữ kết quả local: câu trả lời đã có không được mất vì Gemini."""
-        public = [hit for hit in hits if shareable_outside(self._source_metadata(hit["chunk"]))]
+        public = [hit for hit in hits if self._shareable_outside(hit["chunk"])]
         info = {"reason": reason}
         if not public:
             info["status"] = "not_public"
@@ -389,7 +384,7 @@ class Service:
         if not found:
             return None, None, None
         info = {"reason": "overview"}
-        if not all(shareable_outside(self._source_metadata(hit["chunk"])) for hit in found):
+        if not all(self._shareable_outside(hit["chunk"]) for hit in found):
             info["status"] = "not_public"
             return None, None, info
         gcfg = self.cfg["gemini"]
@@ -475,16 +470,7 @@ class Service:
         if retriever is None:
             retriever = Retriever(self.index, self.embedder, self.cfg["retrieval"])
         caller_allowed = None if allowed_sources is None else set(allowed_sources)  # trước khi lọc quyền xem
-        visible_sources = set()
-        for chunk in self.index.chunks:
-            source_id = chunk.get("video_id") or chunk.get("document_id")
-            if not source_id or (project_id is not None and chunk.get("project_id") != project_id):
-                continue
-            metadata = (self.meta if chunk.get("video_id") else self.document_meta).get(source_id, {})
-            if not metadata.get("owner") and not metadata.get("owner_id") and chunk.get("owner_id"):
-                metadata = {**metadata, "owner_id": chunk["owner_id"]}
-            if is_visible(metadata, owner_id, shared_only=shared_only, admin=admin):
-                visible_sources.add(source_id)
+        visible_sources = self._visible_sources(owner_id, shared_only, admin, project_id)
         if project_id is not None:
             allowed_sources = visible_sources if allowed_sources is None else set(allowed_sources) & visible_sources
         elif admin:

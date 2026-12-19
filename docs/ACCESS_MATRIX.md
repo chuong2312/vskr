@@ -92,3 +92,11 @@ từ việc ẩn nút hoặc đường dẫn trong giao diện.
   migration một lần ghi tường minh `public` cho dữ liệu legacy không có owner
   (giữ hành vi thư viện chung cũ) và `private` cho metadata có owner. Admin ask
   là luồng duy nhất được bỏ qua lọc visibility.
+- Chủ sở hữu và quyền xem chỉ đọc từ metadata của học liệu, qua một chỗ duy nhất là
+  `access/visibility.py` (`owner_of`, `owned_by`, `is_visible`). Thư viện (kể cả tab
+  "Của tôi"), tìm kiếm, mở file/dàn ý/mục tài liệu, hỏi theo nguồn và thao tác của chủ
+  (xoá, đổi quyền xem) dùng chung luật này; chủ dạng cũ `u:<id>` được coi là người học
+  `<id>` ở mọi nơi. Chủ ghi trên đoạn đã lập chỉ mục (bản chép từ meta lúc `vskr index`)
+  không mở thêm quyền xem; nó chỉ được tính là "có chủ" ở đường gửi ra ngoài
+  (`shareable_outside`). Kiểm từng điểm vào ở `tests/access/test_owner_rule.py`
+  (kế hoạch 07).

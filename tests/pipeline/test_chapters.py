@@ -154,6 +154,15 @@ class LlmRoutingTests(unittest.TestCase):
         res, gen = self.run_with_gemini()
         self.assertEqual(gen.call_count, 1)
 
+    def test_meta_without_video_id_still_checks_chunk_owner(self):
+        """Meta rất cũ thiếu trường ``video_id``: cổng vẫn tra chủ ghi trên đoạn theo mã của video đang xử lý."""
+        vdir = write_video(self.tmp.name)
+        (vdir / "meta.json").write_text(json.dumps({"duration": 600, "visibility": "public"}), encoding="utf-8")
+        self.write_chunks("u1")
+        res, gen = self.run_with_gemini()
+        gen.assert_not_called()
+        self.assertTrue(res["llm"].startswith("ollama:"))
+
     def test_explicit_gemini_on_private_video_is_refused(self):
         write_video(self.tmp.name, visibility="private")
         with mock.patch.object(chapters.gemini, "available", return_value=True), \

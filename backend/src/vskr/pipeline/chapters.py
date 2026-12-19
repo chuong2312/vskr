@@ -456,6 +456,9 @@ def run(cfg, video_id, llm="auto", method="llm", out_stem="chapters"):
         raise ValueError(f"--method phải là một trong {METHODS}.")
     vdir = video_dir(cfg, video_id)
     meta = read_json(vdir / "meta.json") if (vdir / "meta.json").is_file() else {}
+    # Mã thật của video đang xử lý (đã qua _SAFE_VIDEO_ID): cổng gửi ra ngoài tra chủ ghi trên đoạn theo mã này, kể cả khi
+    # meta rất cũ thiếu trường video_id.
+    meta = {**meta, "video_id": video_id}
     items, duration = load_timeline(cfg, video_id)
     fallback, calls = None, 0
     if method == "texttiling":

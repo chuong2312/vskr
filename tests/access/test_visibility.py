@@ -23,6 +23,14 @@ class TestOwnerHelpers(unittest.TestCase):
         self.assertFalse(owned_by("42", None))
         self.assertFalse(owned_by(None, None))
 
+    def test_owned_by_never_matches_a_viewer_without_identity(self):
+        """Trước đây ``owner in {None, "u:None"}`` khớp meta ghi chủ đúng chuỗi "u:None" (soát bảo mật 2026-12-19)."""
+        for owner in ("u:None", "None", "", "u:"):
+            for viewer in (None, ""):
+                with self.subTest(owner=owner, viewer=viewer):
+                    self.assertFalse(owned_by(owner, viewer))
+        self.assertFalse(is_visible({"owner_id": "u:None", "visibility": "private"}, None))
+
     def test_owner_written_only_on_chunks_does_not_open_private_content(self):
         """Quyền xem chỉ đọc meta: meta thiếu chủ thì nội dung riêng tư chỉ admin thấy (kế hoạch 07, D1)."""
         legacy = {"video_id": "v1", "visibility": "private"}

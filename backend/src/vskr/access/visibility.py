@@ -13,7 +13,12 @@ def owner_of(meta: dict):
 
 
 def owned_by(owner, viewer_id) -> bool:
-    """``owner`` có phải người xem ``viewer_id`` không; nhận cả dạng cũ ``u:<id>`` của người học."""
+    """``owner`` có phải người xem ``viewer_id`` không; nhận cả dạng cũ ``u:<id>`` của người học.
+
+    Người xem không có danh tính (``None`` hoặc rỗng) không bao giờ là chủ, kể cả khi meta ghi chủ ``"u:None"``.
+    """
+    if not viewer_id:
+        return False
     return owner is not None and owner in {viewer_id, f"u:{viewer_id}"}
 
 

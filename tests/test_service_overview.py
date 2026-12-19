@@ -31,6 +31,9 @@ class TestOverviewRoute(unittest.TestCase):
         cls.cfg["knowledge_graph"]["extract_relations"] = False
         cls.cfg["retrieval"]["rerank"]["enabled"] = False
         cls.cfg["retrieval"]["time_range_mode"] = "sample"
+        # Nền "cờ tắt" đặt tường minh, không dựa vào mặc định trong repo (bật từ 2026-12-19, kế hoạch 08 §10);
+        # test về luật bật cờ bằng mock.patch.dict.
+        cls.cfg["retrieval"]["overview_no_infer"] = False
         vdir = video_dir(cls.cfg, "pub")
         write_json(vdir / "meta.json", {"video_id": "pub", "title": "pub", "duration": DURATION, "url": "u",
                                         "visibility": "public"})
@@ -414,6 +417,9 @@ class TestOverviewMapReduce(unittest.TestCase):
         cls.cfg["retrieval"]["time_answer_budget_ctx"] = cls.ANSWER_CTX
         cls.cfg["llm"]["num_ctx"] = cls.SMALL_CTX
         cls.cfg["retrieval"]["overview_route"] = True
+        # Nền "cờ tắt" đặt tường minh (kế hoạch 08 §10): dòng luật làm ghi chú dài hơn nên số phần của map-reduce đổi theo
+        # cờ; test về luật bật cờ bằng mock.patch.dict.
+        cls.cfg["retrieval"]["overview_no_infer"] = False
         for vid, extra in (("pub", {"visibility": "public"}), ("priv", {"owner_id": "bob", "visibility": "private"})):
             vdir = video_dir(cls.cfg, vid)
             write_json(vdir / "meta.json", {"video_id": vid, "title": vid, "duration": cls.DURATION, "url": "u", **extra})

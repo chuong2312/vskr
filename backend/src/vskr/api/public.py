@@ -667,12 +667,7 @@ def ask(request: Request, payload: PublicAskRequest, user=Depends(accounts.optio
                     "source_deleted": True,
                 })
             raise HTTPException(404, "Không tìm thấy nguồn.")
-        if scope_type == "source":
-            allowed_sources = {source_id}
-        elif shared_only:
-            allowed_sources = None
-        else:
-            allowed_sources = None
+        allowed_sources = {source_id} if scope_type == "source" else None
         result = handlers.ask.ask(
             handlers.ask.AskRequest(question=question, intent=payload.intent), use_request_mode=False, mode_override="hybrid",
             owner_id=owner_id, shared_only=shared_only, allowed_sources=allowed_sources,

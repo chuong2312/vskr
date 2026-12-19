@@ -79,26 +79,6 @@ class Service:
             self.summary_cache.prune_unknown_videos(set(self.meta))
         else:
             self.summary_cache = time_range.SummaryCache(cache_size)
-        self.indexed_video_ids = {c.get("video_id") for c in self.index.chunks if c.get("video_id")}
-        self.indexed_document_ids = {c.get("document_id") for c in self.index.chunks if c.get("document_id")}
-
-    def videos(self):
-        """Danh sách video trong chỉ mục; file tải lên có link phát ``/api/videos/<id>/file``."""
-        return [
-            {
-                "video_id": m["video_id"],
-                "title": m.get("title"),
-                "duration": m.get("duration"),
-                "url": m.get("url"),
-                "source_type": m.get("source_type", "url"),
-                "file_url": (
-                    f"/api/videos/{m['video_id']}/file"
-                    if m.get("source_type") == "upload" and m.get("has_video_file")
-                    else None
-                ),
-            }
-            for m in self.meta.values()
-        ]
 
     def _time_window(self, question, video_id, time_from, time_to):
         """``(start, end, câu để xếp hạng)`` nếu câu hỏi có mốc áp dụng được cho ``video_id``, ngược lại ``None``."""

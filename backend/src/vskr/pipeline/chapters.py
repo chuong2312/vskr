@@ -26,7 +26,7 @@ from collections import Counter
 
 from .. import qa
 from ..access.visibility import shareable_outside
-from ..config import video_dir
+from ..config import index_dir, video_dir
 from ..llm import gemini
 from ..util import _SAFE_VIDEO_ID, fmt_time, read_json, write_json
 
@@ -265,9 +265,28 @@ def plan_windows(lines, budget_chars, overlap):
     return windows
 
 
+def _chunk_owner(cfg, video_id):
+    """Chủ ghi trên các đoạn đã lập chỉ mục của đúng video này (``index/chunks.json``); không có thì ``None``.
+
+    Chỉ là bằng chứng thêm cho cổng gửi ra ngoài (giống ``Service._shareable_outside``): thiếu hoặc hỏng
+    ``chunks.json`` thì coi như không có, tức giữ nguyên luật theo meta."""
+    path = index_dir(cfg) / "chunks.json"
+    if not video_id or not path.is_file():
+        return None
+    try:
+        chunks = read_json(path)
+    except (OSError, ValueError):
+        return None
+    for chunk in chunks if isinstance(chunks, list) else []:
+        if isinstance(chunk, dict) and chunk.get("video_id") == video_id and chunk.get("owner_id"):
+            return chunk["owner_id"]
+    return None
+
+
 def _gemini_allowed(cfg, meta):
-    """Gemini bật + có khoá và video được gửi ra ngoài (``visibility.shareable_outside``)."""
-    return gemini.available(cfg) and shareable_outside(meta)
+    """Gemini bật + có khoá và video được gửi ra ngoài (``visibility.shareable_outside``, kể cả chủ ghi trên đoạn)."""
+    return gemini.available(cfg) and shareable_outside(
+        meta, chunk_owner=_chunk_owner(cfg, meta.get("video_id")))
 
 
 def _marks_by_gemini(cfg, items, duration):
@@ -437,6 +456,9 @@ def run(cfg, video_id, llm="auto", method="llm", out_stem="chapters"):
         raise ValueError(f"--method phải là một trong {METHODS}.")
     vdir = video_dir(cfg, video_id)
     meta = read_json(vdir / "meta.json") if (vdir / "meta.json").is_file() else {}
+    # Mã thật của video đang xử lý (đã qua _SAFE_VIDEO_ID): cổng gửi ra ngoài tra chủ ghi trên đoạn theo mã này, kể cả khi
+    # meta rất cũ thiếu trường video_id.
+    meta = {**meta, "video_id": video_id}
     items, duration = load_timeline(cfg, video_id)
     fallback, calls = None, 0
     if method == "texttiling":

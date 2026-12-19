@@ -115,6 +115,34 @@ class TestAdminModeration(unittest.TestCase):
             self.assertNotIn(key, items[("document", "d-pdf")])
         self.assertIsNone(uploaded["submitted_at"])  # chưa gửi duyệt lần nào
 
+    def write_meta(self, kind, item_id, meta):
+        folder = self.root / kind / item_id
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    def test_missing_visibility_is_shown_as_private_like_is_visible(self):
+        # Meta cũ/sửa tay thiếu cả visibility lẫn chủ: is_visible coi là private nên trang admin không được hiện public.
+        self.write_meta("videos", "v-thieu", {"video_id": "v-thieu", "title": "Cũ"})
+        self.write_meta("videos", "v-cu-chu", {"video_id": "v-cu-chu", "owner": "u1"})
+        items = self.admin_content()
+        self.assertEqual(items[("video", "v-thieu")]["visibility"], "private")
+        self.assertEqual(items[("video", "v-cu-chu")]["visibility"], "private")
+
+    def test_owner_is_read_with_owner_of_for_both_keys(self):
+        self.write_meta("videos", "v-khoa-cu", {"video_id": "v-khoa-cu", "owner": "u1", "visibility": "public"})
+        self.write_meta("videos", "v-khach", {"video_id": "v-khach", "owner_id": "g:k", "visibility": "public"})
+        items = self.admin_content()
+        self.assertEqual(items[("video", "v-khoa-cu")]["owner"], "user:u1")
+        self.assertEqual(items[("video", "v-khach")]["owner"], "guest")
+        self.assertIsNone(items[("video", "v-duong-dan")]["owner"])
+
+    def test_returning_content_with_legacy_owner_key_requires_note(self):
+        self.write_meta("videos", "v-khoa-cu", {"video_id": "v-khoa-cu", "owner": "u1", "visibility": "public"})
+        app.dependency_overrides[auth.require_admin] = lambda: None
+        with ASGITestClient(app, authenticated_learner=False) as client:
+            response = client.post("/api/admin/content/video/v-khoa-cu/visibility", json={"visibility": "private"})
+        self.assertEqual(response.status_code, 422, response.text)
+
 
 if __name__ == "__main__":
     unittest.main()

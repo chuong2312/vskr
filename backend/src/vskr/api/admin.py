@@ -15,6 +15,7 @@ from ..util import read_json, write_json
 from fastapi.responses import FileResponse, RedirectResponse
 
 from ..access import audit, auth, accounts
+from ..access.visibility import owner_of
 from ..config import ROOT
 from . import handlers
 
@@ -46,11 +47,11 @@ def content():
                 meta = read_json(meta_path)
             except (OSError, ValueError):
                 continue
-            owner = meta.get("owner") or meta.get("owner_id")
+            owner = owner_of(meta)
             item = {"kind": kind, "id": meta.get("video_id") if kind == "video" else meta.get("document_id"),
                     "title": meta.get("title"), "owner": ("guest" if str(owner).startswith("g:") else
                     ("user:" + str(owner).split(":", 1)[-1] if owner else None)),
-                    "visibility": meta.get("visibility", "public" if not owner else "private"),
+                    "visibility": meta.get("visibility", "private"),  # khớp visibility.is_visible: thiếu thì là private
                     "review_note": meta.get("review_note"),
                     "created_at": meta.get("created_at"),
                     "submitted_at": meta.get("submitted_at")}
@@ -77,7 +78,7 @@ def set_content_visibility(kind: str, item_id: str, payload: VisibilityPayload):
     note = (payload.note or "").strip()
     if len(note) > 500:  # đếm sau khi bỏ khoảng trắng hai đầu; lỗi trả chuỗi tiếng Việt như các lỗi khác
         raise HTTPException(422, "Lý do dài tối đa 500 ký tự.")
-    returned_to_owner = payload.visibility == "private" and bool(meta.get("owner") or meta.get("owner_id"))
+    returned_to_owner = payload.visibility == "private" and bool(owner_of(meta))
     if returned_to_owner and not note:
         raise HTTPException(422, "Cần ghi lý do để người gửi biết vì sao nội dung bị trả lại.")
     meta["visibility"] = payload.visibility

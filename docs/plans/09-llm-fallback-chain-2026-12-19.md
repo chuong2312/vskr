@@ -44,7 +44,6 @@ llm_fallback:
   cooldown_default_s: ...       # nghỉ khi 429 không có Retry-After
   cooldown_error_s: ...         # nghỉ khi 5xx / quá thời gian chờ / lỗi mạng
   daily_threshold_s: ...        # Retry-After >= số này coi là hết lượt trong ngày: nghỉ tới hết ngày
-  reset_tz: America/Los_Angeles # múi giờ tính "hết ngày" (mỗi bên đặt riêng được ở providers[].reset_tz)
   providers:                    # thứ tự thử
     - name: groq
       enabled: false            # bật từng model sau khi đo (mục 5)
@@ -55,6 +54,7 @@ llm_fallback:
       max_output_tokens: ...
       timeout_s: ...
       num_ctx: ...              # ngân sách nguồn (token, ước 2 ký tự/token như gemini.num_ctx) của riêng bên này
+      reset_tz: UTC             # múi giờ tính "hết ngày" của bên này (bắt buộc với bên bật; không có khoá chung)
 ```
 - Mọi con số nằm trong YAML; code không có số dự phòng. Thiếu khoá cấu hình thì ném `ProviderError` nêu đúng tên, ví dụ `llm_fallback.providers[0].model`. Chỉ kiểm bên có `enabled: true`.
 - Khoá API chỉ đọc từ biến môi trường do `.env` nạp, mỗi bên một tên biến (`api_key_env`, phải khớp `^[A-Z][A-Z0-9_]*_API_KEY$`); không ghi khoá vào file nào, không đưa khoá vào thông báo lỗi. `base_url` phải `https://` (http chỉ loopback, dùng lại `gemini._check_base_url`).
@@ -88,6 +88,8 @@ llm_fallback:
 - `backend/src/vskr/doctor.py` — dòng báo
 - `backend/src/vskr/api/public.py`, `web/user/app.js`, `web/admin/admin.js` — hiển thị ghi chú bên ngoài (bước cuối, làm sau cùng)
 - `tests/test_llm_fallback.py` (mới), `tests/test_doctor.py` — test
+- `docs/ARCHITECTURE.md` — thêm `fallback` vào dòng danh mục `backend/src/vskr/llm/` (bổ sung khi soát tích hợp)
+- `.env.example` — 2 dòng mẫu để trống `GROQ_API_KEY=`, `OPENROUTER_API_KEY=` (bổ sung khi soát tích hợp)
 
 ## 5. Giao thức đo trước khi bật từng model (chủ dự án chạy, agent KHÔNG gọi API thật)
 Chỉ chạy khi chủ dự án đã có khoá. Mỗi model đo riêng, mặc định `providers[].enabled: false` cho tới khi đạt.
@@ -117,3 +119,10 @@ node tests/web/test_admin_url_safety.cjs && node --check web/admin/admin.js && n
 - **Rủi ro chính:** gửi nội dung công khai tới thêm bên thứ ba (đã chặn bằng `shareable_outside`, mặc định tắt cả cờ chung lẫn từng bên); chất lượng tiếng Việt của model bên phụ chưa đo (nên từng bên tắt tới khi đạt mục 5); Groq chưa xác nhận bằng văn bản chính thức về huấn luyện; cooldown chỉ trong bộ nhớ.
 - **Mốc commit trước khi sửa:** `fa36870` (origin/main lúc bắt đầu).
 - **Cách rollback:** `git revert` từng commit; vì cờ tắt mặc định nên đường Gemini không đổi nếu chưa bật.
+
+## 9. Soát khi tích hợp (2026-12-19)
+- **Cờ tắt:** `ask_gemini` gọi thẳng `generate` như trước, `info` không có `provider`, nên `answered_by` vẫn là `gemini` và người học vẫn thấy "do Gemini trả lời". Khác biệt duy nhất: payload của Service có thêm khoá `answered_model` (chỉ admin thấy; `/api/ask` của người học dựng lại response từng khoá và test chặn khoá này).
+- **Riêng tư:** bên phụ dùng đúng danh sách `hits` mà `Service._ask_gemini`/`_overview_by_gemini` đã lọc bằng `shareable_outside` (`service.py:346`, `:387`); không có đường gọi khác.
+- **PWA:** `app.js` có thêm ghi chú "dịch vụ AI ngoài máy", nhưng ghi chú này chỉ hiện khi cờ bật, nên nhánh này không tăng phiên bản. PR giao diện T5 (kế hoạch 11) đã tăng lên v40/r23, và service worker luôn lấy bản mới qua mạng trước.
+- **Tài liệu:** thêm `fallback` vào danh mục `llm/` trong `docs/ARCHITECTURE.md` và thêm 2 dòng khoá mẫu vào `.env.example`. Hợp đồng API chưa ghi `answered_by` nên chưa cần sửa.
+- **Kiểm chứng:** 1253 test OK, 7 lệnh kiểm JS exit 0.

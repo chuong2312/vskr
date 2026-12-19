@@ -294,7 +294,9 @@ class Service:
         if not summaries:
             logging.warning("Mọi phần của khoảng %s–%s trả về bản tóm tắt rỗng, quay về cách sample", start, end)
             return [], None, timing, []
-        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty, overview=overview)
+        no_infer = rcfg.get("overview_no_infer", False)
+        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty, overview=overview,
+                               no_infer=no_infer)
         # Gộp tầng và trả lời chỉ đọc bản tóm tắt (văn xuôi, đo 3,3–3,8 ký tự/token) nên tính ngân sách theo
         # retrieval.time_answer_budget_ctx (lớn hơn llm.num_ctx) để ít phải gộp tầng (đo 2026-12-05: 13 bản vừa luôn,
         # 16 bản còn gộp một tầng thay vì hai).
@@ -302,7 +304,8 @@ class Service:
         summaries = time_range.merge_until_fit(question, summaries, {**answer_lcfg, "model": map_lcfg["model"]}, rcfg,
                                                self.summary_cache, stats, note)
         # Gộp tầng có thể làm thêm nhóm rỗng, nên dựng lại ghi chú trước lần trả lời cuối.
-        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty, overview=overview)
+        note = build_time_note(start, end, code_ranges, summarized=True, missing=stats.empty, overview=overview,
+                               no_infer=no_infer)
         hits = time_range.summaries_to_hits(video_id, summaries)
         t = time.time()
         res = answer_question(question, hits, answer_lcfg, term_weights=self.retriever.index.bm25.idf, note=note)
@@ -515,6 +518,8 @@ class Service:
             # Chọn đúng một tài liệu: giữ tìm kiếm thường.
         role = "admin" if admin else ("guest" if guest else "user")
         note = None
+        # Luật hẹp cho ghi chú câu tổng quan của đường local (qa.OVERVIEW_NO_INFER_RULE); đường Gemini không đổi.
+        no_infer = self.cfg["retrieval"].get("overview_no_infer", False)
         answer_lcfg = self.cfg["llm"]
         plan = None
         hyde_s = None
@@ -554,7 +559,8 @@ class Service:
                                            route_timing=route_timing)
                 if plan is not None and len(plan) == 1:
                     # Cả khoảng chỉ vừa một phần: đưa nguyên văn các đoạn nếu vừa ngân sách trả lời, đỡ một lần tóm tắt.
-                    complete_note = build_time_note(start, end, ranges, complete=True, overview=overview)
+                    complete_note = build_time_note(start, end, ranges, complete=True, overview=overview,
+                                                    no_infer=no_infer)
                     if time_range.chunks_fit(question, plan[0].chunks, int(self.cfg["llm"]["num_ctx"]), complete_note):
                         hits = time_range.chunks_to_hits(plan[0].chunks)
                         note = complete_note
@@ -565,7 +571,8 @@ class Service:
                 elif note is None:
                     hits = retriever.search_time(rank_query, time_video_id, start, end, allowed_sources=allowed_sources)
                     nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
-                    note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby, overview=overview)
+                    note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby, overview=overview,
+                                           no_infer=no_infer)
         t1 = time.time()
         extra_timing = {}
         leaf_summaries = []
@@ -584,7 +591,8 @@ class Service:
                         hits = retriever.search_time(rank_query, time_video_id, start, end,
                                                      allowed_sources=allowed_sources)
                         nearby = bool(hits) and all(hit.get("time_nearby") for hit in hits)
-                        note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby, overview=overview)
+                        note = build_time_note(start, end, [] if nearby else ranges, nearby=nearby, overview=overview,
+                                               no_infer=no_infer)
                         answer_lcfg = self._range_llm_cfg()  # cùng cửa sổ với map để Ollama không nạp lại model
                         extra_timing["fallback"] = "sample"
                 if res is None:

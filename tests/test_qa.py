@@ -61,6 +61,24 @@ class TestQA(unittest.TestCase):
         overview_full = qa.build_time_note(0, 3660, complete=True, overview=True)
         self.assertIn("toàn bộ nội dung bài giảng từ đầu đến cuối", overview_full)
 
+    def test_overview_no_infer_rule_is_added_only_to_overview_notes(self):
+        rule = qa.OVERVIEW_NO_INFER_RULE
+        code = "\nCác khoảng giảng viên thao tác"
+        # Ba kiểu nguồn của câu tổng quan: nguyên văn, bản tóm tắt (có hoặc thiếu khoảng) và mẩu ``sample``.
+        for kind in ({"complete": True}, {"summarized": True}, {"summarized": True, "missing": [(120, 180)]}, {}):
+            plain = qa.build_time_note(0, 3660, code_ranges=[(60, 120)], overview=True, **kind)
+            self.assertNotIn(rule, plain)
+            self.assertEqual(qa.build_time_note(0, 3660, code_ranges=[(60, 120)], overview=True, no_infer=False, **kind),
+                             plain)
+            with_rule = qa.build_time_note(0, 3660, code_ranges=[(60, 120)], overview=True, no_infer=True, **kind)
+            # Luật đứng sau gạch đầu dòng cuối của ghi chú tổng quan, trước dòng khoảng màn hình code.
+            self.assertEqual(with_rule, plain.replace(code, "\n" + rule + code), kind)
+        self.assertTrue(qa.build_time_note(0, 3660, complete=True, overview=True, no_infer=True).endswith("\n" + rule))
+        for kwargs in ({"start": 300}, {"start": 0, "end": 3660}, {"start": 0, "end": 3660, "summarized": True},
+                       {"start": 0, "end": 3660, "complete": True},
+                       {"start": 0, "end": 3660, "nearby": True, "overview": True}):
+            self.assertEqual(qa.build_time_note(no_infer=True, **kwargs), qa.build_time_note(**kwargs), kwargs)
+
 
 def _source_ids(user_prompt):
     import re

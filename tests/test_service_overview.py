@@ -133,6 +133,34 @@ class TestOverviewRoute(unittest.TestCase):
         by_time.assert_not_called()
         plain.assert_called_once()
 
+    def _user_prompts(self, question, **kwargs):
+        """``(kết quả, các tin nhắn user đã gửi LLM giả theo thứ tự)``."""
+        prompts = []
+
+        def fake(lcfg, messages):
+            prompts.append(messages[1]["content"])
+            return "Trả lời [1]"
+
+        with mock.patch("vskr.qa.call_ollama", side_effect=fake):
+            result = self.service.ask(question, mode="hybrid", owner_id="alice", **kwargs)
+        return result, prompts
+
+    def test_no_infer_flag_adds_the_rule_only_to_the_overview_answer(self):
+        rule = qa.OVERVIEW_NO_INFER_RULE
+        questions = (OVERVIEW, "Cơ sở dữ liệu là gì?", "Tóm tắt nội dung chính từ 1:00 đến 2:00")
+        off = {q: self._user_prompts(q, time_video_id="pub")[1] for q in questions}
+        with mock.patch.dict(self.cfg["retrieval"], {"overview_no_infer": True}):
+            on = {q: self._user_prompts(q, time_video_id="pub") for q in questions}
+        result, overview_prompts = on[OVERVIEW]
+        self.assertEqual(result["timing"]["route"], "overview")  # đường sample của câu tổng quan
+        self.assertEqual(len(overview_prompts), 1)
+        self.assertNotIn(rule, off[OVERVIEW][0])
+        self.assertIn(rule, overview_prompts[0])
+        self.assertEqual(overview_prompts[0].replace("\n" + rule, ""), off[OVERVIEW][0])  # khác đúng dòng luật
+        for question in questions[1:]:  # câu hỏi thường và câu hỏi theo khoảng có mốc rõ: giữ nguyên
+            self.assertEqual(on[question][1], off[question], question)
+            self.assertFalse(any(rule in prompt for prompt in on[question][1]), question)
+
 
 class FakeLock:
     """Khoá giả đếm acquire/release; ``busy_first`` lần acquire đầu trả False (khe GPU bận)."""
@@ -456,6 +484,40 @@ class TestOverviewMapReduce(unittest.TestCase):
         self.assertTrue(result["notice"])
         self.assertIn("Khoảng thời gian bạn hỏi", result["answer"])
         self.assertNotIn("route", result["timing"])
+
+    def test_no_infer_flag_reaches_the_final_answer_of_the_summary_path_only(self):
+        rule = qa.OVERVIEW_NO_INFER_RULE
+        # Ngân sách trả lời rộng hơn ANSWER_CTX để ghi chú dài thêm dòng luật không làm phải gộp tầng; nhờ vậy hai lần
+        # trả lời cuối chỉ khác đúng dòng luật.
+        with mock.patch.dict(self.cfg["retrieval"], {"time_answer_budget_ctx": 3200}):
+            with mock.patch.dict(self.cfg["retrieval"], {"overview_no_infer": True}):
+                self._ask(OVERVIEW)
+            map_calls = len(self.map_calls)
+            self._ask(OVERVIEW)  # cờ tắt; bản tóm tắt đã có trong bộ đệm RAM nên chỉ còn lần trả lời cuối
+        self.assertGreater(map_calls, 3)
+        self.assertEqual(len(self.map_calls), map_calls)
+        self.assertEqual(len(self.reduce_calls), 2)
+        # Các lần tóm tắt từng phần giữ nguyên prompt.
+        self.assertFalse(any(rule in m["content"] for call in self.map_calls for m in call))
+        on, off = (call[1]["content"] for call in self.reduce_calls)
+        self.assertIn("bản tóm tắt tự động", on)
+        self.assertIn(rule, on)
+        self.assertNotIn(rule, off)
+        self.assertEqual(on.replace("\n" + rule, ""), off)
+
+    def test_no_infer_flag_reaches_the_final_answer_of_the_verbatim_path(self):
+        rule = qa.OVERVIEW_NO_INFER_RULE
+        with mock.patch.dict(self.cfg["llm"], {"num_ctx": 16384}):  # cả video vừa một phần và vừa ngân sách nguyên văn
+            with mock.patch.dict(self.cfg["retrieval"], {"overview_no_infer": True}):
+                self._ask(OVERVIEW)
+            self._ask(OVERVIEW)
+        self.assertEqual(self.map_calls, [])
+        self.assertEqual(len(self.reduce_calls), 2)
+        on, off = (call[1]["content"] for call in self.reduce_calls)
+        self.assertIn("toàn bộ nội dung bài giảng từ đầu đến cuối", on)
+        self.assertIn(rule, on)
+        self.assertNotIn(rule, off)
+        self.assertEqual(on.replace("\n" + rule, ""), off)
 
 
 def _gemini_out(text, finish="STOP"):

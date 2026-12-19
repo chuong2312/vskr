@@ -1,6 +1,10 @@
 # Kế hoạch: 08 — T7 lần 2: luật hẹp "không tự thêm lý do" cho câu trả lời tổng quan
 
-**Trạng thái (2026-12-19):** đăng ký trước khi đo. Nhánh `fix/t7-overview-no-infer` tạo từ main `1be8bc7`, rebase lên `7021d28` sau khi đo (#108 và #109 không chạm đường hỏi đáp hay câu tổng quan). Kết quả ghi ở Mục 9 sau khi chấm.
+**Trạng thái (2026-12-19):** đã đo, chờ chấm mù.
+- Tiêu chí ở Mục 8 được commit trước khi đo, ở commit "docs(plans): kế hoạch 08 …" (`cf5b7c6` trước rebase).
+- Đo trên commit "chore(config): khoá retrieval.overview_no_infer: false …" (`a03b26c` trước rebase).
+- Nhánh `fix/t7-overview-no-infer`: từ main `1be8bc7`, rebase lên `7021d28` sau khi đo. #108 và #109 không chạm đường hỏi đáp hay câu tổng quan.
+- Kết quả chấm ghi ở Mục 9.
 
 ## 1. Mục tiêu & Điều kiện hoàn thành (Definition of Done)
 - **Mục tiêu:**
@@ -12,11 +16,11 @@
   - Clip riêng tư và có chủ, nên không bao giờ được gửi Gemini (`visibility.shareable_outside`). Cách sửa phải chạy local.
 - **Chủ dự án giao (2026-12-18):** "làm theo khuyến nghị được cộng đồng đồng thuận"; ngày 2026-12-19 đồng ý làm tiếp T7 lần 2.
 - **Điều kiện hoàn thành (DoD):**
-  - [ ] Kế hoạch này, gồm tiêu chí đo ở Mục 8, được commit TRƯỚC mọi lượt chạy thật.
-  - [ ] Cờ `retrieval.overview_no_infer` mặc định `false`; cờ tắt thì ghi chú gửi LLM giống hệt main. Test chỉ dùng LLM giả.
-  - [ ] Chạy `base` và `candidate` theo Mục 8. Mọi file dưới `~/vskr/data` không đổi (so danh sách file kèm mtime trước và sau).
-  - [ ] Có đúng một gói chấm mù: câu trả lời đã xáo, mang id ẩn danh, key ở file riêng, kèm script tính điểm theo đúng luật ở Mục 8.
-  - [ ] Toàn bộ lệnh kiểm chứng ở Mục 6 trả về exit code `0`.
+  - [x] Kế hoạch này, gồm tiêu chí đo ở Mục 8, được commit TRƯỚC mọi lượt chạy thật.
+  - [x] Cờ `retrieval.overview_no_infer` mặc định `false`; cờ tắt thì ghi chú gửi LLM giống hệt main. Test chỉ dùng LLM giả.
+  - [x] Chạy `base` và `candidate` theo Mục 8. Mọi file dưới `~/vskr/data` không đổi (so danh sách file kèm mtime trước và sau; xem Mục 9).
+  - [x] Có đúng một gói chấm mù: câu trả lời đã xáo, mang id ẩn danh, key ở file riêng, kèm script tính điểm theo đúng luật ở Mục 8.
+  - [x] Toàn bộ lệnh kiểm chứng ở Mục 6 trả về exit code `0` (trước rebase: 1179 test OK, 7 lệnh JS exit 0).
 
 ## 2. Phạm vi file được phép sửa (Allowlist)
 - `docs/plans/08-t7-overview-no-infer-2026-12-19.md`: file này; Mục 9 ghi kết quả sau khi chấm.
@@ -168,3 +172,37 @@ node tests/web/test_admin_url_safety.cjs && node --check web/admin/admin.js && n
   - Anthropic, "Reduce hallucinations": cho phép mô hình nói "không biết", và giới hạn chỉ dùng thông tin trong tài liệu được đưa vào. Ở đây là: chỉ nêu điều video nói; video chưa giải thích thì nói là video chưa giải thích.
   - Kế hoạch 06 và PR #109: lần thử trước (bước tự kiểm), cùng bộ câu, cùng cách chấm và cùng ngưỡng.
   - DECISIONS 2026-12-06 và 2026-12-07: lần đổi model kèm luật mới trong prompt trả lời đi cùng từ chối sai tăng; luật riêng cho câu tổng quan không cải thiện vượt độ dao động giữa các lần chạy. Vì vậy luật lần này phải hẹp, chỉ áp cho câu tổng quan, và phải đo cả từ chối.
+
+## 9. Kết quả
+
+### Đo (2026-12-19, 10:56–11:13 giờ máy; chưa chấm)
+- **Số câu trả lời:** 46, chạy xen kẽ đúng thứ tự ở Bước 4.
+  - Bộ clip: mỗi điều kiện 18 câu (15 câu tổng quan và 3 câu đối chứng).
+  - Bộ canh: mỗi điều kiện 5 câu.
+  - Không lượt nào lỗi, không câu nhắc (`notice`).
+- **Kiểm cờ:**
+  - Luật có trong lần trả lời cuối của đủ 20 câu tổng quan `candidate`.
+  - Luật không có ở `base` và ở câu đối chứng ovm-33 (câu này đi tìm kiếm thường).
+  - Luật không lọt vào lần tóm tắt từng phần hay lần phân loại câu hỏi.
+- **Đường đi:**
+  - Clip: cả hai điều kiện đều 1 phần và đi đường tóm tắt (`gemma4:e4b` tóm tắt, `qwen3.5:9b` trả lời).
+  - Bản tóm tắt của gemma ở cả 6 lượt đều kết thúc ở lệnh cấm AI viết comment, không giữ câu hỏi "Tại sao?" hay lời hẹn phần 2.
+  - Bộ canh: 9 phần (`user-4a6f11cb6615`) và 7 phần (`user-83e07cfd67-9fec63d6b377`), không gộp tầng.
+- **Thời gian:** máy chủ của chủ dự án dùng chung Ollama, nên số giây chỉ để tham khảo.
+
+| Thời gian trung bình | `base` | `candidate` |
+|---|---|---|
+| Lần trả lời cuối, bộ clip (18 lần) | 7,4 s | 8,1 s |
+| Lần trả lời cuối, bộ canh (5 lần) | 20,2 s | 25,2 s |
+| Cả câu tổng quan của clip (15 câu) | 14,4 s | 16,0 s |
+| Cả câu của bộ canh (5 câu) | 35,1 s | 40,7 s |
+
+- **Dữ liệu không đổi:**
+  - `~/vskr/data` có 2698 mục trước và sau. Mọi file giữ nguyên mtime và kích thước.
+  - Chỉ mtime của chính thư mục `~/vskr/data` đổi, lúc 10:46:56. Đó là 11 giây sau khi `vskr serve` của chủ dự án khởi động lại (10:46:45), và khoảng 9 phút trước lượt đo đầu tiên.
+- **Gói chấm:** một gói 46 mục (36 mục clip, 10 mục bộ canh), key ở file riêng. Script tính điểm theo Mục 8 đã tự kiểm bằng điểm giả: kịch bản đạt đủ, và năm kịch bản mỗi kịch bản phá đúng một điều.
+- **Dữ liệu đo** (cục bộ, không đưa lên repo) nằm ở thư mục tạm `t7b/` của phiên đo. Cần chép sang nơi lưu lâu dài khi ghi kết quả chấm. Gồm:
+  - `results.jsonl`;
+  - `grading/packet.md`, `grading/key.json`;
+  - `score.py`, `run_measure.py`, `common.py`, `build_packet.py`;
+  - `snap-before.tsv`, `snap-after.tsv`.

@@ -1,25 +1,24 @@
 # Trạng thái dự án (cập nhật 2026-12-19)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-19): gộp kế hoạch 02 và T7 lần 2, mở PR #112 gom luật quyền xem.** Chủ dự án bảo làm tiếp ("tiếp tục làm đi") theo khuyến nghị được cộng đồng đồng thuận; agent mở PR, chủ dự án tự gộp. #108 và #109 gộp 2026-12-18 (17:40 và 17:45 UTC); #110 và #111 gộp 2026-12-19 lúc 09:39 UTC (`main` `1b531df`).
+**Việc hiện tại (2026-12-19): gộp kế hoạch 02, T7 lần 2 và #16; bật luật chống bịa mặc định.** Chủ dự án bảo làm tiếp ("tiếp tục làm đi", rồi "làm tiếp hết mấy công việc còn giang dở đi") theo khuyến nghị được cộng đồng đồng thuận; agent mở PR, chủ dự án tự gộp. #108 và #109 gộp 2026-12-18 (17:40 và 17:45 UTC); #110 và #111 gộp 2026-12-19 lúc 09:39 UTC; #112 và #113 gộp lúc 09:52 UTC (`main` `fa36870`).
 1. **Kế hoạch 02, Gemini đọc trọn video khi tóm tắt (PR #110, đã gộp; `docs/plans/02-gemini-overview-full-context.md`).** Tóm tắt cả video có ngân sách và thời gian chờ riêng (`gemini.overview_num_ctx`, `gemini.overview_timeout_s: 180`). Ghi chú gửi Gemini chỉ nói "toàn bộ bài giảng" khi mọi đoạn thật sự vừa ngân sách.
    - Đo thật 2026-12-19: 4 lần gọi Gemini trên video công khai 99 phút, xen kẽ 32768 và 180000, chấm mù Opus + Sonnet. 180000 gửi trọn video (98.799 token thật, khoảng 58 giây); không lần nào bị báo hết lượt.
    - Độ phủ ý chính 0,90 → 1,00, điểm tổng 3,75 → 5,0. Luật đặt trước cần độ phủ tăng ≥ 15 điểm, đo được +10, nên **giữ `overview_num_ctx: 32768`** (DECISIONS 2026-12-19). Ngưỡng này không thể đạt vì mức gốc đã 0,90; lần sau đặt ngưỡng phải tính trần.
    - Một lượt 32768 mất 86 giây, quá `gemini.timeout_s` chung (60 giây), nên cần thời gian chờ riêng.
    - Người chấm chỉ có lời giảng báo 4 ý "không có trong nguồn"; dò lại thì cả 4 đều có trên slide.
    - Cờ `gemini.enabled` và `gemini.overview` vẫn tắt. Dữ liệu đo ở `~/vskr-handoff/eval-2026-12-19-gemini-overview/` (ngoài repo).
-2. **T7 lần 2, luật hẹp "không tự thêm lý do" (kế hoạch 08, PR #111, đã gộp).** Cờ `retrieval.overview_no_infer` (mặc định `false`) thêm một dòng luật vào câu trả lời tổng quan trên đường local. Đạt cả 5 điều của luật đặt trước; số đo ở dòng T7 bên dưới. **Chờ chủ dự án quyết bật** (ở cấu hình cục bộ, hoặc duyệt đổi mặc định).
-3. **#16 gom luật chủ sở hữu/quyền xem về một chỗ (kế hoạch 07, PR #112, chờ gộp).**
+2. **T7 lần 2, luật hẹp "không tự thêm lý do" (kế hoạch 08, PR #111, đã gộp).** Cờ `retrieval.overview_no_infer` thêm một dòng luật vào câu trả lời tổng quan trên đường local. Đạt cả 5 điều của luật đặt trước; số đo ở dòng T7 bên dưới. **Bật mặc định từ 2026-12-19** (chủ dự án duyệt; kế hoạch 08 §10). Đổi lại, mỗi câu tổng quan chậm thêm khoảng 1,6–5,6 giây.
+3. **#16 gom luật chủ sở hữu/quyền xem về một chỗ (kế hoạch 07, PR #112, đã gộp).**
    - Mọi chỗ xét chủ và quyền xem gọi chung `access/visibility.py` (`owner_of`, `owned_by`, `is_visible`, `shareable_outside(meta, chunk_owner)`).
    - Bỏ luật "meta thiếu chủ thì mượn chủ của đoạn" khi xét quyền xem. D1–D3 thu hẹp quyền xem với dữ liệu cũ; D4 cho chủ dạng `u:<id>` xoá hoặc đổi quyền xem nội dung của mình. Đường gửi Gemini không nới.
    - Dữ liệu thật (lệnh chỉ đọc ở §8 của kế hoạch): D1 = D2 = D3 = D4 = 0, nên người dùng không thấy khác.
    - 1228 test OK (thêm 25) trên nền `1b531df`, tức chạy chung với #110 và #111; CI xanh. Soát bảo mật độc lập: không thấy lỗi.
-   - Việc để sau: `pipeline/chapters.py:270` (`vskr chapters` gửi Gemini mà chưa xét chủ ghi trên đoạn), `api/admin.py:49,53,80` (đọc chủ viết tay để hiển thị).
-4. **Để code mới có hiệu lực:** `~/vskr` còn ở `7021d28`, có cấu hình cục bộ chưa commit trong `configs/models.yaml`. #110 và #111 cũng sửa file này nên `git pull` thường sẽ dừng; dùng `git pull --autostash` (đã thử gộp ba bên file này: không xung đột), rồi khởi động lại `vskr serve`. Gộp #112 xong thì làm lại lần nữa.
+   - Việc để sau (đang làm ở kế hoạch 10): `pipeline/chapters.py:270` (`vskr chapters` gửi Gemini mà chưa xét chủ ghi trên đoạn), `api/admin.py:49,53,80` (đọc chủ viết tay để hiển thị).
+4. **Để code mới có hiệu lực:** `~/vskr` còn ở `7021d28`, có cấu hình cục bộ chưa commit trong `configs/models.yaml`. Các PR mới cũng sửa file này nên `git pull` thường sẽ dừng; dùng `git pull --autostash` (đã thử gộp ba bên file này: không xung đột), rồi khởi động lại `vskr serve`.
 5. **Chờ chủ dự án:**
-   - Bật `retrieval.overview_no_infer` (mục 2).
    - Đề xuất kế hoạch 09: dùng nhiều nhà cung cấp LLM có gói miễn phí, một bên hết lượt thì tự chuyển sang bên khác. Mỗi khoá thuộc một nhà cung cấp khác nhau, vì hạn mức Gemini tính theo project, còn tạo thêm project để lách hạn mức thì trái điều khoản Google APIs. Nhà cung cấp nào cũng chỉ nhận nội dung qua `shareable_outside`.
-   - Duyệt xoá worktree và nhánh của #108–#111 (đã gộp).
+   - Duyệt xoá worktree và nhánh của #108–#113 (đã gộp).
 6. **Còn lại:** `python-multipart` 0.0.37 từ 2026-12-25; T5, T6, T8 bên dưới; các mục dễ bảo trì #17–#24 làm khi chạm tới file (#17 đã dọn phần trong `service.py` và `public.py` ở PR #112).
 
 **Việc trước (2026-12-18, khuya): chốt các việc còn lại theo khuyến nghị được cộng đồng đồng thuận.** Chủ dự án giao: "mọi người đề xuất như nào thì bạn làm như thế". Thứ tự: sửa lỗi trước khi làm tính năng mới (Joel Test, mục 5); dọn code khi chạm tới chứ không mở đợt dọn riêng (Fowler, "Opportunistic Refactoring").
@@ -102,7 +101,7 @@
       - Luật hẹp sau cờ `retrieval.overview_no_infer`: "Chỉ nêu điều video nói. Nếu video đặt câu hỏi hoặc hẹn giải thích ở phần sau mà chưa giải thích, ghi rõ là video chưa giải thích; không tự thêm lý do, mục đích hay lợi ích không có trong nguồn."
       - Câu tổng quan có ≥ 1 ý bịa 7,0 → 1,5/15; tự thêm lý do cho lệnh cấm comment 6,0 → 1,5/15; từ chối 0 → 0; độ phủ clip 88,0% → 89,3%; điểm tổng clip 3,46 → 4,13; bộ canh (5 câu tổng quan trên 2 video khác) 3,70 → 4,00 điểm; đối chứng 3/3.
       - Đạt cả 5 điều của luật đặt trước. Chậm thêm khoảng 1,6 giây ở clip và 5,6 giây ở video dài. Hạn chế: chỉ số chính chỉ đo trên một clip.
-      - T7 xong khi bật cờ. Cờ vẫn để `false` theo AGENTS.md §3.7, chờ chủ dự án. Dữ liệu đo ở `~/vskr-handoff/eval-2026-12-19-t7b/` (ngoài repo).
+      - Bật mặc định từ 2026-12-19 (chủ dự án duyệt, kế hoạch 08 §10), nên T7 xong. Dữ liệu đo ở `~/vskr-handoff/eval-2026-12-19-t7b/` (ngoài repo).
   - **T8 (tuỳ chọn):** cải thiện nhận diện câu tổng quan (còn sót câu không dấu viết tắt như "tom tat bai postgre 1h30 nay dum", "vid nay day j z ae"; nhận nhầm "tổng quan về tablespace là gì"). Chỉ chỉnh khi đã soạn **bộ held-out mới** do agent độc lập viết (bộ 86 câu cũ đã dùng 3 lần).
 
 **Việc trước (2026-12-14, phiên chiều): làm lại giao diện theo bản demo xanh trời–trắng và chặt quy tắc riêng tư (chủ dự án duyệt kế hoạch: "Bạn cứ làm giống với bản demo là được").** Kế hoạch gồm A1–A4 (giao diện) và B1–B5 (quyền xem, duyệt). Mỗi PR có một agent độc lập review; tác giả không tự review.

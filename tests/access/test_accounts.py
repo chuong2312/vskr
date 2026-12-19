@@ -338,10 +338,12 @@ class TestLearnerAccounts(unittest.TestCase):
                       {"version": 1, "nodes": [], "edges": []})
         service = object.__new__(Service)
         service.index = index
+        # Chủ ghi trong meta như dữ liệu thật (index.py chép owner_id của meta xuống đoạn); chủ chỉ ghi trên đoạn
+        # không còn mở quyền xem (kế hoạch 07, D1; ghim ở tests/access/test_owner_rule.py).
         service.meta = {
             "shared": {"title": "Shared", "visibility": "public"},
-            "mine": {"title": "Mine", "visibility": "private"},
-            "theirs": {"title": "Theirs", "visibility": "private"},
+            "mine": {"title": "Mine", "owner_id": "user-a", "visibility": "private"},
+            "theirs": {"title": "Theirs", "owner_id": "user-b", "visibility": "private"},
         }
         service.document_meta = {}
         service.cfg = {"retrieval": {"mode": "hybrid", "top_k": 3}, "llm": {}}

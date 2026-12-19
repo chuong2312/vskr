@@ -21,6 +21,10 @@
 - `backend/src/vskr/api/handlers/library.py`: `indexed_and_visible`, `_owner_review_fields`, `public_videos`, `public_catalog`, alias `_meta_is_visible`.
 - `backend/src/vskr/api/public.py`: chỉ `delete_my_content`, `request_visibility` và khối phạm vi trong `ask` (nhánh chết `elif shared_only:` #17). **Không đụng `public_ingest`** (PR #108 sửa).
 - `tests/access/test_owner_rule.py` (mới): test theo từng điểm vào.
+- `tests/access/test_accounts.py`: chỉ phần dữ liệu mẫu của `test_learner_retrieval_only_receives_shared_and_owned_chunks` (`:330-361`).
+  - Test này có từ fdc9268, thời chủ chỉ ghi trên đoạn. Lúc thêm `visibility` (3828ba9), meta mẫu vẫn không có chủ, nên test đang ghim luật mượn chủ của đoạn.
+  - Sửa: ghi chủ vào meta như dữ liệu thật để test vẫn kiểm đúng điều tên test nói. Trường hợp chủ chỉ ghi trên đoạn được ghim mới ở `test_owner_rule.py`.
+  - Phát hiện ở bước 2, bổ sung vào kế hoạch.
 - `docs/ACCESS_MATRIX.md`: chỉ mục "Quy tắc áp dụng", ghi luật chủ sở hữu.
 - `docs/plans/07-visibility-owner-rule-2026-12-19.md`: kế hoạch này.
 
@@ -95,7 +99,7 @@ Thêm sau mỗi bước: `PYTHONPATH=backend/src ~/vskr/.venv/bin/python -m unit
 - **Test:** thứ tự `owner`/`owner_id`; `u:<id>`; người xem `None`; `chunk_owner` chặn gửi ra ngoài nhưng admin đã duyệt thì vẫn gửi.
 
 ### Bước 2: `service.py`
-- **File:** `service.py`, `tests/access/test_owner_rule.py` (mới).
+- **File:** `service.py`, `tests/access/test_owner_rule.py` (mới), và dữ liệu mẫu ở `tests/access/test_accounts.py:341-345` (xem Mục 2).
 - **Thay đổi:**
   - `_source_metadata` trả meta gốc.
   - Tách `_visible_sources(owner_id, shared_only, admin, project_id)`: chỉ đọc meta, giữ lọc `project_id` theo đoạn.

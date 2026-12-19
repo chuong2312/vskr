@@ -537,7 +537,7 @@ class Service:
                     gemini_spent = time.time() - t_g0
                     gemini_s = round(gemini_spent, 2)
                 if res is not None:
-                    answered_by = "gemini"
+                    answered_by = gemini_info.get("provider", "gemini")  # bên phụ (kế hoạch 09) ghi tên riêng
             if res is None:
                 plan = self._plan_range(time_video_id, start, end, allowed_sources)
                 if plan is not None and len(plan) > self._max_windows(guest):
@@ -597,7 +597,7 @@ class Service:
                                                           term_weights=retriever.index.bm25.idf)
                 gemini_s = round(time.time() - t_g0, 2)
                 if gemini_info.get("status") == "answered":
-                    answered_by = "gemini"
+                    answered_by = gemini_info.get("provider", "gemini")  # bên phụ (kế hoạch 09) ghi tên riêng
         t3 = time.time()
         sources = []
         for n in res["source_ns"]:
@@ -668,6 +668,8 @@ class Service:
         }
         if gemini_info is not None:
             payload["gemini"] = gemini_info
+            if answered_by != "local":
+                payload["answered_model"] = gemini_info.get("model")
             payload["timing"]["gemini_s"] = gemini_s if gemini_s is not None else round(t3 - t2, 2)
         if hyde_s is not None:
             payload["timing"]["hyde_s"] = hyde_s

@@ -342,6 +342,11 @@ gemini:
   overview_roles: [admin, user]        # khách không kích hoạt (như mọi đường Gemini khác) để giữ daily_budget cho người có tài khoản; thêm guest nếu muốn
   overview_max_sources: 24             # gom toàn bộ đoạn của video thành tối đa chừng này phần liền nhau theo thứ tự thời gian
   overview_max_output_tokens: 4096     # trần token trả lời riêng cho tóm tắt cả video (tính cả phần suy nghĩ thinking_level: low)
+  # Ngân sách nguồn riêng cho tóm tắt cả video (token, ước 2 ký tự/token): nguyên văn mọi phần vừa thì gửi hết trong
+  # một lần gọi và ghi chú nói "toàn bộ"; không vừa thì nguồn bị rút gọn và ghi chú nói "lấy mẫu" (kế hoạch 02).
+  # num_ctx ở trên (Hỏi sâu/từ chối) giữ nguyên. Gói miễn phí giới hạn số token đầu vào mỗi phút: gặp 429 thì hạ số này.
+  overview_num_ctx: 180000             # khoảng 360 nghìn ký tự, vừa video 99 phút (khoảng 315 nghìn ký tự)
+  overview_timeout_s: 180              # yêu cầu cỡ 100–160 nghìn token có thể chạy quá timeout_s chung (60 giây)
 
 # Chia chương video (thử nghiệm, chạy tay bằng `vskr chapters`, chưa nối vào ingest): lời giảng + chữ slide có mốc
 # thời gian đưa cho LLM, LLM trả các mốc bắt đầu chương (Chapter-Llama, Ventura và cộng sự, CVPR 2025).

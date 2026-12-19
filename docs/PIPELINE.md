@@ -35,7 +35,7 @@ Tài liệu tóm tắt luồng nạp học liệu và truy xuất hiện hành t
 - **Hỏi theo mốc/khoảng & câu tổng quan (`service.py`, `time_range.py`, `retrieval/time_query.py`, `retrieval/question_intent.py`):**
   - Mốc đơn: lọc đoạn trong `±120s`. Khoảng dài: `time_range_mode: map_reduce` (tóm tắt bằng `gemma4:e4b`, trả lời cuối bằng `qwen3.5:9b`, tối đa 40 phần cho user / 8 phần cho guest; cache RAM `256`, `time_summary_disk_cache: false`).
   - Câu tổng quan: nút "Tóm tắt video" gửi `intent: "overview"`; định tuyến tự động (`overview_route: false` mặc định) dùng luật không dấu → cổng cosine (`0.52`) → phân loại LLM.
-  - `overview_no_infer: false` (mặc định tắt): thêm một luật hẹp vào ghi chú câu trả lời tổng quan của đường local, "không tự thêm lý do, video chưa giải thích thì nói chưa giải thích" (`qa.OVERVIEW_NO_INFER_RULE`). Đo theo [kế hoạch 08](plans/08-t7-overview-no-infer-2026-12-19.md).
+  - `overview_no_infer: true` (bật mặc định từ 2026-12-19, kế hoạch 08 §10): thêm một luật hẹp vào ghi chú câu trả lời tổng quan của đường local, "không tự thêm lý do, video chưa giải thích thì nói chưa giải thích" (`qa.OVERVIEW_NO_INFER_RULE`). Đo theo [kế hoạch 08](plans/08-t7-overview-no-infer-2026-12-19.md): câu tổng quan có ý bịa 7,0 → 1,5/15, không tăng từ chối; mỗi câu chậm thêm khoảng 1,6–5,6 giây.
 - **Sinh câu trả lời (`qa.py`, `llm/router.py`, `llm/gemini.py`):** Ollama `qwen3.5:9b` (`num_ctx: 4096`, `context_packing: extract`, `keep_alive: 30s`). Gemini (`gemini.enabled: false`) chỉ kích hoạt khi bật và nội dung công khai hợp lệ (`shareable_outside`).
 
 ## 4. Liên kết liên quan

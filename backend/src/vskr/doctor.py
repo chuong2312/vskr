@@ -84,6 +84,22 @@ def gemini_report(cfg):
             f" (ngày {usage['date']} giờ Thái Bình Dương)")
 
 
+def fallback_report(cfg):
+    """Dòng báo chuỗi LLM phụ của ``vskr doctor``: cờ chung và từng bên bật/tắt, có/không có khoá. Không gọi mạng, không in khoá."""
+    import os
+
+    section = cfg.get("llm_fallback") or {}
+    if not section:
+        return "LLM phụ     : không có mục llm_fallback trong models.yaml"
+    parts = []
+    for provider in section.get("providers") or []:
+        env = provider.get("api_key_env", "?")
+        key = "có khoá" if os.environ.get(env, "").strip() else f"CHƯA có {env} trong .env"
+        parts.append(f"{provider.get('name', '?')} ({'bật' if provider.get('enabled') else 'tắt'}, {key})")
+    state = "bật" if section.get("enabled") else "tắt"
+    return f"LLM phụ     : {state}; " + (", ".join(parts) or "chưa có nhà cung cấp nào")
+
+
 def default_gateway(route_file="/proc/net/route"):
     """IPv4 của gateway mặc định đọc từ /proc/net/route, hoặc None nếu không có."""
     try:
@@ -236,5 +252,6 @@ def main(cfg, gpu_test=False, egress=False):
     except Exception:
         print(f"Ollama      : không kết nối được tại {cfg['llm'].get('base_url')} (chưa chạy hoặc chưa cài)")
     print(gemini_report(cfg))
+    print(fallback_report(cfg))
     if gpu_test:
         _gpu_test(cfg)

@@ -1,7 +1,59 @@
 # Trạng thái dự án (cập nhật 2026-12-19)
 
 ## Đang làm dở (đọc trước khi bắt đầu phiên mới)
-**Việc hiện tại (2026-12-19): gộp kế hoạch 02, T7 lần 2 và #16; bật luật chống bịa mặc định.** Chủ dự án bảo làm tiếp ("tiếp tục làm đi", rồi "làm tiếp hết mấy công việc còn giang dở đi") theo khuyến nghị được cộng đồng đồng thuận; agent mở PR, chủ dự án tự gộp. #108 và #109 gộp 2026-12-18 (17:40 và 17:45 UTC); #110 và #111 gộp 2026-12-19 lúc 09:39 UTC; #112 và #113 gộp lúc 09:52 UTC (`main` `fa36870`).
+**Việc hiện tại (2026-12-19, tối): gộp #114–#117 (bật luật chống bịa, kế hoạch 10, giao diện T5, kế hoạch 09).** Chủ dự án giao "làm tiếp hết mấy công việc còn giang dở đi". Ba agent làm song song kế hoạch 09, 10, 11 trong worktree riêng. Claude soát từng nhánh, sửa lỗi tìm thấy, thử gộp chung rồi mở PR. Chủ dự án gộp cả 4 lúc 10:25 UTC (`main` `2386af6`, CI xanh).
+1. **#114 bật `retrieval.overview_no_infer` mặc định (kế hoạch 08 §10).**
+   - Câu tổng quan có ý bịa giảm 7,0 → 1,5/15, không tăng từ chối (số đo ở dòng T7 bên dưới).
+   - Đổi lại, mỗi câu chậm thêm khoảng 1,6–5,6 giây, và video dài có thể bị chia thêm một phần tóm tắt.
+   - Hai lớp test trong `tests/test_service_overview.py` ghim cờ `false` để giữ mốc so sánh.
+   - Muốn tắt: đặt `overview_no_infer: false` hoặc biến `VSKR__RETRIEVAL__OVERVIEW_NO_INFER=false`.
+2. **#115 việc để sau của kế hoạch 07 (kế hoạch 10).**
+   - `vskr chapters` chỉ gửi Gemini khi `shareable_outside(meta, chunk_owner)` đạt. Chủ ghi trên đoạn đọc từ `index/chunks.json` theo mã của video đang xử lý, nên meta cũ thiếu trường `video_id` cũng được xét. Trước đây lệnh này chỉ xét meta.
+   - Trang duyệt admin đọc chủ bằng `owner_of`. Meta thiếu `visibility` giờ hiện `private` giống `is_visible` (trước hiện `public` nếu meta thiếu cả chủ).
+   - Dữ liệu thật không có trường hợp nào bị ảnh hưởng (kế hoạch 07 §8: D1 = 0).
+3. **#116 giao diện T5 và mục #21 (kế hoạch 11).**
+   - Người học: khi `/api/ask` trả 503 kèm `Retry-After` 1–30 giây, app hiện "Đang chờ máy xử lý video…" và tự gửi lại đúng 1 lần.
+     - Gửi câu khác hoặc đổi hội thoại trong lúc chờ thì huỷ lần gửi lại, lượt cũ hiện lại lời báo bận của server.
+     - Lần tự gửi lại vẫn 503, thiếu header hoặc `Retry-After` quá 30 giây: dùng đếm ngược và nút "Thử lại" như cũ.
+   - Admin: thẻ GPU ở Tổng quan hiện "Đang chờ GPU: N câu hỏi · M bước nền". `adminFetch` nối "Thử lại sau N giây." vào lỗi 429/503, dùng chung `retryAfterSeconds` của `web/shared/api.js`.
+   - PWA `v39 → v40`, `chat-shell-r22 → r23`. Test Node mới `tests/web/test_retry_after.cjs` chạy trong CI.
+   - Chưa kiểm trên trình duyệt thật. T5b (chọn `limits.ask_gpu_wait_s`) còn mở, xem dòng T5 bên dưới.
+4. **#117 chuỗi nhà cung cấp LLM phụ cho Gemini (kế hoạch 09), tắt mặc định.**
+   - Khi Gemini lỗi, hết lượt hoặc chưa sẵn sàng, `llm/fallback.py` thử Groq (`openai/gpt-oss-120b`) rồi OpenRouter (`openai/gpt-oss-120b:free`) qua API tương thích OpenAI. Hết mọi bên thì giữ câu trả lời của Ollama.
+   - Cờ chung `llm_fallback.enabled` và cờ của từng bên đều `false`.
+   - Mỗi nhà cung cấp đúng một khoá (`GROQ_API_KEY`, `OPENROUTER_API_KEY` trong `.env`). Không xoay vòng nhiều khoá hay nhiều project của cùng một bên: Google APIs ToS 2(d) cấm lách giới hạn, còn OpenRouter ghi rõ thêm khoá không tăng hạn mức.
+   - Riêng tư như Gemini: chỉ gửi nguồn qua được `shareable_outside`, khách không kích hoạt.
+   - Hiển thị: người học chỉ thấy "dịch vụ AI ngoài máy"; admin thấy tên bên và model. `vskr doctor` có dòng "LLM phụ", chỉ báo có hay chưa có khoá.
+   - Thời gian nghỉ của từng bên:
+     - 429: theo `Retry-After`;
+     - hết lượt trong ngày hoặc 401/402/403: tới nửa đêm;
+     - 5xx hoặc quá thời gian chờ: `cooldown_error_s`.
+   - Giới hạn đã biết: cooldown chỉ lưu trong bộ nhớ, không cache phản hồi của bên phụ, lỗi 400/404 không cho nghỉ.
+   - Khi cờ tắt, đường Gemini chạy y như cũ. Khác biệt duy nhất: payload của admin có thêm `answered_model`.
+5. **Kiểm chứng.**
+   - Trước khi gộp, đã thử gộp chung 4 nhánh lên `fa36870` trong một cây tạm: 1262 test OK (1228 + 34 test mới), 7 lệnh kiểm JS và test Node mới đều exit 0.
+   - Đã mô phỏng `git pull --autostash` với `configs/models.yaml` sửa cục bộ của máy chủ dự án: không xung đột.
+   - Sau khi gộp, CI trên `main` xanh.
+   - Khi soát tích hợp đã sửa 2 lỗi và 1 test luôn đúng (chi tiết trong mô tả các PR):
+     - #115: meta thiếu `video_id` lọt qua cổng chặn;
+     - #116: lượt chờ treo mãi "Đang chờ…" khi lần gửi lại bị huỷ;
+     - #116: test "chỉ tự gửi lại 1 lần" so một giá trị với chính nó.
+6. **Máy chủ dự án:** đã kéo `main` `2386af6` bằng `git pull --autostash` (10:26 UTC) rồi khởi động lại `vskr serve`. Cấu hình sửa cục bộ giữ nguyên, nên code của #114–#117 đã có hiệu lực.
+7. **Chờ chủ dự án:**
+   - Xem giao diện của #116 trên trình duyệt: thẻ GPU ở Tổng quan (admin), câu "Đang chờ máy xử lý video…", và nút "Thử lại" khi lần tự gửi lại vẫn gặp máy bận.
+   - Muốn bật kế hoạch 09 thì làm theo thứ tự:
+     - tạo khoá Groq và OpenRouter trong `.env`;
+     - tắt cài đặt cho phép định tuyến tới bên có thể huấn luyện của OpenRouter;
+     - kiểm model `openai/gpt-oss-120b:free` còn tồn tại;
+     - đo mù theo §5 của kế hoạch (luật đặt trước), rồi mới bật từng bên.
+   - Cân nhắc thêm `node tests/web/test_retry_after.cjs` vào lệnh kiểm JS ở `AGENTS.md` §2. CI đã chạy lệnh này; agent không tự sửa `AGENTS.md`.
+   - Duyệt xoá 10 worktree (kèm nhánh cục bộ) trong `.agents/worktrees/` và 10 nhánh trên GitHub của #108–#117, cùng nhánh của PR tài liệu này (đều đã gộp).
+8. **Còn lại:**
+   - `python-multipart` 0.0.37 từ 2026-12-25;
+   - T5b, T6, T8 bên dưới;
+   - các mục dễ bảo trì #17–#24, làm khi chạm tới file (#17 đã làm một phần ở PR #112, #21 xong ở PR #116).
+
+**Việc trước (2026-12-19, chiều): gộp kế hoạch 02, T7 lần 2 và #16; bật luật chống bịa mặc định.** Chủ dự án bảo làm tiếp ("tiếp tục làm đi", rồi "làm tiếp hết mấy công việc còn giang dở đi") theo khuyến nghị được cộng đồng đồng thuận; agent mở PR, chủ dự án tự gộp. #108 và #109 gộp 2026-12-18 (17:40 và 17:45 UTC); #110 và #111 gộp 2026-12-19 lúc 09:39 UTC; #112 và #113 gộp lúc 09:52 UTC (`main` `fa36870`).
 1. **Kế hoạch 02, Gemini đọc trọn video khi tóm tắt (PR #110, đã gộp; `docs/plans/02-gemini-overview-full-context.md`).** Tóm tắt cả video có ngân sách và thời gian chờ riêng (`gemini.overview_num_ctx`, `gemini.overview_timeout_s: 180`). Ghi chú gửi Gemini chỉ nói "toàn bộ bài giảng" khi mọi đoạn thật sự vừa ngân sách.
    - Đo thật 2026-12-19: 4 lần gọi Gemini trên video công khai 99 phút, xen kẽ 32768 và 180000, chấm mù Opus + Sonnet. 180000 gửi trọn video (98.799 token thật, khoảng 58 giây); không lần nào bị báo hết lượt.
    - Độ phủ ý chính 0,90 → 1,00, điểm tổng 3,75 → 5,0. Luật đặt trước cần độ phủ tăng ≥ 15 điểm, đo được +10, nên **giữ `overview_num_ctx: 32768`** (DECISIONS 2026-12-19). Ngưỡng này không thể đạt vì mức gốc đã 0,90; lần sau đặt ngưỡng phải tính trần.
@@ -14,12 +66,9 @@
    - Bỏ luật "meta thiếu chủ thì mượn chủ của đoạn" khi xét quyền xem. D1–D3 thu hẹp quyền xem với dữ liệu cũ; D4 cho chủ dạng `u:<id>` xoá hoặc đổi quyền xem nội dung của mình. Đường gửi Gemini không nới.
    - Dữ liệu thật (lệnh chỉ đọc ở §8 của kế hoạch): D1 = D2 = D3 = D4 = 0, nên người dùng không thấy khác.
    - 1228 test OK (thêm 25) trên nền `1b531df`, tức chạy chung với #110 và #111; CI xanh. Soát bảo mật độc lập: không thấy lỗi.
-   - Việc để sau (đang làm ở kế hoạch 10): `pipeline/chapters.py:270` (`vskr chapters` gửi Gemini mà chưa xét chủ ghi trên đoạn), `api/admin.py:49,53,80` (đọc chủ viết tay để hiển thị).
-4. **Để code mới có hiệu lực:** `~/vskr` còn ở `7021d28`, có cấu hình cục bộ chưa commit trong `configs/models.yaml`. Các PR mới cũng sửa file này nên `git pull` thường sẽ dừng; dùng `git pull --autostash` (đã thử gộp ba bên file này: không xung đột), rồi khởi động lại `vskr serve`.
-5. **Chờ chủ dự án:**
-   - Đề xuất kế hoạch 09: dùng nhiều nhà cung cấp LLM có gói miễn phí, một bên hết lượt thì tự chuyển sang bên khác. Mỗi khoá thuộc một nhà cung cấp khác nhau, vì hạn mức Gemini tính theo project, còn tạo thêm project để lách hạn mức thì trái điều khoản Google APIs. Nhà cung cấp nào cũng chỉ nhận nội dung qua `shareable_outside`.
-   - Duyệt xoá worktree và nhánh của #108–#113 (đã gộp).
-6. **Còn lại:** `python-multipart` 0.0.37 từ 2026-12-25; T5, T6, T8 bên dưới; các mục dễ bảo trì #17–#24 làm khi chạm tới file (#17 đã dọn phần trong `service.py` và `public.py` ở PR #112).
+   - Việc để sau (đã làm ở kế hoạch 10, PR #115): `pipeline/chapters.py:270` (`vskr chapters` gửi Gemini mà chưa xét chủ ghi trên đoạn), `api/admin.py:49,53,80` (đọc chủ viết tay để hiển thị).
+4. **Để code mới có hiệu lực:** `~/vskr` còn ở `7021d28`, có cấu hình cục bộ chưa commit trong `configs/models.yaml`. Các PR mới cũng sửa file này nên `git pull` thường sẽ dừng; dùng `git pull --autostash` (đã thử gộp ba bên file này: không xung đột), rồi khởi động lại `vskr serve`. Đã làm lúc 10:26 UTC, sau khi gộp #114–#117 (khối ở trên).
+5. **Chờ chủ dự án và việc còn lại:** chuyển lên khối "Việc hiện tại (2026-12-19, tối)" ở trên. Kế hoạch 09 đã làm ở PR #117.
 
 **Việc trước (2026-12-18, khuya): chốt các việc còn lại theo khuyến nghị được cộng đồng đồng thuận.** Chủ dự án giao: "mọi người đề xuất như nào thì bạn làm như thế". Thứ tự: sửa lỗi trước khi làm tính năng mới (Joel Test, mục 5); dọn code khi chạm tới chứ không mở đợt dọn riêng (Fowler, "Opportunistic Refactoring").
 1. **PR bảo mật** (nhánh `fix/security-7-8-9`, kế hoạch `docs/plans/05-security-7-8-9-2026-12-18.md`): đóng SECURITY-REVIEW #7, #8, #9.
@@ -90,7 +139,7 @@
   - **T2 (chủ dự án tự quyết):** cân nhắc bật `embedding.cache: true`, `retrieval.overview_route: true` và `retrieval.time_summary_disk_cache: true` trong `configs/models.yaml` rồi tự khởi động lại `vskr serve`.
   - **T3 (4c) — đã bỏ (2026-12-18, chủ dự án quyết định):** không tóm tắt sẵn cả video lúc nạp (bước nạp đã nặng GPU, đổi prompt tóm tắt thì bản làm sẵn hỏng). Lần hỏi tóm tắt sau dùng bộ đệm đĩa (`retrieval.time_summary_disk_cache`); video dài công khai có thể đi đường Gemini Overview (cờ `gemini.overview`, nhánh `feat/structured-overview-gemini`), video riêng tư vẫn giới hạn `time_max_windows`.
   - **T4 (4d) — xong ở #103 (gộp 2026-12-17):** nút "Tóm tắt video" ở khung video người học và gắn `intent: "overview"` cho 3 gợi ý chào mừng (`web/user/index.html:122`) khi đang chọn đúng 1 video; ẩn nút khi tắt cờ; tăng đồng bộ phiên bản PWA (`v38 → v39`, `chat-shell-r21 → r22` ở `sw.js`, `index.html`, `tests/web/test_user_bundle.py`).
-  - **T5 (5d):** hiện `gpu_waiting` trên trang admin (`web/admin/admin.js`); đổi 503 ở trang người học sang trạng thái "Đang chờ máy xử lý video…" và tự thử lại 1 lần theo `Retry-After`; đo trên server tạm cổng 8001 (bản sao dữ liệu + 1 video thử) để chọn `limits.ask_gpu_wait_s` (10 / 30 / 60 s).
+  - **T5 (5d):** phần giao diện xong ở #116 (gộp 2026-12-19, kế hoạch 11). Admin hiện `gpu_waiting` ở thẻ GPU. Trang người học gặp 503 kèm `Retry-After` 1–30 giây thì hiện "Đang chờ máy xử lý video…" và tự gửi lại 1 lần. PWA `v39 → v40`, `chat-shell-r22 → r23`. **Còn T5b:** đo trên server tạm cổng 8001 (bản sao dữ liệu + 1 video thử) để chọn `limits.ask_gpu_wait_s` (10 / 30 / 60 s).
   - **T6 (5c):** bước ASR nhường khoá GPU giữa các đoạn 900 s khi có câu hỏi đang chờ — **phải đo VRAM trước** (`large-v3-turbo` fp16 + `qwen3.5:9b` trên 8 GB VRAM) và đo thời gian nạp lại Whisper nếu phải giải phóng; chỉ làm sau khi có số đo. (T6b để sau: chạy ASR trong tiến trình con qua `pipeline.steps.run_step`.)
   - **T7:** giảm lỗi bịa trong tóm tắt clip ngắn (`upload-00c2aee8ca28`, 89 s, đi đường 1 phần nguyên văn: ~10/15 bản tóm tắt tự thêm lý do video hẹn nói ở phần 2). Phải đo đồng thời tỷ lệ bịa và tỷ lệ từ chối (5 câu × 3 lượt, chấm mù; tránh lặp lại việc làm tăng từ chối ở DECISIONS 2026-12-07).
     - **Đo 2026-12-19** (kế hoạch `docs/plans/06-t7-clip-overview-faithful-2026-12-18.md`; chấm mù Opus + Sonnet cùng vòng, kappa 0,93):
@@ -347,16 +396,17 @@ Câu trả lời (đếm tự động, chưa phải điểm chấm): 35/36 câu 
 Bộ nhỏ: chênh 1 câu ≈ 0.04 (lời giảng), 0.10 (màn hình), 0.33 (hình vẽ).
 
 ## Đang chờ chủ dự án
-- **Bật cờ mới (T2, chủ dự án tự chỉnh `configs/models.yaml` rồi tự khởi động lại `vskr serve`, không tự bật):**
+- **Việc mới sau đợt #114–#117** (xem giao diện T5, khoá và đo kế hoạch 09, lệnh kiểm JS mới): xem khối "Việc hiện tại (2026-12-19, tối)" ở đầu file.
+- **Bật cờ mới (T2, chủ dự án tự chỉnh `configs/models.yaml` rồi tự khởi động lại `vskr serve`, không tự bật):** Chủ dự án đã bật cả 3 cờ trên máy (sửa cục bộ, chưa commit); mặc định trong repo vẫn tắt.
   - `embedding.cache: true` (lần dựng chỉ mục đầu vẫn tốn đủ thời gian để đổ đầy cache; từ lần sau thêm video chỉ nhúng đoạn mới);
   - `retrieval.overview_route: true` (lúc khởi động server dựng cổng cosine ở luồng nền ~5 s; câu tổng quan đầu tiên trên một video mất 40–100 s);
   - `retrieval.time_summary_disk_cache: true` (nên bật cùng `overview_route` để giữ bản tóm tắt từng phần qua các lần khởi động lại).
-  - Lưu ý kéo `origin/main` vào `~/vskr` khi tắt server trước khi thử các cờ mới (tại 2026-12-16, bản máy đang ở #95, chậm sau `origin/main`).
+  - Kéo code mới bằng `git pull --autostash` để giữ các cờ sửa cục bộ, rồi tự khởi động lại `vskr serve`.
 - **Cài đặt, vận hành và dọn dẹp (cần chủ dự án quyết hoặc tự làm từng mục):**
-  - Cập nhật `yt-dlp` lên 2026.12.12 và `yt-dlp-ejs` 0.9.0 (bộ giải thử thách JS 0.8.0 lỗi với player mới của YouTube).
+  - Cập nhật `yt-dlp` 2026.12.12 và `yt-dlp-ejs` 0.9.0: đã xong ở #106 (2026-12-18), `.venv` đã cài.
   - Chạy sao lưu lần đầu: `vskr backup --dest <ổ/thư mục>` (sao lưu ra ngoài máy có mã hoá bằng `restic` cần duyệt cài thêm).
   - GitHub: bật tuỳ chọn "Block command line pushes that expose my email".
-  - Dọn các worktree đã gộp (`.claude/worktrees/agent-*` của `#97–#101`, `.agents/worktrees/` cũ và các nhánh đã gộp trên GitHub — xoá cần chủ dự án duyệt).
+  - Dọn worktree và nhánh đã gộp: 10 worktree trong `.agents/worktrees/` và 10 nhánh trên GitHub của #108–#117, cùng nhánh của PR tài liệu này. Các worktree `.claude/worktrees/agent-*` cũ đã dọn ngày 2026-12-18. Xoá cần chủ dự án duyệt.
   - Các việc cũ còn treo (chỉ đụng tới khi chủ dự án yêu cầu): đo verify đang dừng ở 58/120, export claude.ai, mốc chương chuẩn (`data/eval/chapters-gold.jsonl`), kiểm video `user-4a6f11cb6615`.
 - Đã xử lý trước đó: #73 và loạt #92–#101 đã gộp; quyết định 2026-12-08 (DECISIONS 2026-12-08) đã thay bước kiểm 5 mẫu bằng chấm mù toàn bộ bởi agent thứ hai khác model, dùng bản đã kiểm cho 3 bộ câu hỏi nháp và bỏ kiểm nhãn bộ dò slide.
 

@@ -472,7 +472,8 @@ function renderResult(d) {
   box.style.display = "block";
   let html = `<div class="answer ${d.found ? "" : "nf"}">${linkify(d.answer, d.sources)}</div>`;
   if (d.answered_by === "gemini") html += `<div class="why"><strong>Trả lời bởi Gemini</strong> (${esc(d.gemini?.model || "")}) từ các nguồn công khai bên dưới.</div>`;
-  if (d.gemini && d.answered_by !== "gemini") {
+  if (d.answered_by && d.answered_by !== "gemini" && d.answered_by !== "local") html += `<div class="why"><strong>Trả lời bởi ${esc(d.answered_by)}</strong> (${esc(d.answered_model || d.gemini?.model || "")}) từ các nguồn công khai bên dưới.</div>`;
+  if (d.gemini && d.answered_by !== "gemini" && (!d.answered_by || d.answered_by === "local")) {
     const why = { refused: "Gemini cũng không tìm thấy", truncated: "câu trả lời của Gemini bị cắt", no_citation: "Gemini không ghi nguồn", bad_citation: "Gemini trích số nguồn không có", not_public: "không có nguồn công khai để gửi", quota: "hết lượt Gemini", error: "Gemini lỗi" }[d.gemini.status] || d.gemini.status;
     html += `<div class="warn">Đã thử hỏi Gemini nhưng giữ câu trả lời của máy: ${esc(why)}.${d.gemini.error ? ` (${esc(d.gemini.error)})` : ""}</div>`;
   }

@@ -2,7 +2,10 @@ import unittest
 
 import errno
 
-from vskr.doctor import default_gateway, egress_probe, egress_report, ollama_report
+import os
+from unittest import mock
+
+from vskr.doctor import default_gateway, egress_probe, egress_report, fallback_report, ollama_report
 
 
 def _cfg(model, map_model):
@@ -23,6 +26,22 @@ class TestOllamaReport(unittest.TestCase):
 
     def test_model_name_without_tag_matches_any_tag(self):
         self.assertIn("'qwen3.5' đã có", ollama_report(_cfg("qwen3.5", "qwen3.5"), ["qwen3.5:latest"]))
+
+
+class TestFallbackReport(unittest.TestCase):
+    CFG = {"llm_fallback": {"enabled": True, "providers": [
+        {"name": "groq", "enabled": True, "api_key_env": "GROQ_API_KEY"},
+        {"name": "openrouter", "enabled": False, "api_key_env": "OPENROUTER_API_KEY"}]}}
+
+    def test_reports_key_presence_without_printing_the_key(self):
+        with mock.patch.dict(os.environ, {"GROQ_API_KEY": "bi-mat-123", "OPENROUTER_API_KEY": ""}):
+            line = fallback_report(self.CFG)
+        self.assertIn("groq (bật, có khoá)", line)
+        self.assertIn("openrouter (tắt, CHƯA có OPENROUTER_API_KEY trong .env)", line)
+        self.assertNotIn("bi-mat-123", line)
+
+    def test_missing_section(self):
+        self.assertIn("không có mục llm_fallback", fallback_report({}))
 
 
 class _FakeConn:

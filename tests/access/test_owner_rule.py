@@ -13,8 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from fastapi import HTTPException
+
+from tests.asgi_client import ASGITestClient
 from tests.retrieval.test_hyde import HydeEmbedder
-from vskr.api import handlers
+from vskr.access import accounts, audit
+from vskr.api import app, handlers
 from vskr.config import load_config, video_dir
 from vskr.llm import gemini
 from vskr.retrieval import index as index_mod
@@ -294,6 +298,87 @@ class TestLibraryEntryPoints(unittest.TestCase):
         self.service.meta["chua-xong"] = {"video_id": "chua-xong", "visibility": "public", "url": "https://youtu.be/x"}
         self.assertNotIn("chua-xong", {item["video_id"] for item in handlers.library.public_videos(admin=True)})
         self.assertFalse(handlers.library.indexed_and_visible("video", "chua-xong", None, admin=True))
+
+
+class TestLegacyMetaContentRoutes(unittest.TestCase):
+    """D1 ở ba route mở nội dung (khung video, file video, mục tài liệu): meta trên đĩa thiếu chủ (dữ liệu cũ), chỉ đoạn
+    trong chỉ mục ghi chủ ``u1``. Chính ``u1`` cũng nhận 404 như người học khác, giống hệt khi học liệu không tồn tại;
+    admin vẫn mở được. Lớp kiểm ở route (``indexed_and_visible``) đã ghim ở ``TestLibraryEntryPoints``; lớp kiểm thứ
+    hai trong hàm xử lý đọc meta trên đĩa, không đọc chỉ mục, được ghim riêng ở đây."""
+
+    VIDEO = {"video_id": "legacy", "title": "Meta thiếu chủ", "visibility": "private", "source_type": "upload",
+             "has_video_file": True, "source_file": "source.mp4"}
+    DOCUMENT = {"document_id": "d-legacy", "title": "Tài liệu meta thiếu chủ", "visibility": "private"}
+    ROUTES = {  # route mở nội dung -> route cùng loại với mã không tồn tại (404 phải giống hệt)
+        "/api/videos/legacy/outline": "/api/videos/khong-co/outline",
+        "/api/videos/legacy/file": "/api/videos/khong-co/file",
+        "/api/documents/d-legacy/sections/1": "/api/documents/khong-co/sections/1",
+    }
+    SESSIONS = {"u1": {"user_id": "u1", "username": "nguoi-hoc-1", "csrf_token": "t"},
+                "u2": {"user_id": "u2", "username": "nguoi-hoc-2", "csrf_token": "t"},
+                "admin": {"admin": True, "csrf_token": "t"}}
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        vdir = root / "videos" / "legacy"
+        vdir.mkdir(parents=True)
+        (vdir / "meta.json").write_text(json.dumps(self.VIDEO), encoding="utf-8")
+        (vdir / "source.mp4").write_bytes(b"video")
+        ddir = root / "documents" / "d-legacy"
+        ddir.mkdir(parents=True)
+        (ddir / "meta.json").write_text(json.dumps(self.DOCUMENT), encoding="utf-8")
+        (ddir / "sections.json").write_text(json.dumps({"chunks": [{"section": 1, "text": "Khoá chính"}]}),
+                                            encoding="utf-8")
+        service = fake_service(meta={"legacy": self.VIDEO}, document_meta={"d-legacy": self.DOCUMENT},
+                               chunks=[{"video_id": "legacy", "owner_id": "u1"},
+                                       {"document_id": "d-legacy", "owner_id": "u1"}])
+        # Admin mở nội dung riêng tư thì ghi audit (vào thư mục tạm); bộ nhớ "ghi một lần" để riêng cho test này.
+        for patcher in (mock.patch.dict(os.environ, {"VSKR__PATHS__DATA_DIR": self.temp.name}),
+                        mock.patch.dict(handlers.runtime.state, {"service": service}),
+                        mock.patch.dict(audit._recent_once, clear=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _get(self, viewer, path):
+        previous = dict(app.dependency_overrides)
+        app.dependency_overrides[accounts.optional_learner_or_admin] = lambda: dict(self.SESSIONS[viewer])
+        try:
+            with ASGITestClient(app, authenticated_learner=False) as client:
+                return client.get(path)
+        finally:
+            app.dependency_overrides.clear()
+            app.dependency_overrides.update(previous)
+
+    def test_learners_get_404_even_the_chunk_owner_and_admin_gets_200(self):
+        for path, missing in self.ROUTES.items():
+            for viewer in ("u1", "u2"):
+                with self.subTest(path=path, viewer=viewer):
+                    response = self._get(viewer, path)
+                    self.assertEqual(response.status_code, 404, response.text)
+                    self.assertEqual(response.json(), self._get(viewer, missing).json())
+            with self.subTest(path=path, viewer="admin"):
+                self.assertEqual(self._get("admin", path).status_code, 200)
+        self.assertEqual(self._get("admin", "/api/videos/legacy/outline").json()["video_id"], "legacy")
+        self.assertEqual(self._get("admin", "/api/videos/legacy/file").content, b"video")
+        self.assertEqual(self._get("admin", "/api/documents/d-legacy/sections/1").json()["text"], "Khoá chính")
+
+    def test_handlers_refuse_the_chunk_owner_on_their_own(self):
+        """Gọi thẳng hàm xử lý (không qua route và chỉ mục): u1 và u2 vẫn 404, admin mở được."""
+        calls = {
+            "video_outline": lambda **kwargs: handlers.library.video_outline("legacy", **kwargs),
+            "uploaded_video_file": lambda **kwargs: handlers.library.uploaded_video_file("legacy", **kwargs),
+            "document_section": lambda **kwargs: handlers.library.document_section("d-legacy", 1, **kwargs),
+        }
+        for name, call in calls.items():
+            for owner_id in ("u1", "u2"):
+                with self.subTest(handler=name, owner_id=owner_id):
+                    with self.assertRaises(HTTPException) as ctx:
+                        call(owner_id=owner_id)
+                    self.assertEqual(ctx.exception.status_code, 404)
+            with self.subTest(handler=name, viewer="admin"):
+                self.assertIsNotNone(call(admin=True))
 
 
 class TestOwnerActions(unittest.TestCase):
